@@ -873,9 +873,6 @@
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  border: 1px solid transparent;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
   font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.2;
@@ -893,37 +890,24 @@
 }
 
 .topbar__network-pill--online {
-  background: rgba(16, 185, 129, 0.1);
   color: #059669;
-  border-color: rgba(16, 185, 129, 0.25);
-  padding: 4px 7px;
 }
 [data-theme="dark"] .topbar__network-pill--online {
-  background: rgba(16, 185, 129, 0.15);
   color: #34d399;
-  border-color: rgba(16, 185, 129, 0.35);
 }
 
 .topbar__network-pill--syncing {
-  background: rgba(37, 99, 235, 0.1);
   color: #2563eb;
-  border-color: rgba(37, 99, 235, 0.25);
 }
 [data-theme="dark"] .topbar__network-pill--syncing {
-  background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.35);
 }
 
 .topbar__network-pill--offline {
-  background: rgba(245, 158, 11, 0.12);
   color: #b45309;
-  border-color: rgba(245, 158, 11, 0.3);
 }
 [data-theme="dark"] .topbar__network-pill--offline {
-  background: rgba(245, 158, 11, 0.18);
   color: #fbbf24;
-  border-color: rgba(245, 158, 11, 0.4);
 }
 
 /* Spin animation for sync icon */
