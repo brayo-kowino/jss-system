@@ -723,7 +723,7 @@ export function stopIdleTimeoutWatcher() {
   }
 }
 
-export function renderShell(app, profile, activePath) {
+export function renderShell(app, profile, activePath, initialContent) {
   teardownNotifListeners();
   getCommandPalette().then((m) => m.initCommandPalette(profile)).catch(() => {});
   // The whole shell rebuilds on every navigation, which would otherwise
@@ -731,7 +731,6 @@ export function renderShell(app, profile, activePath) {
   const previousSidebar = app.querySelector(".sidebar");
   const savedScrollTop = previousSidebar ? previousSidebar.scrollTop : 0;
 
-  app.innerHTML = "";
   const shell = el("div", { class: "shell" });
 
   // Sidebar
@@ -1130,7 +1129,7 @@ export function renderShell(app, profile, activePath) {
   topbar.append(userBox);
 
   // Main content mount point
-  const main = el("main", { class: "main" });
+  const main = el("main", { class: "main" }, initialContent);
 
   // Topbar, the platform-wide status banner, and the scrollable page
   // content are grouped into one flex column (.shell__content) that fills
@@ -1147,7 +1146,7 @@ export function renderShell(app, profile, activePath) {
   ]);
   shell.append(content);
 
-  app.append(shell);
+  app.replaceChildren(shell);
   sidebar.scrollTop = savedScrollTop;
 
   // Auto-launch the tour once per account, the first time it lands on the

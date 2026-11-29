@@ -573,7 +573,7 @@ export async function render({ profile }) {
 
     wrap.append(launchpad);
   } else {
-    // Active School: Modern 3-column layout with actionable empty states
+    // Active School: 3-column layout with actionable empty states
     const mainGrid = el("div", { class: "md3-main-grid" });
 
     // --- Left Column ---

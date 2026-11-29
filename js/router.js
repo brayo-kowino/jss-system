@@ -309,7 +309,7 @@ export async function renderRoute() {
       window.__jssBootPing?.();
       gate = await getAuthGateStatus(profile);
     } catch (err) {
-      showFatalError(err, { where: "router.getAuthGateStatus" });
+      if (!isStale()) showFatalError(err, { where: "router.getAuthGateStatus" });
       return;
     }
     if (isStale()) return;
@@ -357,8 +357,10 @@ export async function renderRoute() {
       if (!school && profile.schoolId) {
         window.__jssBootPing?.();
         school = await refreshCurrentSchool();
+        if (isStale()) return;
       }
       const { getSubscriptionState } = await import("./services/subscription.service.js");
+      if (isStale()) return;
       const subState = getSubscriptionState(school || {});
       
       // Ensure the router handles the new trial states returned by getSubscriptionState() properly.
@@ -386,9 +388,11 @@ export async function renderRoute() {
     // fatal. The page content inside it is not: if the view's render()/
     // init() throws, we keep the shell/nav and show an inline error card
     // in the content area instead of losing navigation entirely.
+    // A superseded render must bail out before renderShell replaces #app.
+    if (isStale()) return;
     let main;
     try {
-      main = renderShell(app, profile, path);
+      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
     } catch (err) {
       showFatalError(err, { where: "router.renderShell" });
       return;
@@ -403,8 +407,7 @@ export async function renderRoute() {
     window.__jssBootOk?.();
     clearPostLoginRedirect();
 
-    main.innerHTML = "";
-    main.appendChild(skeletonPage(route.skeleton || {}));
+    const ownsMain = () => !isStale() && main.isConnected;
     try {
       // The dynamic import() itself is covered by the same timeout as the
       // render call below - a slow/flaky connection fetching a route's
@@ -419,42 +422,26 @@ export async function renderRoute() {
       const offline = typeof navigator !== "undefined" && !navigator.onLine;
       const maybeTimeout = (p) => offline ? p : withTimeout(p, RENDER_TIMEOUT_MS);
       const view = await maybeTimeout(loadView(path, route));
-      if (isStale()) return;
+      if (!ownsMain()) return;
       const content = await maybeTimeout(view.render({ profile, title: route.title, params }));
-      if (isStale()) return;
-      main.innerHTML = "";
-      main.appendChild(content);
+      if (!ownsMain()) return;
+      if (!(content instanceof Node)) throw new TypeError("The view did not return a page.");
+      main.replaceChildren(content);
       lastSafeHash = typeof location !== "undefined" ? location.hash : "";
       clearDirtyTrackers();
-      await view.init?.({ profile, params });
+      await view.init?.({ profile, params, content });
     } catch (viewErr) {
-      if (isStale()) return;
+      if (!ownsMain()) return;
       renderInlineError(main, viewErr, {
         context: { where: `view:${path}` },
-        onRetry: async () => {
-          const retryToken = ++currentRenderToken;
-          if (retryToken !== currentRenderToken) return;
-          main.innerHTML = "";
-          main.appendChild(skeletonPage(route.skeleton || {}));
-          const retryOffline = typeof navigator !== "undefined" && !navigator.onLine;
-          const retryMaybeTimeout = (p) => retryOffline ? p : withTimeout(p, RENDER_TIMEOUT_MS);
-          const view = await retryMaybeTimeout(loadView(path, route));
-          if (retryToken !== currentRenderToken) return;
-          const content = await retryMaybeTimeout(view.render({ profile, title: route.title, params }));
-          if (retryToken !== currentRenderToken) return;
-          main.innerHTML = "";
-          main.appendChild(content);
-          lastSafeHash = typeof location !== "undefined" ? location.hash : "";
-          clearDirtyTrackers();
-          await view.init?.({ profile, params });
-        },
+        onRetry: () => ownsMain() ? renderRoute() : undefined,
       });
     }
   } catch (err) {
     // Catch-all for anything unexpected above (e.g. a role/auth check
     // itself throwing) so renderRoute() can never leave the tab hung on a
     // blank page.
-    showFatalError(err, { where: "router.renderRoute" });
+    if (!isStale()) showFatalError(err, { where: "router.renderRoute" });
   }
 }
 

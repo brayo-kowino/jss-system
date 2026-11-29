@@ -26,7 +26,7 @@ vi.mock("../../js/services/auth.service.js", () => ({ listSchoolUsers: async () 
 import { render as renderAudit } from "../../views/audit.js";
 import { render as renderIssues } from "../../views/student-issues.js";
 import { init as openPlatformLink, render as renderPlatform } from "../../views/platform-tickets.js";
-import { render as renderSupport, init as openLinkedTicket } from "../../views/support.js";
+import { render as renderSupport, init as initSupport } from "../../views/support.js";
 
 const profile = { uid: "operator" };
 const ticket = { id: "tkt12345", subject: "Report card help", message: "The PDF has a blank page.", status: "resolved", resolutionNote: "Template corrected." };
@@ -46,6 +46,12 @@ function edit(selector, value, type = "input") {
 function submitDialog() {
   const form = dialog().querySelector("form");
   form.requestSubmit(form.querySelector('button[type="submit"]'));
+}
+
+function mountSupport(params = {}) {
+  const content = renderSupport({ profile, params });
+  document.body.append(content);
+  return initSupport({ content });
 }
 
 beforeEach(() => {
@@ -84,8 +90,26 @@ afterEach(() => {
 });
 
 describe("Contact Support", () => {
+  it("mounts immediately and shows tickets even while recent updates are pending", async () => {
+    let finishTickets;
+    let finishUpdates;
+    data.tickets.mockImplementationOnce(() => new Promise((resolve) => { finishTickets = resolve; }));
+    data.ticketUpdates.mockImplementationOnce(() => new Promise((resolve) => { finishUpdates = resolve; }));
+
+    const ready = mountSupport();
+    expect(find("#support-tickets").textContent).toBe("Support tickets");
+    expect(find(".records-list").textContent).toContain("Loading tickets");
+    finishTickets([ticket]);
+    await ready;
+    expect(find(".records-list").textContent).toContain(ticket.subject);
+    expect(find(".support-updates").hidden).toBe(true);
+
+    finishUpdates([{ kind: "resolved", ticketId: ticket.id, createdAt: new Date() }]);
+    await vi.waitFor(() => expect(find(".support-updates").hidden).toBe(false));
+  });
+
   it("finds a ticket by reference and shows the full support reply in the detail dialog", async () => {
-    document.body.append(await renderSupport({ profile }));
+    await mountSupport();
     button("Open (0)").click();
     expect(find(".records-list").textContent).toContain("No open tickets");
     button("Clear filters").click();
@@ -103,7 +127,7 @@ describe("Contact Support", () => {
   });
 
   it("shows a submitted ticket as open and lets the school read its status", async () => {
-    document.body.append(await renderSupport({ profile }));
+    await mountSupport();
     const created = { id: "new001", status: "open", subject: "[Academic & Grading] Term grades", message: "Please check the export." };
     data.raiseTicket.mockImplementation(async () => { data.tickets.mockResolvedValue([created, ticket]); });
     button("New ticket").click();
@@ -126,9 +150,8 @@ describe("Contact Support", () => {
     data.ticketUpdates.mockResolvedValue([{ kind: "resolved", ticketId: ticket.id, createdAt: new Date() }]);
     data.getTicket.mockResolvedValue({ ...resolved, followUpRequestedAt: new Date() });
     data.supportAction.mockResolvedValue(ticket.id);
-    document.body.append(await renderSupport({ profile, params: { ticket: ticket.id } }));
+    await mountSupport({ ticket: ticket.id });
     expect(find(".support-updates a").getAttribute("href")).toBe(`#/support?ticket=${ticket.id}`);
-    openLinkedTicket();
     expect(dialog().textContent).toContain("Rate the support you received");
     find("details").open = true;
     edit("#support-ticket-reply", "The export still fails");

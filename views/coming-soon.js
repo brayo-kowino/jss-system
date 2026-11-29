@@ -5,9 +5,9 @@ export async function render({ title }) {
   wrap.append(
     el("div", { class: "page-header" }, [el("div", {}, [el("h1", {}, title || "Coming soon")])]),
     el("div", { class: "card empty-state" }, [
-      el("div", { class: "seal seal--lg", style: "margin:0 auto 16px;" }, "⏳"),
+      el("div", { class: "seal seal--lg", style: "margin:0 auto 16px;" }, ""),
       el("h3", {}, `${title} is next in line`),
-      el("p", {}, "This module is scaffolded in the build order but not wired up yet."),
+      el("p", {}, "This feature is not yet available, but we are working on it. Please check back later."),
     ])
   );
   return wrap;

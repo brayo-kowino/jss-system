@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
+  supportView: vi.fn(), fatalError: vi.fn(),
+}));
+
+vi.mock("../../js/services/auth.service.js", () => ({
+  getCurrentProfile: () => ({ uid: "staff", role: "admin", schoolId: "school" }),
+  getCurrentSchool: state.school,
+  refreshCurrentSchool: state.refreshSchool,
+  getAuthGateStatus: state.gate,
+}));
+vi.mock("../../js/components/shell.js", () => ({ renderShell: state.mountShell, stopIdleTimeoutWatcher: vi.fn() }));
+vi.mock("../../js/components/auth-gate.js", () => ({
+  renderApprovalGate: vi.fn(), renderTwoFactorGate: vi.fn(), renderDeviceLimitGate: vi.fn(), renderRegistrationErrorGate: vi.fn(),
+}));
+vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: () => ({ active: true }) }));
+vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatalError, renderInlineError: vi.fn() }));
+vi.mock("../../views/login.js", () => ({}));
+vi.mock("../../views/support.js", () => ({ render: state.supportView }));
+
+import { renderRoute } from "../../js/router.js";
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  history.replaceState(null, "", "/app/#/support");
+  document.body.innerHTML = '<div id="app"></div>';
+  state.gate.mockResolvedValue(null);
+  state.mountShell.mockImplementation((app, profile, path, initialContent) => {
+    const main = document.createElement("main");
+    if (initialContent) main.append(initialContent);
+    app.replaceChildren(main);
+    return main;
+  });
+  state.supportView.mockImplementation(() => {
+    const content = document.createElement("section");
+    content.textContent = "Support tickets";
+    return content;
+  });
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe("Routing during startup", () => {
+  it("mounts the shell with a loading state while the view renders", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    let finishView;
+    state.supportView.mockImplementation(() => new Promise((resolve) => { finishView = resolve; }));
+
+    const render = renderRoute();
+    await vi.waitFor(() => expect(finishView).toBeTypeOf("function"));
+    const loading = state.mountShell.mock.calls[0][3];
+    expect(document.querySelector("main").firstElementChild).toBe(loading);
+    expect(loading.classList.contains("skeleton-page")).toBe(true);
+
+    const content = document.createElement("section");
+    finishView(content);
+    await render;
+    expect(document.querySelector("main").firstElementChild).toBe(content);
+  });
+
+  it("keeps the completed Support view when an older school lookup finishes last", async () => {
+    const school = { id: "school" };
+    state.school.mockReturnValueOnce(null).mockReturnValue(school);
+    let finishSchool;
+    state.refreshSchool.mockImplementation(() => new Promise((resolve) => { finishSchool = resolve; }));
+
+    const olderRender = renderRoute();
+    await vi.waitFor(() => expect(finishSchool).toBeTypeOf("function"));
+    await renderRoute();
+    expect(document.querySelector("main").textContent).toBe("Support tickets");
+
+    finishSchool(school);
+    await olderRender;
+    expect(document.querySelector("main").textContent).toBe("Support tickets");
+    expect(state.mountShell).toHaveBeenCalledTimes(1);
+  });
+});

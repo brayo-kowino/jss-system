@@ -6,6 +6,7 @@ import { openSupportTicket, SUPPORT_UPDATE_LABELS } from "../js/components/suppo
 export { buildSupportMascotSvg } from "../js/components/mascot.js";
 
 const SUPPORT_EMAIL = "iskify360.tech@gmail.com";
+const initialLoads = new WeakMap();
 const TICKET_CATEGORIES = [
   ["Academic & Grading", "Academics & grading"],
   ["Attendance & Students", "Attendance & student records"],
@@ -25,11 +26,13 @@ function ticketInfo(ticket) {
   };
 }
 
-export async function render({ profile, params = {} }) {
+export function render({ profile, params = {} }) {
   let tickets = [];
   let active = "all";
   let state = "loading";
   let requestVersion = 0;
+  let updatesVersion = 0;
+  let linkedTicketId = params.ticket;
 
   const page = el("div", { class: "records-workspace" });
   const list = el("div", { class: "records-list" });
@@ -80,27 +83,41 @@ export async function render({ profile, params = {} }) {
 
   async function reload() {
     const request = ++requestVersion;
+    const isCurrent = () => request === requestVersion && page.isConnected;
     state = "loading";
     list.setAttribute("aria-busy", "true");
     update();
     try {
       const nextTickets = await listSchoolTickets();
-      if (request !== requestVersion) return;
+      if (!isCurrent()) return;
       tickets = nextTickets;
       state = "ready";
     } catch (error) {
-      if (request !== requestVersion) return;
+      if (!isCurrent()) return;
       console.error("Could not load support tickets", error);
       tickets = [];
       state = "error";
     }
     list.removeAttribute("aria-busy");
     update();
+
+    if (linkedTicketId && state === "ready") {
+      const linkedTicket = tickets.find((ticket) => ticket.id === linkedTicketId);
+      linkedTicketId = null;
+      if (linkedTicket) {
+        list.querySelector("[data-open-support-ticket]")?.focus();
+        showTicket(linkedTicket);
+      } else {
+        list.prepend(el("p", { class: "records-pending", role: "status" }, "This ticket is unavailable."));
+      }
+    }
   }
 
   async function refreshUpdates() {
+    const request = ++updatesVersion;
     try {
       const notices = await listSupportUpdates(profile.uid);
+      if (request !== updatesVersion || !page.isConnected) return;
       updates.replaceChildren(el("h3", {}, "Recent updates"), el("ul", {}, notices.flatMap((notice) => {
         const label = SUPPORT_UPDATE_LABELS[notice.kind];
         return label ? [el("li", {}, el("a", { href: `#/support?ticket=${encodeURIComponent(notice.ticketId)}` }, [
@@ -109,7 +126,9 @@ export async function render({ profile, params = {} }) {
       })));
       updates.hidden = !updates.querySelector("a");
     } catch (error) {
-      console.warn("Support updates unavailable", error.code || error.name);
+      if (request === updatesVersion && page.isConnected) {
+        console.warn("Support updates unavailable", error.code || error.name);
+      }
     }
   }
 
@@ -121,10 +140,15 @@ export async function render({ profile, params = {} }) {
     } });
   }
 
-  async function afterCreate() {
+  function loadSupport() {
+    void refreshUpdates();
+    return reload();
+  }
+
+  function afterCreate() {
     active = "open";
     search.value = "";
-    await Promise.all([reload(), refreshUpdates()]);
+    return loadSupport();
   }
 
   search.addEventListener("input", update);
@@ -139,17 +163,15 @@ export async function render({ profile, params = {} }) {
     ]),
     contactPanel(),
   ]));
-  await Promise.all([reload(), refreshUpdates()]);
-  if (params.ticket && state === "ready" && !tickets.some((ticket) => ticket.id === params.ticket)) {
-    list.prepend(el("p", { class: "records-pending", role: "status" }, "This ticket is unavailable."));
-  }
+  update();
+  initialLoads.set(page, loadSupport);
   return page;
 }
 
-export function init() {
-  const button = document.querySelector("[data-open-support-ticket]");
-  button?.focus();
-  button?.click();
+export function init({ content }) {
+  const load = initialLoads.get(content);
+  initialLoads.delete(content);
+  return load?.();
 }
 
 function ticketRow(ticket, showTicket, linkedId) {

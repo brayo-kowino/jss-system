@@ -84,10 +84,14 @@ export function friendlyMessage(err) {
 // never itself throw or block the UI response to the error.
 // ---------------------------------------------------------------------------
 function readLog() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); 
+    
+  } catch { return []; }
 }
 function writeLog(list) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-MAX_STORED_ERRORS))); } catch { /* storage full or blocked - fine, console still has it */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-MAX_STORED_ERRORS)));
+
+   } catch { /* storage full or blocked - fine, console still has it */ }
 }
 
 export function getStoredErrors() {

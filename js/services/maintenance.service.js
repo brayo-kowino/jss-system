@@ -29,7 +29,7 @@ let activeState = {
   activatedAt: null,
   activatedBy: null,
   allowSuperAdminBypass: true,
-};
+}; 
 
 let watchdogUnsubscribe = null;
 let currentProfileGetter = null;
