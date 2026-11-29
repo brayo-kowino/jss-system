@@ -127,26 +127,53 @@
 
 <script>
 (function () {
+  var retryKey = "eeskia_boot_retry";
   var settled = false;
+  var reloading = false;
   var timer = null;
   function settle() {
     settled = true;
     if (timer) clearTimeout(timer);
+    window.removeEventListener("online", recoverAfterTimeout);
+  }
+  function bootReady() {
+    settle();
+    if (!reloading) {
+      try { sessionStorage.removeItem(retryKey); } catch (e) {}
+    }
+  }
+  function recoverAfterTimeout() {
+    if (settled) return;
+    try {
+      // Keep the retry limit across reloads, including when the new page stalls too.
+      if (!sessionStorage.getItem(retryKey)) {
+        if (navigator.onLine === false) {
+          showBootFallback("Eeskia will try again when your connection returns.", "Waiting for a connection");
+          window.addEventListener("online", recoverAfterTimeout, { once: true });
+          return;
+        }
+        sessionStorage.setItem(retryKey, "1");
+        reloading = true;
+        var status = document.getElementById("splash-status");
+        if (status) status.textContent = "Slow connection. Retrying…";
+        location.reload();
+        settle();
+        return;
+      }
+    } catch (e) {
+      // If the retry cannot be recorded or started, leave recovery to the user.
+    }
+    showBootFallback("This is taking longer than expected to load. The internet connection may be slow.");
   }
   function armTimer(customMs) {
     if (settled) return;
     if (timer) clearTimeout(timer);
     var timeoutMs = typeof customMs === "number" ? customMs : 90000;
-    timer = setTimeout(function () {
-      if (settled) return;
-      showBootFallback(
-        "This is taking longer than expected to load. The internet connection may be slow."
-      );
-    }, timeoutMs);
+    timer = setTimeout(recoverAfterTimeout, timeoutMs);
   }
 
   window.__jssBootPing = armTimer;
-  window.__jssBootOk = settle;
+  window.__jssBootOk = bootReady;
   window.__jssCancelWatchdog = settle;
   armTimer(90000);
 
@@ -159,8 +186,11 @@
         return;
       }
       clearTimeout(timer);
+      window.removeEventListener("online", recoverAfterTimeout);
       showBootFallback(
-        "A required file failed to load. This is usually a connection issue."
+        "A required file failed to load. This is usually a connection issue.",
+        "Eeskia couldn't start",
+        forceReloadWithCachePurge
       );
     }
   }, true);
@@ -181,9 +211,7 @@
       location.reload();
     }
   }
-  window.__jssForceReload = forceReloadWithCachePurge;
-
-  function showBootFallback(reason) {
+  function showBootFallback(reason, title, retry) {
     if (settled) return;
     window.__jssHideSplash && window.__jssHideSplash();
     var app = document.getElementById("app");
@@ -192,17 +220,21 @@
       '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px;font-family:Arial,Helvetica,sans-serif;background:#FAF6F0;">' +
         '<div style="max-width:420px;width:100%;background:#FFFFFF;border:1px solid #DCE3E8;border-radius:8px;box-shadow:0 12px 32px rgba(11,37,69,0.16);padding:40px 32px;text-align:center;">' +
           '<div style="width:64px;height:64px;margin:0 auto 16px;border-radius:50%;background:#E4EDF7;display:flex;align-items:center;justify-content:center;font-size:30px;">&#9888;&#65039;</div>' +
-          '<h2 style="color:#0B2545;margin:0 0 8px;font-family:Georgia,serif;">Eeskia couldn\'t start</h2>' +
+          '<h2 style="color:#0B2545;margin:0 0 8px;font-family:Georgia,serif;">' + (title || "Eeskia couldn't start") + '</h2>' +
           '<p style="color:#5C6A73;margin:0 0 12px;line-height:1.5;">' +
             reason +
             ' Your data is safe and nothing has been lost or changed.' +
           '</p>' +
-          '<button onclick="window.__jssForceReload ? window.__jssForceReload() : location.reload()" style="background:#14538A;color:#fff;border:none;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;">Reload page</button>' +
+          '<button type="button" style="background:#14538A;color:#fff;border:none;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;">Reload page</button>' +
           '<p style="color:#5C6A73;font-size:12px;margin-top:16px;">' +
             'If this keeps happening, check your internet connection or report the issue to us.' +
           '</p>' +
         '</div>' +
       '</div>';
+    app.querySelector("button").addEventListener("click", function () {
+      if (retry) retry();
+      else location.reload();
+    });
   }
 })();
 </script>
