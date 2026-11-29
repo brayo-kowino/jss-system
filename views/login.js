@@ -486,7 +486,7 @@ function initEyes() {
   window.addEventListener("keydown", onKeyActivity);
 
   // --- sleepy idle ---
-  const IDLE_MS = 9000;
+  const IDLE_MS = 15000;
   idleInterval = setInterval(() => {
     if (!isAttached()) {
       clearInterval(idleInterval);
