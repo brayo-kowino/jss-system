@@ -324,7 +324,7 @@ export function getCurrentProfile() {
 // The logged-in user's own school doc, including its subscription fields
 // - read by router.js's lock gate. Not cached via query-cache.js like most
 // other reads, on purpose: the whole point is this can't go stale for
-// longer than a page render, since it's the thing deciding whether the
+// 'longer than a page render, since it's the thing deciding whether the
 // app is locked.
 export function getCurrentSchool() {
   return currentSchool;
@@ -538,8 +538,6 @@ export async function logout() {
   await signOut(auth);
   syncSchoolIdCookie(null);
   clearPostLoginRedirect();
-  // So the next sign-in (possibly a different account/school in the same
-  // tab) never reads another account's cached data out of query-cache.js.
   clearReadCache();
 }
 
@@ -621,7 +619,7 @@ export async function completeForcedPasswordChange(newPassword) {
   // ourselves means people never have to figure that out.
   await auth.currentUser.getIdToken(true);
   await updatePassword(auth.currentUser, newPassword);
-  await setDoc(doc(db, "users", currentProfile.uid), { mustChangePassword: false }, { merge: true });
+  await setDoc(doc(db, "users", currentProfile.uid), { mustChangePassword: false }, { merge: true }); 
   currentProfile = { ...currentProfile, mustChangePassword: false };
   writeCachedProfile(currentProfile);
   

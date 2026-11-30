@@ -21,6 +21,7 @@ import {
   detectTimetableConflicts,
   createTimetableDraft,
   defaultTimetablePlan,
+  mergeTimetablePlan,
   loadTimetableDraftInputs,
   publishTimetableDraft,
   clearAllTimetableSlots,
@@ -38,7 +39,8 @@ import {
 import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
 import { renderTimetablePdf } from "../js/services/timetable-pdf.js";
 import { buildTimetableGrid, getTimetableSubjectCategory, timetableLetterhead } from "../js/services/timetable-layout.js";
-import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, namedTimetableRoom } from "../js/services/timetable-rules.js";
+import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isMathematics, isMorningPeriod, morningEnd,
+  namedTimetableRoom, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
@@ -770,6 +772,7 @@ async function renderMasterTab(container, profile) {
       const tbody = el("tbody", {});
 
       for (const period of periods) {
+        if (period.weekday && period.weekday !== day) continue;
         if (period.isBreak) {
           const row = el("tr", { class: "tt-break" });
           row.append(el("td", { class: "tt-period-col" }, [
@@ -1207,9 +1210,10 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   }
   const getCohortSlot = (periodId) => slots[day + "_" + periodId];
   const existing = getCohortSlot(period.id);
-  const currentIndex = periods.findIndex((item) => item.id === period.id);
-  const prevPeriod = periods[currentIndex - 1];
-  const nextPeriod = periods[currentIndex + 1];
+  const dayPeriods = periods.filter((p) => !p.weekday || p.weekday === day);
+  const currentIndex = dayPeriods.findIndex((item) => item.id === period.id);
+  const prevPeriod = dayPeriods[currentIndex - 1];
+  const nextPeriod = dayPeriods[currentIndex + 1];
   const prevSlot = prevPeriod && getCohortSlot(prevPeriod.id);
   const nextSlot = nextPeriod && getCohortSlot(nextPeriod.id);
   const roomOptions = { useNamedRooms: namedRoomsEnabled };
@@ -1225,7 +1229,7 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   if (existing && !existing.isFree) {
     const isPreset = STANDARD_ACTIVITIES.some((a) => a.code === existing.subjectCode);
     const isSubject = subjects.some((s) => s.code === existing.subjectCode);
-    if (existing.isActivity || isPreset || (!isSubject && existing.subjectCode)) {
+    if (existing.isActivity || (!isSubject && existing.subjectCode)) {
       currentMode = "activity";
       if (isPreset) {
         initialActivityPreset = existing.subjectCode;
@@ -1286,7 +1290,9 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
 
   const subjectSelect = el("select", {}, [
     el("option", { value: "" }, "Select academic subject"),
-    ...subjects.map((s) => el("option", { value: s.code, ...(s.code === existing?.subjectCode ? { selected: "true" } : {}) }, s.name)),
+    ...subjects.map((s) => el("option", { value: s.code,
+      disabled: isMathematics(s.code, s.name) && !isMorningPeriod(period, morningEnd(periods)) ? "true" : undefined,
+      ...(s.code === existing?.subjectCode ? { selected: "true" } : {}) }, s.name)),
   ]);
 
   const teacherSelect = el("select", {}, [el("option", { value: "" }, "Select teacher (optional)")]);
@@ -1716,8 +1722,9 @@ async function openAutoGenerateModal(profile, onComplete) {
   }
 
   const useNamedRooms = base.useNamedRooms === true;
-  const capacity = teaching.length * DAYS.length;
-  const canDouble = bell.some((period, index) => areAdjacentTeachingPeriods(period, bell[index + 1]));
+  const capacity = weeklyTeachingCapacity(teaching, DAYS);
+  const canDouble = DAYS.some((day) => bell.filter((p) => !p.weekday || p.weekday === day)
+    .some((period, index, dayBell) => areAdjacentTeachingPeriods(period, dayBell[index + 1])));
   const teachingIds = new Set(teaching.map(({ id }) => id));
   const savedReservations = base.slots.filter((slot) => (slot.isFree || slot.isActivity) && DAYS.includes(slot.day) &&
     teachingIds.has(slot.periodId) && cohorts.some(({ grade, stream }) =>
@@ -1727,24 +1734,16 @@ async function openAutoGenerateModal(profile, onComplete) {
   const reservations = cohorts.map(({ grade, stream }) => {
     const slots = savedReservations.filter((slot) => slot.grade === grade && (slot.stream || "") === stream);
     const free = slots.filter((slot) => slot.isFree).length;
-    return { free, activity: slots.length - free };
+    return { free, activity: slots.length - free, ppi: slots.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length };
   });
   const preserve = el("input", { type: "checkbox", checked: activities.length ? "true" : undefined });
   const overrides = new Map();
   let scope = "";
-  const countReserved = ({ free, activity }) => free + (preserve.checked ? activity : 0);
-  const reserved = () => scope ? countReserved(reservations[Number(scope)]) :
-    Math.max(0, ...reservations.filter((_, index) => !overrides.has(String(index))).map(countReserved));
-  const maxLessons = () => Math.max(0, capacity - reserved());
-  const defaultPlan = () => defaultTimetablePlan(subjects, DAYS.length, maxLessons());
-  const mergePlan = (entries, fallback) => {
-    const bySubject = new Map((entries || []).map((item) => [item.code, item]));
-    return fallback.map((item) => bySubject.get(item.code) || item);
-  };
-  let schoolPlan = mergePlan(base.plan, defaultPlan());
+  const defaultPlan = () => defaultTimetablePlan(subjects);
+  let schoolPlan = mergeTimetablePlan(base.plan, defaultPlan());
   for (const [index, { grade, stream }] of cohorts.entries()) {
     const saved = base.cohortPlans?.find((item) => item.grade === grade && (item.stream || "") === stream);
-    if (saved) overrides.set(String(index), mergePlan(saved.plan, schoolPlan));
+    if (saved) overrides.set(String(index), mergeTimetablePlan(saved.plan, schoolPlan));
   }
   const allocationTotal = el("strong");
   const allocationHint = el("small");
@@ -1810,7 +1809,11 @@ async function openAutoGenerateModal(profile, onComplete) {
     }
     const plan = readPlan();
     const requested = plan.reduce((sum, { count }) => sum + count, 0);
-    const available = maxLessons();
+    const ppiCount = plan.find((item) => item.code === "PPI")?.count || 0;
+    const applicable = scope ? [reservations[Number(scope)]] : reservations.filter((_, i) => !overrides.has(String(i)));
+    const reserved = Math.max(0, ...applicable.map(({ free, activity, ppi }) =>
+      free + (preserve.checked ? activity - Math.min(ppiCount, ppi) : 0)));
+    const available = capacity - reserved;
     const remaining = available - requested;
     const hasOverride = !!scope && differsFromSchoolPlan(plan);
     useSchoolPlan.hidden = !hasOverride;
@@ -1819,10 +1822,10 @@ async function openAutoGenerateModal(profile, onComplete) {
       : "This plan applies to classes without their own plan.";
     allocationTotal.textContent = `${requested} of ${available} weekly periods planned${scope ? "" : " per class"}`;
     allocationHint.textContent = remaining < 0
-      ? `Reduce the plan by ${-remaining} ${remaining === -1 ? "period" : "periods"}.`
+      ? `Add ${-remaining} teaching ${remaining === -1 ? "period" : "periods"} or adjust the plan.`
       : remaining > 0
         ? `${remaining} ${remaining === 1 ? "period remains" : "periods remain"} open.`
-        : (reserved() ? "Available periods exclude reserved slots." : "");
+        : (reserved ? "Available periods exclude reserved slots." : "");
     allocationStatus.toggleAttribute("data-over-capacity", remaining < 0);
   }
 
@@ -1849,7 +1852,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     el("p", { class: "tt-plan-help" }, [
       icon("info", "text-sm"),
       el("span", {}, ["A ", el("strong", {}, "double lesson"), " uses two periods back to back. ",
-        "Five weekly periods with a double means one pair and three singles. Enter 0 to skip a subject."]),
+        "Enter 0 to skip a subject. Set counts per class for language and religion alternatives. Mathematics uses morning periods only."]),
     ]),
     el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
       el("table", { class: `tt-plan-table${useNamedRooms ? " tt-plan-table--rooms" : ""}` }, [
@@ -1885,21 +1888,22 @@ async function openAutoGenerateModal(profile, onComplete) {
         lockedSlots: preserve.checked ? savedReservations : freeSlots, useNamedRooms,
       });
       const conflicts = detectTimetableConflicts(draft.slots, { useNamedRooms });
+      const incomplete = draft.scheduled < draft.target || draft.issues.some((issue) => issue.missingDouble);
       const previewError = el("p", { class: "tt-plan-error", role: "alert" });
       const back = el("button", { type: "button", class: "btn btn--ghost", onClick: () => {
         body.replaceChildren(form);
         previewButton.focus();
       } }, "Edit lesson plan");
       const save = el("button", { type: "button", class: "btn btn--primary",
-        disabled: conflicts.length || !draft.slots.length ? "true" : undefined,
+        disabled: conflicts.length || !draft.slots.length || incomplete ? "true" : undefined,
         onClick: async () => {
           const restoreSave = busyButton(save, "Saving timetable…");
           back.disabled = true;
           previewError.textContent = "";
           try {
             const currentBell = await listPeriods(true);
-            const signature = (items) => JSON.stringify(items.map(({ id, name, startTime, endTime, isBreak }) =>
-              [id, name, startTime, endTime, isBreak]));
+            const signature = (items) => JSON.stringify(items.map(({ id, name, startTime, endTime, isBreak, weekday }) =>
+              [id, name, startTime, endTime, isBreak, weekday]));
             if (signature(currentBell) !== signature(bell)) {
               throw new Error("The bell schedule changed. Reopen the generator to create a new preview.");
             }
@@ -1920,6 +1924,7 @@ async function openAutoGenerateModal(profile, onComplete) {
       const issues = draft.issues.map((issue) => {
         const detail = [
           issue.unscheduled ? `${issue.unscheduled} unscheduled` : "",
+          issue.unscheduled && issue.morningOnly ? "needs an available morning period on a separate day" : "",
           issue.unscheduled && issue.roomOverCapacity ? `${issue.roomOverCapacity} has more lessons requested than available periods` : "",
           issue.unassigned ? `${issue.unassigned} need a teacher (${issue.hasTeacher ? "assigned staff at capacity or unavailable" : "no faculty assignment"})` : "",
           issue.missingDouble ? "double lesson could not be placed" : "",
@@ -1952,7 +1957,7 @@ async function openAutoGenerateModal(profile, onComplete) {
             (draft.keptActivities ? ` · ${draft.keptActivities} activity periods kept` : "") +
             (draft.keptFreePeriods ? ` · ${draft.keptFreePeriods} free periods kept` : "")),
           conflicts.length ? el("ul", { class: "tt-chart-unstaffed" }, conflicts.map(({ message }) => el("li", {}, message))) : null,
-          issues.length ? el("details", {}, [
+          issues.length ? el("details", { open: incomplete ? "true" : undefined }, [
             el("summary", {}, `Review ${issues.length} class and subject allocations`),
             el("ul", {}, issues),
           ]) : null,
@@ -2222,6 +2227,7 @@ async function exportMasterToExcel(e) {
 
     for (const day of DAYS) {
       for (const p of periods) {
+        if (p.weekday && p.weekday !== day) continue;
         if (p.isBreak) {
           const breakRow = [day, p.name, `${p.startTime}–${p.endTime}`];
           for (let i = 0; i < cohorts.length; i++) breakRow.push(`— ${p.name} —`);
@@ -2418,7 +2424,8 @@ function renderPeriods(container, profile) {
       el("div", {}, [
         el("h3", { style: "margin:0 0 2px; color:var(--color-primary-900); font-family:var(--font-display);" }, "Instructional Periods & Bell Times"),
         el("p", { class: "text-muted text-xs", style: "margin:0;" },
-          `${lessonCount} Lessons (${lessonTotalMins} min) · ${breakCount} Breaks (${breakTotalMins} min) · School Day: ${daySpan}`
+          periods.some((p) => p.weekday) ? `${weeklyTeachingCapacity(periods, DAYS)} teaching periods per week` :
+            `${lessonCount} Lessons (${lessonTotalMins} min) · ${breakCount} Breaks (${breakTotalMins} min) · School Day: ${daySpan}`
         ),
       ]),
       el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; align-items:center;" }, [
@@ -2560,7 +2567,7 @@ function renderPeriods(container, profile) {
           el("span", {
             style: `width:26px; height:26px; border-radius:6px; background:${isBreak ? "#fef3c7" : "var(--color-primary-50, #f0f7ff)"}; color:${isBreak ? "#92400e" : "var(--color-primary-800)"}; display:flex; align-items:center; justify-content:center; flex-shrink:0;`,
           }, [icon(pIcon, "text-xs")]),
-          el("span", { style: "font-weight:700; color:var(--color-ink);" }, p.name),
+          el("span", { style: "font-weight:700; color:var(--color-ink);" }, [p.name, p.weekday].filter(Boolean).join(" · ")),
         ]),
       ]),
 
@@ -2786,6 +2793,11 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     type: "checkbox",
     ...(currentType === "break" ? { checked: "true" } : {}),
   });
+  const weekday = el("select", { id: "tt-period-weekday" }, [
+    el("option", { value: "" }, "Every school day"),
+    ...DAYS.map((day) => el("option", { value: day }, day)),
+  ]);
+  weekday.value = existing?.weekday || "";
 
   // Duration Presets Chips
   const lessonPresets = [35, 40, 45];
@@ -2890,6 +2902,10 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     type: "checkbox",
     ...(canShift ? { checked: "true" } : {}),
   });
+  weekday.addEventListener("change", () => {
+    shiftCheck.disabled = !!weekday.value;
+    shiftCheck.checked = canShift && !weekday.value;
+  });
 
   const modalTitle = isEdit
     ? `Edit "${existing.name}"`
@@ -2899,6 +2915,10 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
 
   body.append(
     typeToggleWrap,
+    el("div", { class: "field" }, [
+      el("label", { for: weekday.id }, "Teaching day"), weekday,
+      el("small", {}, "For weekly PPI, add one teaching period on its day, then assign PPI as an activity in the timetable."),
+    ]),
     el("div", { class: "field" }, [
       el("label", {}, "Period Name"),
       nameInput,
@@ -2954,13 +2974,17 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     const newStart = startInput.value;
     const newEnd = endInput.value;
     const newDur = calculateDurationMinutes(newStart, newEnd);
-    if (newDur <= 0) return toast("End time must be after start time.", "error");
+    if (newEnd <= newStart) return toast("End time must be after start time.", "error");
+    if (weekday.value && (breakCheck.checked || isBreakPeriod({ name: nameInput.value }))) {
+      return toast("Select Every school day for a break.", "error");
+    }
 
     const restore = busyButton(e.submitter, "Saving…");
 
     try {
       // 1. Shift subsequent periods forward if enabled
-      if (canShift && shiftCheck.checked) {
+      let shiftedPeriods = [];
+      if (canShift && shiftCheck.checked && !weekday.value) {
         const startMins = timeToMinutes(newStart);
         const periodsToShift = periods.filter((p) => {
           if (existing && p.id === existing.id) return false;
@@ -2968,12 +2992,11 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
         });
 
         if (periodsToShift.length > 0) {
-          const shiftedPeriods = periodsToShift.map((p) => ({
+          shiftedPeriods = periodsToShift.map((p) => ({
             ...p,
             startTime: addMinutesToTime(p.startTime, newDur),
             endTime: addMinutesToTime(p.endTime, newDur),
           }));
-          await batchUpdatePeriods(profile.uid, shiftedPeriods);
         }
       }
 
@@ -2983,12 +3006,13 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
         startTime: newStart,
         endTime: newEnd,
         isBreak: breakCheck.checked || isBreakPeriod({ name: nameInput.value }),
+        weekday: weekday.value,
       };
 
       if (isEdit) {
         await updatePeriod(profile.uid, existing.id, payload);
       } else {
-        await addPeriod(profile.uid, payload);
+        await addPeriod(profile.uid, payload, shiftedPeriods);
       }
 
       periods = await listPeriods(true);

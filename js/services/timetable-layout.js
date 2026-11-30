@@ -41,9 +41,14 @@ export function buildTimetableGrid({
       for (let index = 0; index < columns.length; index++) {
         const period = columns[index];
         if (period.isBreak) continue;
+        if (period.weekday && period.weekday !== day) {
+          cells.push({ index, colspan: 1, unavailable: true, empty: "—" });
+          continue;
+        }
         const slot = getSlot(day, period.id, cohort);
         const nextPeriod = columns[index + 1];
-        const next = nextPeriod && !nextPeriod.isBreak ? getSlot(day, nextPeriod.id, cohort) : null;
+        const next = nextPeriod && !nextPeriod.isBreak && (!nextPeriod.weekday || nextPeriod.weekday === day)
+          ? getSlot(day, nextPeriod.id, cohort) : null;
         const merged = canMergeLessons(slot, next, period, nextPeriod, { useNamedRooms });
         const conflict = !!slot && (conflictIds.has(slot.id) || (merged && conflictIds.has(next.id)));
         const isFree = slot?.isFree === true;

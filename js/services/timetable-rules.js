@@ -32,6 +32,82 @@ export function timeToMinutes(time) {
   return (hours || 0) * 60 + (minutes || 0);
 }
 
+export function isMathematics(code, name) {
+  return [code, name].some((value) => /^(mat|math|maths|mathematics)$/i.test(String(value || "").trim()));
+}
+
+export function morningEnd(periods) {
+  const lunches = periods.filter((p) => /\blunch\b/i.test(p.name || ""));
+  return lunches.length ? Math.min(...lunches.map((p) => timeToMinutes(p.startTime))) : 12 * 60;
+}
+
+export function isMorningPeriod(period, cutoff) {
+  return timeToMinutes(period.startTime) < 12 * 60 && timeToMinutes(period.endTime) <= cutoff;
+}
+
+export function weeklyTeachingCapacity(periods, days) {
+  return periods.reduce((total, p) => total + (isBreakPeriod(p) ? 0 :
+    p.weekday ? Number(days.includes(p.weekday)) : days.length), 0);
+}
+
+export function validateBellSchedule(periods) {
+  const sorted = [...periods].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  const previousByDay = new Map();
+  const validTime = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
+  for (const period of sorted) {
+    if (!validTime.test(period.startTime) || !validTime.test(period.endTime) ||
+        timeToMinutes(period.endTime) <= timeToMinutes(period.startTime)) {
+      throw new Error(`Set valid start and end times for ${period.name}.`);
+    }
+    if (period.weekday && (!DAYS.includes(period.weekday) || isBreakPeriod(period))) {
+      throw new Error("Choose a school weekday for a weekly teaching period.");
+    }
+    for (const day of period.weekday ? [period.weekday] : DAYS) {
+      const previous = previousByDay.get(day);
+      if (previous && timeToMinutes(period.startTime) < timeToMinutes(previous.endTime)) {
+        throw new Error(`${period.name} overlaps ${previous.name} on ${day}. Adjust the bell schedule first.`);
+      }
+      previousByDay.set(day, period);
+    }
+  }
+}
+
+export function checkLessonPeriod(slot, period, cutoff) {
+  if (!DAYS.includes(slot.day)) throw new Error("Choose a school weekday for the lesson.");
+  if (!period || isBreakPeriod(period) || (period.weekday && period.weekday !== slot.day)) {
+    throw new Error(`Select a teaching period available on ${slot.day}.`);
+  }
+  if (isMathematics(slot.subjectCode, slot.subjectName) && !isMorningPeriod(period, cutoff)) {
+    throw new Error(`Mathematics requires a morning period on ${slot.day}.`);
+  }
+}
+
+export function validateTeacherLoads(slots, previous = []) {
+  function counts(lessons) {
+    const totals = new Map();
+    for (const { isFree, teacherId, teacherName, day } of lessons) {
+      if (isFree || !teacherId) continue;
+      if (!totals.has(teacherId)) totals.set(teacherId, { name: teacherName || teacherId, days: new Map(), week: 0 });
+      const load = totals.get(teacherId);
+      load.week++;
+      load.days.set(day, (load.days.get(day) || 0) + 1);
+    }
+    return totals;
+  }
+  const before = counts(previous);
+  for (const [id, load] of counts(slots)) {
+    const old = before.get(id);
+    for (const [day, count] of load.days) {
+      if (count > MAX_TEACHER_DAILY_LESSONS && count > (old?.days.get(day) || 0)) {
+        throw new Error(`${load.name} exceeds the ${MAX_TEACHER_DAILY_LESSONS}-period daily limit on ${day}.`);
+      }
+    }
+    if (load.week > MAX_TEACHER_WEEKLY_LESSONS && load.week > (old?.week || 0)) {
+      throw new Error(`${load.name} exceeds the ${MAX_TEACHER_WEEKLY_LESSONS}-period weekly limit.`);
+    }
+  }
+}
+
 export function areAdjacentTeachingPeriods(first, next) {
   return !!(first?.endTime && next?.startTime && !isBreakPeriod(first) && !isBreakPeriod(next) &&
     timeToMinutes(first.endTime) === timeToMinutes(next.startTime));

@@ -88,7 +88,6 @@ export async function createSchool(superAdminUserId, { name, address, phone, ema
     createdBy: superAdminUserId,
   });
   const schoolId = schoolRef.id;
-
   const secondary = initializeApp(firebaseApp.options, `secondary-${Date.now()}`);
   attachAppCheck(secondary);
   const secondaryAuth = getAuth(secondary);
@@ -236,4 +235,4 @@ export async function rejectSchoolOwnershipTransfer(superAdminUserId, schoolId) 
   const schoolRef = doc(db, "schools", schoolId);
   await updateDoc(schoolRef, { pendingTransfer: null });
   await logAction(superAdminUserId, "reject_ownership_transfer", "schools", schoolId);
-}
+}

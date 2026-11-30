@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   detectTimetableConflicts,
   buildCollisionFreeSchedule,
   createTimetableDraft,
+  defaultTimetablePlan,
   DAYS,
   DEFAULT_PERIODS,
   generateSecureShareToken,
@@ -22,6 +23,105 @@ import { renderTimetablePdf } from "../../js/services/timetable-pdf.js";
 import { FREE_PERIOD } from "../../js/services/timetable-rules.js";
 
 describe("Timetable Conflict Detection & Scheduling Engine", () => {
+  const coreCodes = ["ENG", "MATH", "SCI", "CRA", "KIS", "CRE", "SST", "PTS", "AGR"];
+  const asSubjects = (codes) => codes.map((code) => ({ code, name: code }));
+  const standardBell = DEFAULT_PERIODS.map((period, index) => ({ ...period, id: `p${index}` }));
+
+  it("keeps the only practical pair open when Maths can use another morning period", () => {
+    const periods = [
+      { id: "a", startTime: "08:00", endTime: "08:40" },
+      { id: "b", startTime: "08:40", endTime: "09:20" },
+      { id: "c", startTime: "10:00", endTime: "10:40" },
+    ];
+    const cohorts = Array.from({ length: 10 }, (_, i) => ({ grade: "Grade 7", stream: String(i) }));
+    const draft = createTimetableDraft({ cohorts, instructionalPeriods: periods, days: ["Monday"], attempts: 1,
+      subjects: asSubjects(["MATH", "SCI"]), plan: [{ code: "MATH", count: 1 }, { code: "SCI", count: 2, double: true }] });
+    expect(draft).toMatchObject({ scheduled: 30, doubles: 10 });
+    expect(draft.slots.filter((s) => s.subjectCode === "MATH").every((s) => s.periodId === "c")).toBe(true);
+  });
+
+  it("uses current bell times when selected period data is stale and reports a shortfall through the legacy generator", () => {
+    const options = { cohorts: [{ grade: "Grade 8" }], instructionalPeriods: [standardBell[0]],
+      periods: [{ ...standardBell[0], startTime: "13:00", endTime: "13:40" }], subjects: asSubjects(["MATH"]),
+      plan: [{ code: "MATH", count: 5 }] };
+    expect(createTimetableDraft(options)).toMatchObject({ scheduled: 0, issues: [{ unscheduled: 5, morningOnly: true }] });
+    expect(() => buildCollisionFreeSchedule(options)).toThrow(/unscheduled/);
+    expect(() => createTimetableDraft({ ...options, days: ["Funday"] })).toThrow(/weekday/);
+    expect(() => createTimetableDraft({ ...options, attempts: Infinity })).toThrow(/attempts/);
+    expect(() => createTimetableDraft({ ...options, plan: [{ code: "MATH", count: "" }] })).toThrow(/weekly lesson count/);
+  });
+
+  it("balances seven streams when Friday has an extra period reserved for PPI", () => {
+    const subjects = asSubjects(["MATH", "ENG", "KIS", "SCI", "AGR", "CRA", "PTS", "SST", "CRE", "PPI"]);
+    const cohorts = Array.from({ length: 7 }, (_, i) => ({ grade: `Grade ${7 + i % 3}`, stream: `Stream ${i}` }));
+    const periods = Array.from({ length: 8 }, (_, i) => ({
+      id: `p${i}`, startTime: i === 1 ? "08:40" : `${8 + i}:00`, endTime: `${8 + i}:40`,
+    }));
+    periods.push({ id: "ppi", weekday: "Friday", startTime: "07:20", endTime: "08:00" });
+    const lockedSlots = cohorts.map((c) => ({ ...c, day: "Friday", periodId: "ppi", subjectCode: "PPI", isActivity: true }));
+    const teachers = subjects.flatMap(({ code }) => [0, 1].map((group) => ({
+      id: code + group, teachingAssignments: cohorts.filter((_, i) => i % 2 === group).map((c) => ({ ...c, subjectCode: code })),
+    })));
+    let seed = 1;
+    const random = vi.spyOn(Math, "random").mockImplementation(() => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    });
+    try {
+      const result = createTimetableDraft({ cohorts, instructionalPeriods: periods, subjects, teachers, lockedSlots });
+      expect(result).toMatchObject({ target: 280, scheduled: 280, staffed: 280, doubles: 7, keptActivities: 7, issues: [] });
+      expect(detectTimetableConflicts(result.slots)).toEqual([]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("suggests fixed weekly counts and leaves ambiguous alternatives and custom subjects for the school", () => {
+    const counts = (codes) => Object.fromEntries(defaultTimetablePlan(asSubjects(codes)).map((item) => [item.code, item.count]));
+    expect(counts([...coreCodes].reverse())).toEqual({
+      ENG: 5, MATH: 5, SCI: 5, CRA: 5, KIS: 4, CRE: 4, SST: 4, PTS: 4, AGR: 4,
+    });
+    expect(counts(["KSL", "HRE", "PPI", "DRAMA"])).toEqual({ KSL: 4, HRE: 4, PPI: 1, DRAMA: 0 });
+    expect(counts(["KSL", "KIS", "CRE", "IRE"])).toEqual({ KSL: 0, KIS: 0, CRE: 0, IRE: 0 });
+  });
+
+  it("fits 40 classroom lessons and one reserved Friday PPI in each stream", () => {
+    const cohorts = ["East", "West"].map((stream) => ({ grade: "Grade 7", stream }));
+    const subjects = asSubjects([...coreCodes, "PPI"]);
+    const extra = { id: "weekly", name: "Weekly session", weekday: "Friday", startTime: "07:20", endTime: "08:00" };
+    const periods = [extra, ...standardBell];
+    const lockedSlots = cohorts.map((cohort) => ({
+      ...cohort, day: "Friday", periodId: extra.id, isActivity: true, subjectCode: "PPI",
+    }));
+    const options = { cohorts, subjects, periods, instructionalPeriods: periods, lockedSlots,
+      plan: defaultTimetablePlan(subjects), teachers: subjects.map(({ code }) => ({
+        id: code, teachingAssignments: [{ grade: "Grade 7", subjectCode: code }],
+      })) };
+    const draft = createTimetableDraft(options);
+    expect(draft).toMatchObject({ target: 80, scheduled: 80, keptActivities: 2 });
+    expect(detectTimetableConflicts(draft.slots)).toEqual([]);
+    for (const { stream } of cohorts) {
+      const week = draft.slots.filter((s) => s.stream === stream);
+      for (const { code, count } of options.plan) expect(week.filter((s) => s.subjectCode === code)).toHaveLength(count);
+      expect(week.filter((s) => s.periodId === extra.id)).toMatchObject([{ day: "Friday", subjectCode: "PPI" }]);
+      expect(week.filter((s) => s.subjectCode === "MATH").every((s) =>
+        periods.find((p) => p.id === s.periodId).endTime <= "12:20")).toBe(true);
+    }
+    expect(() => createTimetableDraft({ ...options, periods: standardBell, instructionalPeriods: standardBell }))
+      .toThrow(/41 lessons with 40/);
+  });
+
+  it("reports Maths that cannot fit before lunch or noon, including custom Mathematics codes", () => {
+    const periods = [
+      { id: "early", name: "Early", startTime: "11:40", endTime: "12:20" },
+      { id: "late", name: "Late", startTime: "13:00", endTime: "13:40" },
+    ];
+    const options = { cohorts: [{ grade: "Grade 8" }], days: ["Friday"], instructionalPeriods: periods,
+      subjects: [{ code: "MAT", name: "Mathematics" }], plan: [{ code: "MAT", count: 1 }] };
+    expect(createTimetableDraft(options)).toMatchObject({ slots: [], issues: [{ morningOnly: true, unscheduled: 1 }] });
+    const lunch = { id: "lunch", name: "Lunch", startTime: "12:20", endTime: "13:00" };
+    expect(createTimetableDraft({ ...options, periods: [...periods, lunch] }).slots).toMatchObject([{ periodId: "early" }]);
+  });
   it.each([2, 3])("spreads %i requested single periods across days and keeps saved free slots", (count) => {
     const cohort = { grade: "Grade 7", stream: "East" };
     const periods = DEFAULT_PERIODS.slice(0, 2).map((period, index) => ({ ...period, id: `p${index}` }));

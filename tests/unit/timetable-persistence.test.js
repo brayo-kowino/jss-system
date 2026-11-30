@@ -29,7 +29,7 @@ vi.mock("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js", () =
   });
   return {
     collection: (_, name) => name,
-    doc: (_, ...segments) => segments.join("/"),
+    doc: (_, ...segments) => segments.length ? segments.join("/") : { id: "new-period" },
     where: (field, op, value) => [field, value],
     query: (collection, ...filters) => ({ collection, filters }),
     getDocs,
@@ -71,7 +71,7 @@ vi.mock("../../js/services/pdf.util.js", async (importOriginal) => ({
 import {
   assignDoubleSlot, assignSlot, clearClassTimetableSlots, clearDoubleSlot, createSharedTimetable, getMasterTimetable,
   getTeacherTimetable, getTimetableRoomMode, listPeriods, loadTimetableDraftInputs, markSlotFree,
-  publishTimetableDraft, setTimetableRoomMode,
+  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod,
 } from "../../js/services/timetable.service.js";
 import { triggerBlobDownload } from "../../js/services/pdf.util.js";
 import * as timetableView from "../../views/timetable.js";
@@ -90,6 +90,7 @@ describe("Publishing a timetable draft", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     firestore.docs.clear();
+    firestore.docs.set("periods/p1", { schoolId: "school", name: "Period 1", startTime: "08:00", endTime: "08:40" });
     firestore.docs.set("timetable_slots/legacy-slot", legacy);
     firestore.commits = 0;
     firestore.failAt = -1;
@@ -100,7 +101,64 @@ describe("Publishing a timetable draft", () => {
     firestore.failAt = 2;
     await expect(publishTimetableDraft("admin", createDraft(451, "MATH"), base)).rejects.toThrow("Interrupted write");
     expect(await getMasterTimetable(true)).toEqual([{ ...legacy, id: "legacy-slot" }]);
-    expect(firestore.docs.size).toBe(1);
+    expect(firestore.docs.size).toBe(2);
+  });
+
+  it("enforces morning Maths on manual edits, publication, and bell changes", async () => {
+    const late = { schoolId: "school", name: "Afternoon", startTime: "13:00", endTime: "13:40" };
+    firestore.docs.set("periods/late", late);
+    const invalid = { ...legacy, subjectCode: "MAT", subjectName: "Mathematics", periodId: "late" };
+    await expect(assignSlot("admin", invalid)).rejects.toThrow(/morning/);
+    await expect(publishTimetableDraft("admin", { slots: [invalid], issues: [], plan: [] },
+      await loadTimetableDraftInputs())).rejects.toThrow(/morning/);
+    await assignSlot("admin", { ...invalid, periodId: "p1" });
+    await expect(updatePeriod("admin", "p1", { ...late, startTime: "14:00", endTime: "14:40" })).rejects.toThrow(/morning/);
+    expect(firestore.docs.get("periods/p1").startTime).toBe("08:00");
+  });
+
+  it("counts the revised teacher workload on manual edits and rejects overloaded drafts", async () => {
+    const slots = Array.from({ length: 7 }, (_, i) => {
+      const periodId = `lesson-${i}`;
+      firestore.docs.set(`periods/${periodId}`, { schoolId: "school", name: periodId,
+        startTime: `${i + 9}:00`, endTime: `${i + 9}:40` });
+      return { ...legacy, periodId, teacherId: "eng", teacherName: "English teacher" };
+    });
+    for (const slot of slots.slice(0, 6)) await assignSlot("admin", slot);
+    await assignSlot("admin", { ...slots[0], room: "Hall" });
+    await expect(assignSlot("admin", slots[6])).rejects.toThrow(/daily limit on Monday/);
+    const base = await loadTimetableDraftInputs();
+    await expect(publishTimetableDraft("admin", { slots, issues: [], plan: [] }, base)).rejects.toThrow(/daily limit/);
+    const week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].flatMap((day) =>
+      slots.slice(0, 6).map((slot) => ({ ...slot, day })));
+    await expect(publishTimetableDraft("admin", { slots: week, issues: [], plan: [] }, base)).rejects.toThrow(/weekly limit/);
+    expect((await loadTimetableDraftInputs()).revision).toBe(base.revision);
+  });
+
+  it("keeps the active timetable when a preview is missing a requested practical double", async () => {
+    const base = await loadTimetableDraftInputs();
+    const draft = { ...createDraft(1, "SCI"), issues: [{ missingDouble: true, unscheduled: 0 }] };
+    await expect(publishTimetableDraft("admin", draft, base)).rejects.toThrow(/requested double/);
+    expect(await getMasterTimetable(true)).toEqual([{ ...legacy, id: "legacy-slot" }]);
+  });
+
+  it("keeps the extra weekly period on its configured day after saving and sharing", async () => {
+    const id = await addPeriod("admin", { name: "Weekly session", weekday: "Friday", startTime: "07:20", endTime: "08:00" });
+    const period = (await listPeriods(true)).find((p) => p.id === id);
+    const ppi = { ...legacy, periodId: id, subjectCode: "PPI", isActivity: true };
+    await expect(assignSlot("admin", ppi)).rejects.toThrow(/available on Monday/);
+    await assignSlot("admin", { ...ppi, day: "Friday" });
+    const slots = await getMasterTimetable(true);
+    const { payload } = await createSharedTimetable("admin", { slots, periods: [period] });
+    expect(payload.periods[0].weekday).toBe("Friday");
+    expect(payload.slots.find((s) => s.periodId === id)).toMatchObject({ day: "Friday", subjectCode: "PPI" });
+  });
+
+  it("allows the school to add a morning period to correct a legacy afternoon Maths timetable", async () => {
+    firestore.docs.set("periods/late", { schoolId: "school", name: "Afternoon", startTime: "13:00", endTime: "13:40" });
+    firestore.docs.set("timetable_slots/legacy-slot", { ...legacy, subjectCode: "MATH", periodId: "late" });
+    const id = await addPeriod("admin", { name: "Extra morning session", startTime: "07:20", endTime: "08:00" });
+    await assignSlot("admin", { ...legacy, subjectCode: "MATH", periodId: id }, { removePeriodIds: ["late"] });
+    expect(await getMasterTimetable(true)).toMatchObject([{ subjectCode: "MATH", periodId: id }]);
   });
 
   it("switches all batches together and rejects another draft based on the old revision", async () => {
@@ -110,11 +168,15 @@ describe("Publishing a timetable draft", () => {
     const active = await getMasterTimetable(true);
     expect(active).toHaveLength(451);
     expect(active.every((slot) => slot.subjectCode === "MATH")).toBe(true);
-    expect(firestore.docs.size).toBe(452);
+    expect(firestore.docs.size).toBe(453);
   });
 
   it("stores the approved lessons as one weekly document per stream", async () => {
     const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+    for (let i = 1; i < 8; i++) {
+      firestore.docs.set(`periods/p${i + 1}`, { schoolId: "school", name: `Period ${i + 1}`,
+        startTime: `${8 + i}:00`, endTime: `${8 + i}:40` });
+    }
     const slots = Array.from({ length: 7 }, (_, index) => days.flatMap((day) =>
       Array.from({ length: 8 }, (_, period) => ({
         ...legacy, stream: `Stream ${index + 1}`, day, periodId: `p${period + 1}`,
@@ -123,7 +185,7 @@ describe("Publishing a timetable draft", () => {
     const weeks = [...firestore.docs.values()].filter((record) => record.kind === "class_week");
     expect(weeks).toHaveLength(7);
     expect(weeks.every(({ lessons }) => lessons.length === 40 && lessons.every((slot) => !("stream" in slot)))).toBe(true);
-    expect(firestore.docs.size).toBe(8);
+    expect(firestore.docs.size).toBe(16);
     const active = await getMasterTimetable(true);
     expect(active).toHaveLength(280);
     expect(new Set(active.map(({ id }) => id)).size).toBe(280);

@@ -56,7 +56,7 @@ export function renderTimetableChart(grid, letterhead, { onEdit } = {}) {
         const timeLabel = cell.colspan === 2 ? `${period.startTime} - ${grid.columns[column + 1].endTime}` : period.time;
         const description = [day, row.label, timeLabel, cell.title || "Assign lesson", cell.detail,
           cell.colspan === 2 ? "Double lesson" : "", cell.conflict ? "Booking conflict" : ""].filter(Boolean).join(", ");
-        const child = onEdit ? el("button", {
+        const child = onEdit && !cell.unavailable ? el("button", {
           type: "button", class: `tt-chart-cell-button${cell.slot ? "" : " tt-chart-cell-button--empty"}`,
           title: description, "aria-label": description, onClick: () => onEdit(day, period, cell.slot, row.cohort),
         }, cell.slot ? content : icon("add", "text-xs")) : content;

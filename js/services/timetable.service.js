@@ -6,9 +6,7 @@
 import {
   collection,
   doc,
-  addDoc,
   setDoc,
-  updateDoc,
   getDoc,
   getDocFromServer,
   runTransaction,
@@ -30,16 +28,17 @@ import timetableGridCss from "../../css/timetable-grid.css?raw";
 import { cached, invalidate } from "./query-cache.js";
 import { buildDeepLink } from "./deep-link.service.js";
 
-import { createTimetableDraft } from "./timetable-engine.js";
+import { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan } from "./timetable-engine.js";
 import {
   DAYS, FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isBreakPeriod, namedTimetableRoom, roomBookingKey, timeToMinutes,
+  checkLessonPeriod, morningEnd, validateBellSchedule, validateTeacherLoads,
 } from "./timetable-rules.js";
 
 export {
   DAYS, DOUBLE_ELIGIBLE_SUBJECTS, MAX_TEACHER_DAILY_LESSONS, MAX_TEACHER_WEEKLY_LESSONS,
   SHARED_VENUES, isBreakPeriod, isDoubleAllowed, isDoubleEligibleSubject, timeToMinutes,
 } from "./timetable-rules.js";
-export { createTimetableDraft, defaultTimetablePlan } from "./timetable-engine.js";
+export { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan };
 
 export const DEFAULT_PERIODS = [
   { name: "Period 1", startTime: "08:00", endTime: "08:40", isBreak: false },
@@ -59,6 +58,10 @@ export const DEFAULT_PERIODS = [
 
 function periodsCacheKey() {
   return `periods:${getCurrentSchoolId()}`;
+}
+
+function periodSignature(p) {
+  return JSON.stringify([p.name?.trim().toLowerCase(), p.startTime, p.endTime, isBreakPeriod(p), p.weekday || ""]);
 }
 
 export async function listPeriods(forceRefresh = false) {
@@ -81,7 +84,7 @@ export async function listPeriods(forceRefresh = false) {
     const seen = new Set();
     const unique = [];
     for (const p of all) {
-      const key = `${p.name || ""}_${p.startTime || ""}_${p.endTime || ""}_${!!p.isBreak}`.toLowerCase().trim();
+      const key = periodSignature(p);
       if (!seen.has(key)) {
         seen.add(key);
         unique.push(p);
@@ -98,13 +101,13 @@ export async function seedDefaultPeriodsIfEmpty() {
   const existingDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
   // If duplicate periods exist from a previous concurrent seed, clean up unassigned duplicates
-  if (existingDocs.length > DEFAULT_PERIODS.length) {
+  if (new Set(existingDocs.map(periodSignature)).size < existingDocs.length) {
     const usedPeriodIds = new Set((await readSchedule(schoolId)).slots.map((slot) => slot.periodId));
     
     const seen = new Map();
     const duplicateIdsToDelete = [];
     for (const p of existingDocs) {
-      const key = `${p.name || ""}_${p.startTime || ""}_${p.endTime || ""}_${!!p.isBreak}`.toLowerCase().trim();
+      const key = periodSignature(p);
       if (seen.has(key)) {
         // If this duplicate is not used by any slot, queue for deletion
         if (!usedPeriodIds.has(p.id)) {
@@ -158,61 +161,53 @@ export function calculateDurationMinutes(startTime, endTime) {
   return end >= start ? end - start : (1440 - start + end);
 }
 
-export async function addPeriod(userId, { name, startTime, endTime, isBreak }) {
-  if (!name?.trim()) throw new Error("Period name is required.");
-  if (!startTime || !endTime) throw new Error("Start and end time are required.");
-  const resolvedBreak = isBreakPeriod({ name, isBreak });
-  const ref_ = await addDoc(collection(db, "periods"), {
-    schoolId: getCurrentSchoolId(),
-    name: name.trim(),
-    startTime,
-    endTime,
-    isBreak: resolvedBreak,
-    createdAt: serverTimestamp(),
+async function savePeriodChanges(userId, changes, action, newId = "") {
+  const schoolId = getCurrentSchoolId();
+  const schedule = await readSchedule(schoolId, { fromServer: true });
+  const current = await listPeriods(true);
+  const byId = new Map(current.map((p) => [p.id, p]));
+  const writes = changes.map((change) => {
+    if (!change.name?.trim()) throw new Error("Period name is required.");
+    if (change.id !== newId && !byId.has(change.id)) throw new Error("The period was removed. Refresh and try again.");
+    const period = { ...byId.get(change.id), ...change };
+    const data = {
+      name: period.name.trim(), startTime: period.startTime, endTime: period.endTime,
+      isBreak: isBreakPeriod(period), weekday: period.weekday || "",
+    };
+    byId.set(change.id, { ...data, id: change.id });
+    return { id: change.id, data };
+  });
+  const updated = [...byId.values()];
+  validateBellSchedule(updated);
+  const cutoff = morningEnd(updated);
+  const changedIds = new Set(writes.map(({ id }) => id));
+  const lunchChanged = morningEnd(current) !== cutoff;
+  for (const slot of schedule.slots) {
+    if (changedIds.has(slot.periodId) || lunchChanged) checkLessonPeriod(slot, byId.get(slot.periodId), cutoff);
+  }
+  await commitTimetableChange(schoolId, schedule.revision, (transaction) => {
+    for (const { id, data } of writes) {
+      transaction.set(doc(db, "periods", id), {
+        ...data, schoolId, updatedAt: serverTimestamp(), ...(id === newId ? { createdAt: serverTimestamp() } : {}),
+      }, { merge: true });
+    }
   });
   invalidate(periodsCacheKey());
-  await logAction(userId, "create_period", "periods", ref_.id);
-  return ref_.id;
+  await logAction(userId, action, "periods", changes.length === 1 ? changes[0].id : schoolId);
 }
 
-export async function updatePeriod(userId, id, { name, startTime, endTime, isBreak }) {
-  const resolvedBreak = isBreakPeriod({ name, isBreak });
-  if (resolvedBreak) {
-    const { slots } = await readSchedule(getCurrentSchoolId(), { fromServer: true });
-    if (slots.some((slot) => slot.periodId === id)) {
-      throw new Error("Move or clear the lessons in this period before converting it to a break.");
-    }
-  }
-  await updateDoc(doc(db, "periods", id), {
-    name: name.trim(),
-    startTime,
-    endTime,
-    isBreak: resolvedBreak,
-    updatedAt: serverTimestamp(),
-  });
-  invalidate(periodsCacheKey());
-  await logAction(userId, "update_period", "periods", id);
+export async function addPeriod(userId, period, shiftedPeriods = []) {
+  const id = doc(collection(db, "periods")).id;
+  await savePeriodChanges(userId, [...shiftedPeriods, { ...period, id }], "create_period", id);
+  return id;
+}
+
+export function updatePeriod(userId, id, period) {
+  return savePeriodChanges(userId, [{ ...period, id }], "update_period");
 }
 
 export async function batchUpdatePeriods(userId, updatedPeriods) {
-  if (!updatedPeriods || !updatedPeriods.length) return;
-  const schoolId = getCurrentSchoolId();
-  const batch = writeBatch(db);
-  for (const p of updatedPeriods) {
-    if (!p.id) continue;
-    const ref_ = doc(db, "periods", p.id);
-    const resolvedBreak = isBreakPeriod(p);
-    batch.update(ref_, {
-      name: (p.name || "").trim(),
-      startTime: p.startTime,
-      endTime: p.endTime,
-      isBreak: resolvedBreak,
-      updatedAt: serverTimestamp(),
-    });
-  }
-  await batch.commit();
-  invalidate(periodsCacheKey());
-  await logAction(userId, "batch_update_periods", "periods", schoolId);
+  if (updatedPeriods?.length) await savePeriodChanges(userId, updatedPeriods, "batch_update_periods");
 }
 
 export async function resetToStandardPeriods(userId) {
@@ -228,14 +223,18 @@ export async function resetToStandardPeriods(userId) {
   if (schedule.slots.some(({ periodId }) => !standard.has(periodId) || isBreakPeriod(standard.get(periodId)))) {
     throw new Error("The saved timetable uses custom periods. Move or clear those lessons before resetting the bell schedule.");
   }
+
+  const cutoff = morningEnd(DEFAULT_PERIODS);
+  for (const slot of schedule.slots) checkLessonPeriod(slot, standard.get(slot.periodId), cutoff);
   await commitTimetableChange(schoolId, schedule.revision, (transaction) => {
     for (const item of snap.docs) {
       if (!standard.has(item.id)) transaction.delete(item.ref);
     }
     for (const [periodId, period] of standard) {
-      transaction.set(doc(db, "periods", periodId), { ...period, schoolId, createdAt: serverTimestamp() }, { merge: true });
+      transaction.set(doc(db, "periods", periodId), { ...period, weekday: "", schoolId, createdAt: serverTimestamp() }, { merge: true });
     }
   });
+
   invalidate(periodsCacheKey());
   await logAction(userId, "reset_periods", "periods", schoolId);
 }
@@ -254,7 +253,7 @@ export async function deletePeriod(userId, id) {
   await logAction(userId, "delete_period", "periods", id);
 }
 
-// ------------------------------------------------------------------- Slots --
+//--------- Slots -------
 
 function masterTimetableCacheKey() {
   return `timetable_master:${getCurrentSchoolId()}`;
@@ -344,7 +343,9 @@ export function detectTimetableConflicts(slots, { useNamedRooms = true } = {}) {
  * guaranteeing ZERO teacher collisions and balanced daily distribution.
  */
 export function buildCollisionFreeSchedule(options) {
-  return createTimetableDraft(options).slots;
+  const draft = createTimetableDraft({ fillStudy: !options.plan, ...options });
+  requireCompletePlan(draft);
+  return draft.slots;
 }
 
 function timetableRef(schoolId) {
@@ -366,7 +367,7 @@ export async function setTimetableRoomMode(userId, enabled) {
   const state = (await getDocFromServer(timetableRef(schoolId))).data();
   await commitTimetableChange(schoolId, state?.revision, () => ({ useNamedRooms: enabled === true }));
   invalidate(roomModeCacheKey(schoolId));
-  await logAction(userId, "update_timetable_room_mode", "timetable_slots", schoolId);
+   await logAction(userId, "update_timetable_room_mode", "timetable_slots", schoolId);
 }
 
 function classWeekId(schoolId, generation, { grade, stream }) {
@@ -466,10 +467,26 @@ async function removeGeneration(schoolId, generation, knownDocs) {
   }
 }
 
+function requireCompletePlan(draft) {
+  if (draft.scheduled < draft.target || draft.issues.some((issue) => issue.unscheduled > 0)) {
+    throw new Error("Resolve the unscheduled lessons before saving this draft.");
+  }
+  if (draft.issues.some((issue) => issue.missingDouble)) {
+    throw new Error("Resolve the requested double lessons before saving this draft.");
+  }
+}
+
 export async function publishTimetableDraft(userId, draft, base) {
   const schoolId = getCurrentSchoolId();
   if (!schoolId || base.schoolId !== schoolId) throw new Error("Open the timetable for your current school.");
+  requireCompletePlan(draft);
   if (!draft.slots.length) throw new Error("The draft has no lessons to save.");
+  const periods = await listPeriods(true);
+  validateBellSchedule(periods);
+  const byId = new Map(periods.map((period) => [period.id, period]));
+  const cutoff = morningEnd(periods);
+  for (const slot of draft.slots) checkLessonPeriod(slot, byId.get(slot.periodId), cutoff);
+  validateTeacherLoads(draft.slots);
   const conflicts = detectTimetableConflicts(draft.slots, { useNamedRooms: base.useNamedRooms === true });
   if (conflicts.length) throw new Error(conflicts[0].message);
 
@@ -520,9 +537,12 @@ export async function generateCollisionFreeTimetable(userId, { classes, subjects
   const base = await loadTimetableDraftInputs();
   const cohorts = classes.flatMap(({ grade, streams }) =>
     (streams?.length ? streams : [""]).map((stream) => ({ grade, stream })));
+  const plan = mergeTimetablePlan(base.plan, defaultTimetablePlan(subjects));
   const draft = createTimetableDraft({
     cohorts, instructionalPeriods: periods, periods, days, subjects, teachers, useNamedRooms: base.useNamedRooms === true,
-    lockedSlots: base.slots.filter((slot) => slot.isFree),
+    plan: base.plan ? plan : undefined,
+    cohortPlans: (base.cohortPlans || []).map((cohort) => ({ ...cohort, plan: mergeTimetablePlan(cohort.plan, plan) })),
+    lockedSlots: base.slots.filter((slot) => slot.isFree || slot.isActivity),
   });
   return publishTimetableDraft(userId, draft, base);
 }
@@ -580,14 +600,13 @@ export async function checkSlotConflict(slot) {
 
 async function saveAssignedSlots(userId, assignments, removePeriodIds = []) {
   const schoolId = getCurrentSchoolId();
-  const [schedule, periods] = await Promise.all([
-    readSchedule(schoolId, { fromServer: true }), listPeriods(),
-  ]);
+  const schedule = await readSchedule(schoolId, { fromServer: true });
+  const periods = await listPeriods(true);
   const { slots, useNamedRooms } = schedule;
+  validateBellSchedule(periods);
   const assignmentPeriods = assignments.map(({ periodId }) => periods.find((period) => period.id === periodId));
-  if (assignmentPeriods.some((period) => !period || isBreakPeriod(period))) {
-    throw new Error("Select a teaching period.");
-  }
+  const cutoff = morningEnd(periods);
+  assignments.forEach((slot, index) => checkLessonPeriod(slot, assignmentPeriods[index], cutoff));
   if (assignments.length === 2 && !areAdjacentTeachingPeriods(...assignmentPeriods)) {
     throw new Error("A double lesson needs two consecutive teaching periods.");
   }
@@ -608,16 +627,17 @@ async function saveAssignedSlots(userId, assignments, removePeriodIds = []) {
     const key = lessonKey(slot);
     const previous = week.get(key);
     if (slot.isFree && previous) {
-      const index = periods.findIndex(({ id }) => id === slot.periodId);
+      const dayPeriods = periods.filter((p) => !p.weekday || p.weekday === slot.day);
+      const index = dayPeriods.findIndex(({ id }) => id === slot.periodId);
       for (const offset of [-1, 1]) {
-        const neighborPeriod = periods[index + offset];
+        const neighborPeriod = dayPeriods[index + offset];
         if (!neighborPeriod) continue;
         const neighborKey = lessonKey({ day: slot.day, periodId: neighborPeriod.id });
         const neighbor = week.get(neighborKey);
         const mergeOptions = { useNamedRooms: useNamedRooms === true };
         const linked = offset === -1
-          ? canMergeLessons(neighbor, previous, neighborPeriod, periods[index], mergeOptions)
-          : canMergeLessons(previous, neighbor, periods[index], neighborPeriod, mergeOptions);
+          ? canMergeLessons(neighbor, previous, neighborPeriod, dayPeriods[index], mergeOptions)
+          : canMergeLessons(previous, neighbor, dayPeriods[index], neighborPeriod, mergeOptions);
         if (linked && neighbor.isDouble) week.set(neighborKey, { ...neighbor, isDouble: false });
       }
     }
@@ -626,7 +646,9 @@ async function saveAssignedSlots(userId, assignments, removePeriodIds = []) {
     const room = useNamedRooms === true ? slot.room : sameLesson ? previous.room || "" : "";
     week.set(key, { ...slot, room });
   }
-  const weekId = await saveClassWeek(userId, schedule, first, [...week.values()]);
+  const revisedWeek = [...week.values()];
+  validateTeacherLoads([...slots.filter((slot) => !sameClass(slot, first)), ...revisedWeek], slots);
+  const weekId = await saveClassWeek(userId, schedule, first, revisedWeek);
   const id = lessonId(weekId, first);
   await logAction(userId, "assign_timetable_slot", "timetable_slots", id);
   return id;
@@ -742,6 +764,7 @@ export async function createSharedTimetable(userId, {
       startTime: p.startTime,
       endTime: p.endTime,
       isBreak: isBreakPeriod(p),
+      ...(p.weekday ? { weekday: p.weekday } : {}),
     })),
     slots: (slots || []).map((s) => ({
       grade: s.grade || "",
