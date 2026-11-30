@@ -28,7 +28,7 @@ import timetableGridCss from "../../css/timetable-grid.css?raw";
 import { cached, invalidate } from "./query-cache.js";
 import { buildDeepLink } from "./deep-link.service.js";
 
-import { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan } from "./timetable-engine.js";
+import { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan, suggestedTimetablePlans } from "./timetable-engine.js";
 import {
   DAYS, FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isBreakPeriod, namedTimetableRoom, roomBookingKey, timeToMinutes,
   checkLessonPeriod, morningEnd, validateBellSchedule, validateTeacherLoads,
@@ -38,7 +38,7 @@ export {
   DAYS, DOUBLE_ELIGIBLE_SUBJECTS, MAX_TEACHER_DAILY_LESSONS, MAX_TEACHER_WEEKLY_LESSONS,
   SHARED_VENUES, isBreakPeriod, isDoubleAllowed, isDoubleEligibleSubject, timeToMinutes,
 } from "./timetable-rules.js";
-export { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan };
+export { createTimetableDraft, defaultTimetablePlan, mergeTimetablePlan, suggestedTimetablePlans };
 
 export const DEFAULT_PERIODS = [
   { name: "Period 1", startTime: "08:00", endTime: "08:40", isBreak: false },
@@ -537,11 +537,13 @@ export async function generateCollisionFreeTimetable(userId, { classes, subjects
   const base = await loadTimetableDraftInputs();
   const cohorts = classes.flatMap(({ grade, streams }) =>
     (streams?.length ? streams : [""]).map((stream) => ({ grade, stream })));
-  const plan = mergeTimetablePlan(base.plan, defaultTimetablePlan(subjects));
+  const suggested = suggestedTimetablePlans(subjects, cohorts);
+  const plan = mergeTimetablePlan(base.plan, suggested.plan);
   const draft = createTimetableDraft({
     cohorts, instructionalPeriods: periods, periods, days, subjects, teachers, useNamedRooms: base.useNamedRooms === true,
     plan: base.plan ? plan : undefined,
-    cohortPlans: (base.cohortPlans || []).map((cohort) => ({ ...cohort, plan: mergeTimetablePlan(cohort.plan, plan) })),
+    cohortPlans: (base.cohortPlans || []).map((cohort) => ({ ...cohort,
+      plan: mergeTimetablePlan(cohort.plan, base.plan ? plan : defaultTimetablePlan(subjects, cohort.grade)) })),
     lockedSlots: base.slots.filter((slot) => slot.isFree || slot.isActivity),
   });
   return publishTimetableDraft(userId, draft, base);

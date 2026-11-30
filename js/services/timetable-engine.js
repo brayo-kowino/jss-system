@@ -8,27 +8,50 @@ const DEFAULT_WEEKLY = {
   ENG: 5, KIS: 4, KSL: 4, SCI: 5, AGR: 4, PTS: 4,
   SST: 4, CRE: 4, IRE: 4, HRE: 4, RE: 4, CRA: 5, PPI: 1,
 };
+const UPPER_PRIMARY_WEEKLY = {
+  ENG: 5, KIS: 4, KSL: 4, RE: 3, CRE: 3, IRE: 3, HRE: 3,
+  SCT: 4, AGR: 4, SST: 3, CRA: 6, PPI: 1,
+};
 
 const AREA_CODES = new Map([
   ["english", "ENG"], ["integrated science", "SCI"], ["creative arts and sports", "CRA"],
   ["kiswahili", "KIS"], ["kenya sign language", "KSL"], ["religious education", "RE"],
   ["christian religious education", "CRE"], ["islamic religious education", "IRE"], ["hindu religious education", "HRE"],
   ["social studies", "SST"], ["pre technical studies", "PTS"], ["agriculture and nutrition", "AGR"],
+  ["science and technology", "SCT"], ["creative arts", "CRA"],
 ]);
 
-export function defaultTimetablePlan(subjects) {
+export function isUpperPrimary(grade) {
+  return /^(?:grade\s*)?[456]$/i.test(String(grade || "").trim());
+}
+
+export function defaultTimetablePlan(subjects, grade) {
+  const upperPrimary = isUpperPrimary(grade);
+  const weekly = upperPrimary ? UPPER_PRIMARY_WEEKLY : DEFAULT_WEEKLY;
   const codes = subjects.map(({ code, name }) => {
     const key = code.trim().toUpperCase();
     const area = (name || "").toLowerCase().replace(/&/g, "and").replace(/[-_]/g, " ").trim();
-    return Object.hasOwn(DEFAULT_WEEKLY, key) ? key : AREA_CODES.get(area) || key;
+    return AREA_CODES.get(area) || key;
   });
   const alternatives = [["KIS", "KSL"], ["RE", "CRE", "IRE", "HRE"]]
     .filter((group) => codes.filter((code) => group.includes(code)).length > 1).flat();
   return subjects.map(({ code, name }, index) => {
     const key = codes[index];
-    const count = isMathematics(code, name) ? 5 : (Object.hasOwn(DEFAULT_WEEKLY, key) ? DEFAULT_WEEKLY[key] : 0);
-    return { code, count: alternatives.includes(key) ? 0 : count, double: key === "SCI" && isDoubleEligibleSubject(code), room: "" };
+    const count = isMathematics(code, name) ? 5 : (Object.hasOwn(weekly, key) ? weekly[key] : 0);
+    const double = upperPrimary ? key === "CRA" : key === "SCI";
+    return { code, count: alternatives.includes(key) ? 0 : count, double: double && isDoubleEligibleSubject(code, name), room: "" };
   });
+}
+
+export function suggestedTimetablePlans(subjects, cohorts) {
+  const primary = cohorts.filter(({ grade }) => isUpperPrimary(grade));
+  const allPrimary = primary.length === cohorts.length;
+  return {
+    plan: defaultTimetablePlan(subjects, allPrimary ? primary[0]?.grade : undefined),
+    cohortPlans: allPrimary ? [] : primary.map(({ grade, stream = "" }) => ({
+      grade, stream, plan: defaultTimetablePlan(subjects, grade),
+    })),
+  };
 }
 
 export function mergeTimetablePlan(saved, defaults) {
@@ -303,7 +326,13 @@ export function createTimetableDraft({
   const capacity = weeklyTeachingCapacity(teaching, days);
   const cutoff = morningEnd(periods);
   const morningPeriods = teaching.flatMap((p, i) => isMorningPeriod(p, cutoff) ? [i] : []);
-  const lessonPlan = plan || defaultTimetablePlan(subjects);
+  let lessonPlan = plan;
+  if (!lessonPlan) {
+    const suggested = suggestedTimetablePlans(subjects, cohorts);
+    const configured = new Set(cohortPlans.map(cohortKey));
+    cohortPlans = [...cohortPlans, ...suggested.cohortPlans.filter((item) => !configured.has(cohortKey(item)))];
+    lessonPlan = suggested.plan;
+  }
   const pairs = days.map((day) => {
     const indices = teaching.flatMap((p, i) => !p.weekday || p.weekday === day ? [i] : []);
     return new Map(indices.flatMap((i, pos) => {
@@ -325,7 +354,7 @@ export function createTimetableDraft({
       if (!subject || !Number.isInteger(count) || count < 0 || count > days.length + Number(double)) {
         throw new Error(`Check the weekly lesson count for ${subject?.name || rule.code}.`);
       }
-      if (double && (!isDoubleEligibleSubject(rule.code) || isMathematics(rule.code, subject.name))) {
+      if (double && (!isDoubleEligibleSubject(rule.code, subject.name) || isMathematics(rule.code, subject.name))) {
         throw new Error(`${subject.name} is set up for single periods only.`);
       }
       if (double && !canDouble && (explicit || count > days.length)) {
@@ -372,7 +401,7 @@ export function createTimetableDraft({
     const expected = effectiveRules.reduce((sum, item) => sum + item.count, 0);
     if (expected > available) {
       const label = [cohort.grade, cohort.stream].filter(Boolean).join(" ");
-      throw new Error(`${label} requests ${expected} lessons with ${available} teaching periods available after ${reserved} reserved periods. Add teaching time or adjust this class's plan.`);
+      throw new Error(`${label} has ${expected} lessons planned for ${available} available periods. Check the subject counts against your school’s weekly plan.`);
     }
     for (const item of effectiveRules.filter(({ count }) => count)) {
       const candidates = teacherCandidates(teachers, cohort, item.code);

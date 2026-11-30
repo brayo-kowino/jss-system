@@ -21,6 +21,7 @@ import {
   detectTimetableConflicts,
   createTimetableDraft,
   defaultTimetablePlan,
+  suggestedTimetablePlans,
   mergeTimetablePlan,
   loadTimetableDraftInputs,
   publishTimetableDraft,
@@ -1738,12 +1739,14 @@ async function openAutoGenerateModal(profile, onComplete) {
   });
   const preserve = el("input", { type: "checkbox", checked: activities.length ? "true" : undefined });
   const overrides = new Map();
-  let scope = "";
-  const defaultPlan = () => defaultTimetablePlan(subjects);
-  let schoolPlan = mergeTimetablePlan(base.plan, defaultPlan());
+  const suggested = suggestedTimetablePlans(subjects, cohorts);
+  let scope = suggested.cohortPlans.length ? "0" : "";
+  const defaultPlan = () => scope ? defaultTimetablePlan(subjects, cohorts[Number(scope)].grade) : suggested.plan;
+  let schoolPlan = mergeTimetablePlan(base.plan, suggested.plan);
   for (const [index, { grade, stream }] of cohorts.entries()) {
     const saved = base.cohortPlans?.find((item) => item.grade === grade && (item.stream || "") === stream);
-    if (saved) overrides.set(String(index), mergeTimetablePlan(saved.plan, schoolPlan));
+    const gradePlan = !base.plan && suggested.cohortPlans.find((item) => item.grade === grade && item.stream === stream);
+    if (saved || gradePlan) overrides.set(String(index), mergeTimetablePlan(saved?.plan, gradePlan?.plan || schoolPlan));
   }
   const allocationTotal = el("strong");
   const allocationHint = el("small");
@@ -1752,7 +1755,7 @@ async function openAutoGenerateModal(profile, onComplete) {
   const error = el("p", { class: "tt-plan-error", role: "alert" });
   const rows = subjects.map((subject, index) => {
     const initial = schoolPlan[index];
-    const allowed = isDoubleEligibleSubject(subject.code) && canDouble;
+    const allowed = isDoubleEligibleSubject(subject.code, subject.name) && canDouble;
     const count = el("input", {
       type: "number", min: "0", max: String(DAYS.length + Number(allowed)), step: "1",
       required: "true", value: initial.count, "aria-label": `Weekly periods for ${subject.name}`,
@@ -1793,66 +1796,102 @@ async function openAutoGenerateModal(profile, onComplete) {
   }, "Reset to school-wide plan");
   const scopeSelect = el("select", {
     id: "tt-plan-scope", "aria-describedby": scopeHint.id,
-    onChange: (event) => {
-      rememberPlan();
-      scope = event.currentTarget.value;
-      writePlan(overrides.get(scope) || schoolPlan);
-    },
+    onChange: (event) => selectScope(event.currentTarget.value),
   }, [
-    el("option", { value: "" }, "All classes (default)"),
+    el("option", { value: "" }, "Shared weekly plan"),
     ...cohorts.map((cohort, index) => el("option", { value: index }, cohort.label)),
   ]);
+  function selectScope(value) {
+    rememberPlan();
+    scope = value;
+    scopeSelect.value = value;
+    writePlan(overrides.get(scope) || schoolPlan);
+  }
+  let problemIndex = -1;
+  const reviewClass = el("button", { type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
+    selectScope(String(problemIndex));
+    scopeSelect.focus();
+  } });
+  const suggestButton = el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
+    const suggestedRows = defaultPlan();
+    const edited = readPlan();
+    if (!scope) {
+      for (const [index, cohort] of cohorts.entries()) {
+        const gradeDefaults = suggested.cohortPlans.find((item) => item.grade === cohort.grade);
+        if (gradeDefaults && !overrides.has(String(index))) {
+          overrides.set(String(index), gradeDefaults.plan.map((item, i) => ({ ...item, room: edited[i].room })));
+        }
+      }
+    }
+    writePlan(edited.map((item, i) => ({ ...suggestedRows[i], room: item.room })));
+  } });
+  function weeklyAvailability(plan, { free, activity, ppi }) {
+    const ppiCount = plan.find((item) => item.code === "PPI")?.count || 0;
+    const available = capacity - free - (preserve.checked ? activity - Math.min(ppiCount, ppi) : 0);
+    const requested = plan.reduce((sum, { count }) => sum + count, 0);
+    return { requested, available, remaining: available - requested };
+  }
   function updateAllocationStatus() {
+    error.textContent = "";
     for (const { allowed, pair, count } of rows) {
       pair.disabled = !allowed || Number(count.value) < 2;
       count.max = String(DAYS.length + Number(!pair.disabled && pair.checked));
     }
     const plan = readPlan();
-    const requested = plan.reduce((sum, { count }) => sum + count, 0);
-    const ppiCount = plan.find((item) => item.code === "PPI")?.count || 0;
-    const applicable = scope ? [reservations[Number(scope)]] : reservations.filter((_, i) => !overrides.has(String(i)));
-    const reserved = Math.max(0, ...applicable.map(({ free, activity, ppi }) =>
-      free + (preserve.checked ? activity - Math.min(ppiCount, ppi) : 0)));
-    const available = capacity - reserved;
-    const remaining = available - requested;
+    const totals = reservations.map((reservation, i) => {
+      const classPlan = scope === String(i) ? plan : overrides.get(String(i)) || (scope ? schoolPlan : plan);
+      return weeklyAvailability(classPlan, reservation);
+    });
+    problemIndex = scope && totals[Number(scope)].remaining < 0 ? Number(scope) : totals.findIndex((t) => t.remaining < 0);
+    const blocked = problemIndex !== -1;
+    const current = scope ? totals[Number(scope)] : totals.filter((_, i) => !overrides.has(String(i)))
+      .sort((a, b) => a.remaining - b.remaining)[0];
+    const summary = blocked ? totals[problemIndex] : current;
     const hasOverride = !!scope && differsFromSchoolPlan(plan);
     useSchoolPlan.hidden = !hasOverride;
     scopeHint.textContent = scope
-      ? (hasOverride ? "This class has its own plan." : "Change a value to set a plan for this class.")
-      : "This plan applies to classes without their own plan.";
-    allocationTotal.textContent = `${requested} of ${available} weekly periods planned${scope ? "" : " per class"}`;
-    allocationHint.textContent = remaining < 0
-      ? `Add ${-remaining} teaching ${remaining === -1 ? "period" : "periods"} or adjust the plan.`
-      : remaining > 0
-        ? `${remaining} ${remaining === 1 ? "period remains" : "periods remain"} open.`
-        : (reserved ? "Available periods exclude reserved slots." : "");
-    allocationStatus.toggleAttribute("data-over-capacity", remaining < 0);
+      ? `Changes here apply only to ${cohorts[Number(scope)].label}.`
+      : "Changes here apply to classes using the shared plan.";
+    suggestButton.textContent = scope ? `Use ${cohorts[Number(scope)].grade} suggestions` :
+      suggested.cohortPlans.length ? "Use grade suggestions" : "Use suggested counts";
+    allocationTotal.textContent = blocked
+      ? `${cohorts[problemIndex].label} has ${summary.requested} lessons planned for ${summary.available} available periods.`
+      : summary ? `${summary.requested} of ${summary.available} weekly periods planned` : "Each class has its own weekly plan.";
+    if (blocked) {
+      const excess = -summary.remaining;
+      let guidance = `${excess} ${excess === 1 ? "lesson won’t" : "lessons won’t"} fit this week.`;
+      if (scope === String(problemIndex)) {
+        const fits = weeklyAvailability(defaultPlan(), reservations[problemIndex]).remaining >= 0;
+        guidance += fits
+          ? ` Check the counts against your school’s plan or review the suggestions for ${cohorts[problemIndex].grade}.`
+          : " Check the subject counts against your school’s weekly plan.";
+      }
+      allocationHint.textContent = guidance;
+    } else {
+      allocationHint.textContent = summary?.remaining > 0 ? `${summary.remaining} ${summary.remaining === 1 ? "period remains" : "periods remain"} open.` : "";
+    }
+    reviewClass.hidden = !blocked || scope === String(problemIndex);
+    if (blocked) reviewClass.textContent = `Review ${cohorts[problemIndex].label}`;
+    allocationStatus.toggleAttribute("data-over-capacity", blocked);
+    previewButton.disabled = blocked;
   }
 
   const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable", icon("arrow_forward", "text-sm")]);
   const form = el("form", { class: "tt-plan-form", onInput: updateAllocationStatus }, [
     el("div", { class: "tt-plan-controls" }, [
       el("div", { class: "tt-plan-scope" }, [
-        el("label", { for: scopeSelect.id }, "Apply plan to"),
+        el("label", { for: scopeSelect.id }, "Weekly plan for"),
         scopeSelect,
         scopeHint,
       ]),
       el("div", { class: "tt-plan-tools" }, [
         useSchoolPlan,
-        el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
-          const suggested = defaultPlan();
-          rows.forEach(({ count, pair, allowed }, index) => {
-            count.value = String(suggested[index].count);
-            pair.checked = allowed && suggested[index].double;
-          });
-          updateAllocationStatus();
-        } }, "Use suggested counts"),
+        suggestButton,
       ]),
     ]),
     el("p", { class: "tt-plan-help" }, [
       icon("info", "text-sm"),
-      el("span", {}, ["A ", el("strong", {}, "double lesson"), " uses two periods back to back. ",
-        "Enter 0 to skip a subject. Set counts per class for language and religion alternatives. Mathematics uses morning periods only."]),
+      el("span", {}, "Enter 0 for a subject this class doesn’t take. A double lesson uses two of its weekly periods back to back."),
     ]),
     el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
       el("table", { class: `tt-plan-table${useNamedRooms ? " tt-plan-table--rooms" : ""}` }, [
@@ -1871,12 +1910,15 @@ async function openAutoGenerateModal(profile, onComplete) {
     freeSlots.length ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `The draft keeps ${freeSlots.length} marked free ${freeSlots.length === 1 ? "period" : "periods"}.`) : null,
     error,
-    el("div", { class: "tt-plan-footer" }, [allocationStatus, previewButton]),
+    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewClass, previewButton]),
   ]);
   body.replaceChildren(form);
-  updateAllocationStatus();
+  scopeSelect.value = scope;
+  writePlan(overrides.get(scope) || schoolPlan);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    updateAllocationStatus();
+    if (previewButton.disabled) return;
     error.textContent = "";
     const restore = busyButton(previewButton, "Building draft…");
     await new Promise((resolve) => setTimeout(resolve, 0));

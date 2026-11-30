@@ -108,7 +108,7 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
         periods.find((p) => p.id === s.periodId).endTime <= "12:20")).toBe(true);
     }
     expect(() => createTimetableDraft({ ...options, periods: standardBell, instructionalPeriods: standardBell }))
-      .toThrow(/41 lessons with 40/);
+      .toThrow(/41 lessons planned for 40 available periods/);
   });
 
   it("reports Maths that cannot fit before lunch or noon, including custom Mathematics codes", () => {

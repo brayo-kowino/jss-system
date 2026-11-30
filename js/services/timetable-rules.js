@@ -14,8 +14,9 @@ export const DOUBLE_ELIGIBLE_SUBJECTS = new Set([
   "PE", "PHE", "PHYSICAL_EDUCATION",
 ]);
 
-export function isDoubleEligibleSubject(code) {
-  return DOUBLE_ELIGIBLE_SUBJECTS.has(String(code || "").toUpperCase().trim());
+export function isDoubleEligibleSubject(code, name) {
+  return DOUBLE_ELIGIBLE_SUBJECTS.has(String(code || "").toUpperCase().trim()) ||
+    /^creative arts(?:\s+(?:and|&)\s+sports)?$/i.test(String(name || "").trim());
 }
 
 export function isDoubleAllowed(slot) {

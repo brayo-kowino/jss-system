@@ -52,8 +52,8 @@ vi.mock("../../js/services/auth.service.js", () => ({ getCurrentSchoolId: () => 
 vi.mock("../../js/services/audit.service.js", () => ({ logAction: vi.fn() }));
 vi.mock("../../js/services/academic.service.js", () => ({
   slugify: (value) => value.replace(/\s+/g, "_"),
-  listClasses: async () => [{ grade: "Grade 7", streams: ["Blue"] }],
-  listSubjects: async () => [{ code: "MATH", name: "Mathematics" }],
+  listClasses: vi.fn(async () => [{ grade: "Grade 7", streams: ["Blue"] }]),
+  listSubjects: vi.fn(async () => [{ code: "MATH", name: "Mathematics" }]),
 }));
 vi.mock("../../js/services/teacher.service.js", () => ({
   listTeachers: async () => [{
@@ -71,8 +71,9 @@ vi.mock("../../js/services/pdf.util.js", async (importOriginal) => ({
 import {
   assignDoubleSlot, assignSlot, clearClassTimetableSlots, clearDoubleSlot, createSharedTimetable, getMasterTimetable,
   getTeacherTimetable, getTimetableRoomMode, listPeriods, loadTimetableDraftInputs, markSlotFree,
-  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod,
+  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod, DEFAULT_PERIODS, defaultTimetablePlan,
 } from "../../js/services/timetable.service.js";
+import { listClasses, listSubjects } from "../../js/services/academic.service.js";
 import { triggerBlobDownload } from "../../js/services/pdf.util.js";
 import * as timetableView from "../../views/timetable.js";
 
@@ -262,6 +263,37 @@ describe("Publishing a timetable draft", () => {
       expect(active).toHaveLength(5);
       expect(active.every((slot) => slot.subjectCode === "MATH" && slot.teacherId === "teacher")).toBe(true);
     });
+  });
+
+  it("takes the user from a 41-of-40 warning directly to Grade 5 suggestions while preserving the Grade 7 plan", async () => {
+    const courses = ["MATH", "ENG", "KIS", "CRE", "SST", "AGR", "CRA", "PPI", "SCI", "PTS", "SCT"]
+      .map((code) => ({ code, name: code }));
+    const classes = [{ grade: "Grade 7", streams: [] }, { grade: "Grade 5", streams: [] }];
+    listClasses.mockResolvedValueOnce(classes);
+    listSubjects.mockResolvedValueOnce(courses);
+    DEFAULT_PERIODS.forEach((period, i) => firestore.docs.set(`periods/p${i + 1}`, { ...period, schoolId: "school" }));
+    await listPeriods(true);
+    const shared = defaultTimetablePlan(courses);
+    const junior = shared.map((item) => item.code === "PPI" ? { ...item, count: 0 } : item);
+    firestore.docs.set("timetable_slots/school__timetable_state", {
+      schoolId: "school", plan: shared, cohortPlans: [{ grade: "Grade 7", plan: junior }],
+    });
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const button = (label) => [...document.querySelectorAll("button")].find((n) => n.textContent.includes(label));
+    button("Generate timetable").click();
+    await vi.waitFor(() => expect(button("Review Grade 5")).toBeDefined());
+    const status = document.querySelector(".tt-plan-allocation");
+    expect(status.textContent).toContain("Grade 5 has 41 lessons planned for 40 available periods.");
+    expect(status.textContent).toContain("1 lesson won’t fit this week.");
+    expect(button("Preview timetable").disabled).toBe(true);
+    button("Review Grade 5").click();
+    button("Use Grade 5 suggestions").click();
+    expect(status.textContent).toContain("35 of 40 weekly periods planned");
+    expect(button("Preview timetable").disabled).toBe(false);
+    expect(document.querySelector('[aria-label="Weekly periods for PTS"]').value).toBe("0");
+    button("Preview timetable").click();
+    await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("75 of 75 requested lessons placed"));
+    expect(firestore.docs.get("timetable_slots/school__timetable_state").plan).toEqual(shared);
   });
 
   it("opens the editor without null text and keeps a marked free slot when previewing", async () => {
