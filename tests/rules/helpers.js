@@ -33,6 +33,7 @@ export async function getTestEnv() {
 
 export function authedDb(env, uid, claims = null) {
   const defaultClaims = {
+    firebase: { sign_in_provider: 'custom' }, sessionVersion: 2, securityGeneration: 0,
     deviceApprovedUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
     deviceApprovedUntilMs: Date.now() + 365 * 24 * 60 * 60 * 1000,
     twoFactorVerifiedUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
@@ -119,7 +120,7 @@ export function markFactory(schoolId, assessmentId, overrides = {}) {
     schoolId,
     assessmentId,
     studentId: 'student-id',
-    subjectId: 'subject-id',
+    subjectId: 'subject-id', teacherId: 'linked-teacher', grade: 'Grade 7', stream: 'A', subjectCode: 'MATH',
     score: 85,
     ...overrides
   };

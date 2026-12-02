@@ -7,8 +7,8 @@ import { startTour } from "./tour.js";
 import { TOUR_STEPS } from "../tour-steps.js";
 import { isInstallable, isRunningInstalled, installMethod, promptInstall, onInstallabilityChange } from "../services/install-prompt.js";
 import { mountAnnouncementBanner } from "./announcement-banner.js";
-import { watchPendingApprovals, approveLogin, denyLogin, deleteApproval } from "../services/login-approval.service.js";
-import { generateDeviceFingerprint, isDeviceTrusted } from "../services/device.service.js";
+import { watchPendingApprovals, approveLogin, denyLogin } from "../services/login-approval.service.js";
+import { generateDeviceFingerprint } from "../services/device.service.js";
 import { is2FAEnabled, verify2FAForStepUp } from "../services/two-factor.service.js";
 import { subscribeToNotifications, getNotificationsLastSeen, countUnreadNotifications } from "../services/notification.service.js";
 import { subscribeToActiveAnnouncements, countUndismissedAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
@@ -1187,22 +1187,7 @@ export function renderShell(app, profile, activePath, initialContent) {
       document.getElementById("jss-approval-modal")?.remove();
       if (!pending || pending.length === 0) return;
 
-      const currentFingerprint = generateDeviceFingerprint();
-      const incoming = pending.filter((req) => req.deviceFingerprint !== currentFingerprint && !dismissedApprovals.has(req.id));
-      if (incoming.length === 0) return;
-
-      // Filter out and auto-clean any requests from devices that are ALREADY trusted
-      const unapproved = [];
-      for (const req of incoming) {
-        if (req.deviceFingerprint) {
-          const trusted = await isDeviceTrusted(profile.uid, req.deviceFingerprint).catch(() => false);
-          if (trusted) {
-            deleteApproval(profile.uid, req.id).catch(() => {});
-          } else {
-            unapproved.push(req);
-          }
-        }
-      }
+      const unapproved = pending.filter(req => req.expiresAt > Date.now() && !dismissedApprovals.has(req.id));
       if (unapproved.length === 0) return;
 
       // Sort incoming by requestedAt descending so the newest request is always shown first

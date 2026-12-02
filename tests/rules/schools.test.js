@@ -103,7 +103,7 @@ describe('Schools Collection Rules', () => {
         await seedDoc(context.firestore(), 'users', adminId, userFactory('admin', SCHOOL_A_ID));
       });
       const db = authedDb(env, adminId);
-      await assertFails(updateDoc(doc(db, 'schools', SCHOOL_A_ID), { subscriptionStatus: 'active' }));
+      await assertFails(updateDoc(doc(db, 'schools', SCHOOL_A_ID), { subscriptionStatus: 'revoked' }));
       await assertFails(updateDoc(doc(db, 'schools', SCHOOL_A_ID), { subscriptionPlan: 'premium' }));
     });
 

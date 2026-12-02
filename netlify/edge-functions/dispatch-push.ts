@@ -1,3 +1,4 @@
+import { activeSubscription } from "../functions/lib/session-policy.mjs";
 import { verifyFirebaseIdToken, getAccessToken, runFsQuery, getFsDoc, deleteFsDoc, jsonResponse } from "./lib/firestore-rest.ts";
 import { checkRateLimit, rateLimitedResponse } from "./lib/rate-limit.ts";
 
@@ -47,6 +48,9 @@ export default async function handler(req: Request) {
     return jsonResponse({ error: "Must specify schoolId or isPlatformAnnouncement" }, 400);
   }
 
+  if (!isPlatformAnnouncement && !activeSubscription(await getFsDoc(accessToken, "schools/" + schoolId))) {
+    return jsonResponse({ error: "Subscription unavailable." }, 403);
+  }
   let tokens: any[] = [];
   if (isPlatformAnnouncement) {
     tokens = await runFsQuery(accessToken, "fcm_tokens", []);
@@ -54,7 +58,12 @@ export default async function handler(req: Request) {
     tokens = await runFsQuery(accessToken, "fcm_tokens", [["schoolId", "EQUAL", schoolId]]);
   }
 
-  const fcmDocs = tokens.filter(t => t.token);
+  const valid = await Promise.all(tokens.map(async t => {
+    if (!t.token || t.token !== t.id || typeof t.uid !== "string" || t.uid.includes("/")) return false;
+    const recipient = await getFsDoc(accessToken, "users/" + encodeURIComponent(t.uid));
+    return recipient && !["suspended","inactive"].includes(recipient.status) && (isPlatformAnnouncement || recipient.schoolId === schoolId);
+  }));
+  const fcmDocs = tokens.filter((_, i) => valid[i]);
   if (fcmDocs.length === 0) return jsonResponse({ success: true, count: 0 }, 200);
 
   // Send pushes in parallel
@@ -69,7 +78,7 @@ export default async function handler(req: Request) {
         body: JSON.stringify({
           message: {
             token: docItem.token,
-            notification: { title, body: message },
+            notification: { title: "Eeskia", body: "Sign in to view your notification." },
             data: { url: "/app/#/notifications" }
           }
         })

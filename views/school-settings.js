@@ -1,4 +1,4 @@
-import { getSchoolSettings, saveSchoolSettings, uploadSchoolLogo, isSlugAvailable, publishSchoolBranding, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
+import { getSchoolSettings, saveSchoolSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, publishSchoolBranding, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
 import { invalidateSchoolSettingsCache, refreshSchoolChrome, updateThemeColor, showApprovalModal, applyBranding } from "../js/components/shell.js";
 import { getEffectiveTheme } from "../js/theme.js";
@@ -912,7 +912,7 @@ function buildNotificationsTab() {
       title: "Sender Email",
       text: "The official Google email address sending messages to parents.",
     }),
-    passwordField("gmail-app-password", "Google app password", p.gmail?.appPassword, {
+    passwordField("gmail-app-password", "Google app password", "", {
       title: "Google App Password",
       text: "Create a 16-character app password in your Google Account security settings after enabling 2-Step Verification.",
     }, "•••• •••• •••• ••••")
@@ -930,7 +930,7 @@ function buildNotificationsTab() {
       title: "Africa's Talking Username",
       text: "Your registered Africa's Talking application username (default is 'sandbox' for testing).",
     }),
-    passwordField("at-apikey", "API key", p.africasTalking?.apiKey, {
+    passwordField("at-apikey", "API key", "", {
       title: "Africa's Talking API Key",
       text: "Generated from the Africa's Talking developer console under Settings > API Key.",
     }, "Paste API key"),
@@ -1289,8 +1289,7 @@ export function init({ profile }) {
           senderId: val("at-senderid")
         }
       };
-      await saveSchoolSettings(profile.uid, { notificationProviders });
-      settings.notificationProviders = notificationProviders;
+      settings.notificationProviders = await saveNotificationProviders(profile.uid, notificationProviders, settings.notificationProviders);
       invalidateSchoolSettingsCache();
       toast("Notification providers saved.", "success");
     } catch (err) {
@@ -1328,8 +1327,7 @@ export function init({ profile }) {
       e.preventDefault();
       const fullName = val("transferFullName");
       const email = val("transferEmail");
-      const tempPassword = val("transferPassword");
-      if (!fullName || !email || !tempPassword) {
+      if (!fullName || !email) {
         toast("Please fill in all fields to transfer ownership.", "error");
         return;
       }
@@ -1369,7 +1367,7 @@ export function init({ profile }) {
         
         try {
           const { requestOwnershipTransfer } = await import("../js/services/settings.service.js");
-          await requestOwnershipTransfer(profile.uid, { fullName, email, tempPassword });
+          await requestOwnershipTransfer(profile.uid, { fullName, email });
           settings.pendingTransfer = { newAdmin: { fullName, email }, requestedAt: new Date().toISOString() };
           toast("Transfer requested. 24-hour cooling-off period has begun.", "success");
           closeModal();
@@ -1560,7 +1558,6 @@ function buildSecurityPanel(profile) {
     const transferForm = el("form", { id: "transfer-ownership-form", class: "settings-form-grid", style: "margin-top:16px;" }, [
       field("transferFullName", "New Admin Full Name", "", "text", true, { title: "Full Name", text: "Name of the new administrator." }),
       field("transferEmail", "New Admin Email", "", "email", true, { title: "Email Address", text: "They will log in with this email." }),
-      passwordField("transferPassword", "Temporary Password", "", { title: "Temporary Password", text: "Provide this to the new admin. They will be forced to change it on their first login." }, "••••••••"),
       el("div", { class: "settings-form-actions field--full", style: "justify-content:flex-start; margin-top:8px;" }, [
         el("button", { type: "submit", class: "btn btn--danger" }, [icon("warning"), "Initiate Transfer Request"])
       ])
@@ -1738,7 +1735,7 @@ function renderSetup2FA(container, profile) {
 
       const qrDiv = el("div", { class: "totp-setup__qr" });
       const qrImg = el("img", {
-        src: `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(setup.otpauthUri)}`,
+        src: setup.qrImage,
         alt: "Scan this QR code with your authenticator app",
         style: "width:180px;height:180px;border-radius:8px;box-shadow:var(--shadow-sm);",
       });

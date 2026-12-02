@@ -11,63 +11,31 @@ service cloud.firestore {
     // rule evaluation, so calling this several times below is still just
     // one document read, not one per call.
     function myProfile() {
-      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data
-        : null;
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    // Gate check: has THIS token's account cleared device-approval and (if
-    // enabled) 2FA, per the custom claims set server-side by
-    // device-register.ts / login-approval-redeem.ts / two-factor-verify.ts.
-    // Those claims are the only thing standing between "valid ID token" and
-    // "ordinary data access" for a session that never went through the
-    // approval/2FA UI at all - e.g. a stolen token used directly against
-    // the Firestore SDK/REST API, skipping router.js's auth-gate entirely.
-    //
-    // Both claims enforce expiry against the numeric timestamp claims
-    // (deviceApprovedUntilMs / twoFactorVerifiedUntilMs) compared against
-    // request.time.toMillis(). A claim past its expiry is treated exactly
-    // like a claim that was never granted - and so is a claim that was NEVER
-    // SET AT ALL (or legacy tokens missing the Ms timestamp). Each existence/
-    // type/expiry check below is written as a single `&&` so it both
-    // short-circuits safely (no runtime error on an absent field) AND correctly
-    // requires the claim to be present and strictly in the future.
-    //
-    // IMPORTANT SCOPE CAVEAT (documented here on purpose, not silently
-    // assumed): Firebase custom claims are account-wide, not per-device or
-    // per-session. Once deviceApprovedUntil is set for this uid, it's on
-    // every token for this uid until it expires - including one held by
-    // someone who phished the password and never went through
-    // device-register.ts themselves. The expiry bounds that exposure to a
-    // finite window instead of forever; it doesn't eliminate it. Fully
-    // eliminating it needs claims bound to one specific sign-in event via a
-    // Firebase Auth Blocking Function, which is new infrastructure beyond
-    // what's deployed here.
     function isFullyVerified() {
-      return isSignedIn()
-        && (myProfile() == null
-            || (!('role' in myProfile()) || (myProfile().role != 'admin' && myProfile().role != 'super_admin'))
-            || (('deviceApprovedUntilMs' in request.auth.token)
-                && request.auth.token.deviceApprovedUntilMs > request.time.toMillis()))
-        && (myProfile() == null
-            || (!('twoFactorEnabled' in myProfile()) || myProfile().twoFactorEnabled != true)
-            || (('twoFactorVerifiedUntilMs' in request.auth.token)
-                && request.auth.token.twoFactorVerifiedUntilMs > request.time.toMillis()));
+      let p = myProfile();
+      let token = request.auth.token;
+      let verified = token.get('sessionVersion', 0) == 2 && token.firebase.sign_in_provider == 'custom'
+        && token.get('securityGeneration', -1) == p.get('securityGeneration', 0);
+      return p != null && (!(p.role in ['admin','super_admin']) || (verified && token.get('deviceApprovedUntilMs', 0) > request.time.toMillis()))
+        && (!p.get('twoFactorEnabled', false) || (verified && token.get('twoFactorVerifiedUntilMs', 0) > request.time.toMillis()));
     }
 
+    function activeProfile(profile) {
+      return profile != null && !(profile.get('status', 'active') in ['suspended', 'inactive']);
+    }
     function isUserActive() {
-      return isSignedIn() && myProfile() != null
-        && (!('status' in myProfile()) || myProfile().status != 'suspended');
+      return isSignedIn() && activeProfile(myProfile());
     }
-
     function myRole() {
-      return isUserActive() && ('role' in myProfile()) ? myProfile().role : null;
+      let p = myProfile();
+      return activeProfile(p) ? p.get('role', null) : null;
     }
-
-    // null for super_admin (platform-level, not tied to one school),
-    // for anyone whose profile doesn't exist yet, or for suspended accounts.
     function mySchoolId() {
-      return isUserActive() && ('schoolId' in myProfile()) ? myProfile().schoolId : null;
+      let p = myProfile();
+      return activeProfile(p) ? p.get('schoolId', null) : null;
     }
 
     function isAdmin() {
@@ -80,7 +48,7 @@ service cloud.firestore {
 
     // isSuperAdmin bypasses the redundant isUserActive since myRole() already checks it
     function isSuperAdmin() {
-      return myRole() == 'super_admin';
+      return myRole() == 'super_admin' && isFullyVerified();
     }
 
     function isStaff() {
@@ -155,32 +123,20 @@ service cloud.firestore {
       return inRoles(['admin', 'principal', 'deputy_principal', 'academic_master', 'class_teacher', 'bursar', 'registrar']);
     }
 
-    // A role alone doesn't prove *which* school's data someone may touch -
-    // every doc in the operational collections carries a schoolId field
-    // written by the app, and these two checks are what actually enforce
-    // the tenant boundary between schools. isSubscriptionActive() is
-    // folded in here too (see definition above) - single choke point, so
-    // every operational collection below is automatically hard-locked the
-    // instant a school's subscription lapses, with no per-collection edits
-    // needed. This deliberately does NOT touch isStaff() itself, because
-    // the schools/{schoolId} read rule uses isStaff() directly (not
-    // ownsExisting/ownsIncoming) and must keep working even when expired -
-    // the app needs to read the school doc's own subscription fields to
-    // know it's expired and show the lock screen in the first place.
-    // isFullyVerified() (2FA/device-approval) and isSubscriptionActive()
-    // (subscription lock) are both folded in here - this is the single
-    // choke point every operational collection below depends on, so both
-    // checks apply automatically with no per-collection changes needed.
-    // NOTE: isSubscriptionActive() and isFullyVerified() are defined below/
-    // above this point respectively - Firestore Rules functions aren't
-    // order-dependent within the same service block, so forward references
-    // are fine.
+    function operationalSchool() {
+      let school = get(/databases/$(database)/documents/schools/$(mySchoolId())).data;
+      let trial = school.get('subscriptionStatus', '') == 'trial';
+      let expiry = trial ? school.get('trialExpiresAt', null) : school.get('subscriptionExpiresAt', null);
+      return isFullyVerified() && school.get('status', 'active') == 'active'
+        && school.get('subscriptionStatus', '') in ['trial', 'active']
+        && expiry is timestamp && expiry > request.time;
+    }
     function ownsExisting() {
-      return mySchoolId() != null
+      return mySchoolId() != null && operationalSchool()
         && (resource == null || resource.data.schoolId == mySchoolId());
     }
     function ownsIncoming() {
-      return mySchoolId() != null && request.resource.data.schoolId == mySchoolId();
+      return mySchoolId() != null && operationalSchool() && request.resource.data.schoolId == mySchoolId();
     }
     function ownsBoth() {
       return ownsIncoming() && (resource == null || resource.data.schoolId == request.resource.data.schoolId);
@@ -203,7 +159,7 @@ service cloud.firestore {
     function touchesSubscriptionFields() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'subscriptionStatus', 'subscriptionPlan', 'subscriptionExpiresAt',
-        'subscriptionActivatedAt', 'subscriptionActivatedBy', 'subscriptionTokenId',
+        'subscriptionActivatedAt', 'subscriptionActivatedBy', 'subscriptionTokenId', 'trialExpiresAt', 'trialStartedAt', 'trialEndedAt',
         'status'
       ]);
     }
@@ -234,13 +190,13 @@ service cloud.firestore {
           ((isAdmin() || isPrincipal()) && (resource == null || resource.data.schoolId == mySchoolId()))
         ))
       );
-      allow create: if isFullyVerified() && (
+      allow create: if !request.resource.data.keys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && isFullyVerified() && (
         isSuperAdmin()
         || (isAdmin() && request.resource.data.schoolId == mySchoolId() && request.resource.data.role != 'super_admin')
         || (isPrincipal() && request.resource.data.schoolId == mySchoolId()
             && request.resource.data.role in ['class_teacher', 'subject_teacher'])
       );
-      allow update: if (isFullyVerified() && (
+      allow update: if (isFullyVerified() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && (
             isSuperAdmin()
             || (isAdmin() && resource.data.schoolId == mySchoolId()
                 && resource.data.role != 'super_admin'
@@ -303,7 +259,7 @@ service cloud.firestore {
       // fingerprint, etc.) can be touched this way.
       allow update: if isSignedIn() && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt']);
-      allow delete: if isSignedIn() && (
+      allow delete: if isFullyVerified() && (
         request.auth.uid == uid ||
         (isFullyVerified() && (
           isSuperAdmin() ||
@@ -330,10 +286,7 @@ service cloud.firestore {
     // full stop.
     match /users/{uid}/login_approvals/{approvalId} {
       allow read: if isSignedIn() && request.auth.uid == uid;
-      allow create: if isSignedIn() && request.auth.uid == uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.resolvedAt == null
-        && request.resource.data.resolvedBy == null;
+      allow create: if false;
       allow update: if false;
       allow delete: if isSignedIn() && (
         request.auth.uid == uid || isSuperAdmin()
@@ -346,9 +299,19 @@ service cloud.firestore {
     // school's doc; the platform super_admin manages every school's
     // registry entry (create, suspend/reactivate, list).
     match /schools/{schoolId} {
+      function safeSchoolFields() {
+        let providers = request.resource.data.get('notificationProviders', {});
+        let transfer = request.resource.data.get('pendingTransfer', null);
+        return !providers.get('gmail', {}).keys().hasAny(['appPassword'])
+          && !providers.get('africasTalking', {}).keys().hasAny(['apiKey'])
+          && (transfer == null || !transfer.newAdmin.keys().hasAny(['tempPassword']));
+      }
+      match /private/providers {
+        allow create, update: if isAdmin() && schoolId == mySchoolId() && operationalSchool();
+      }
       allow read: if isSignedIn() && (isSuperAdmin() || schoolId == mySchoolId());
       // Only the super_admin (via createSchool) ever creates a school doc.
-      allow create: if isSuperAdmin();
+      allow create: if isSuperAdmin() && safeSchoolFields();
       // An admin can update their own school's profile/branding/settings
       // as always, but never the subscription fields (or, now, `status` -
       // see touchesSubscriptionFields() above) - those only ever change via
@@ -363,13 +326,18 @@ service cloud.firestore {
       // gone: every actor, super_admin included, goes through
       // touchesSubscriptionFields() here.
       allow update: if (isSuperAdmin() || (isAdmin() && schoolId == mySchoolId()))
-        && !touchesSubscriptionFields();
+        && isFullyVerified() && safeSchoolFields() && !touchesSubscriptionFields()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pendingTransfer'])
+          || request.resource.data.pendingTransfer == null
+          || (request.resource.data.pendingTransfer.requestedBy == request.auth.uid
+            && request.resource.data.pendingTransfer.requestedAt == request.time
+            && request.resource.data.pendingTransfer.invitationId is string));
       allow delete: if isSuperAdmin();
 
       // The resumable plan contains learner IDs and reviewed placements.
       match /promotion_runs/{runId} {
-        allow get: if isAdmin() && schoolId == mySchoolId() && runId == 'current';
-        allow create, update: if isAdmin() && schoolId == mySchoolId() && runId == 'current'
+        allow get: if isAdmin() && schoolId == mySchoolId() && operationalSchool() && runId == 'current';
+        allow create, update: if isAdmin() && schoolId == mySchoolId() && operationalSchool() && runId == 'current'
           && request.resource.data.status in ['pending', 'complete'];
         allow list, delete: if false;
       }
@@ -377,7 +345,7 @@ service cloud.firestore {
       // Issued certificates retain the learner and school details used at issue time.
       match /alumni_certificates/{certificateId} {
         function schoolOffice() {
-          return schoolId == mySchoolId() && inRoles(['admin', 'principal', 'deputy_principal', 'registrar']);
+          return schoolId == mySchoolId() && operationalSchool() && inRoles(['admin', 'principal', 'deputy_principal', 'registrar']);
         }
 
         function optionalField(source, key) {
@@ -448,7 +416,12 @@ service cloud.firestore {
     // or revoke tokens bound to their own uid. When multiple accounts use the
     // same device/browser, the incoming user reclaims the device's token.
     match /fcm_tokens/{tokenId} {
-      allow read, create, update: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow get: if isUserActive() && resource.data.uid == request.auth.uid;
+      allow create, update: if isUserActive() && isFullyVerified()
+        && request.resource.data.uid == request.auth.uid && request.resource.data.token == tokenId
+        && request.resource.data.schoolId == mySchoolId()
+        && (isSuperAdmin() || operationalSchool())
+        && (resource == null || resource.data.uid == request.auth.uid);
       allow delete: if isSignedIn() && request.auth.uid == resource.data.uid;
     }
 
@@ -462,9 +435,9 @@ service cloud.firestore {
     // are only ever made from settings.service.js/school.service.js.
     match /school_public/{slug} {
       allow read: if true;
-      allow create: if isSuperAdmin() || (isAdmin() && request.resource.data.schoolId == mySchoolId());
-      allow update: if isSuperAdmin() || (isAdmin() && resource.data.schoolId == mySchoolId() && request.resource.data.schoolId == mySchoolId());
-      allow delete: if isSuperAdmin() || (isAdmin() && resource.data.schoolId == mySchoolId());
+      allow create: if isSuperAdmin() || (isAdmin() && operationalSchool() && request.resource.data.schoolId == mySchoolId());
+      allow update: if isSuperAdmin() || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId() && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin() || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId());
     }
 
     // ------------------------------------------------------------------
@@ -537,7 +510,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /events/{eventId} {
-        allow read: if isSuperAdmin() || (isStaff() && mySchoolId() != null
+        allow read: if isSuperAdmin() || (isStaff() && operationalSchool() && mySchoolId() != null
           && get(/databases/$(database)/documents/support_tickets/$(docId)).data.schoolId == mySchoolId());
         allow write: if false;
       }
@@ -558,11 +531,11 @@ service cloud.firestore {
     match /teachers/{docId} {
       allow read: if isSignedIn() && (
         isSuperAdmin() ||
-        (isStaff() && mySchoolId() != null && (resource == null || resource.data.schoolId == mySchoolId()))
+        (isStaff() && ownsExisting() && (myRole() != 'subject_teacher' || resource.data.userId == request.auth.uid))
       );
       allow create: if canManageTeachers() && ownsIncoming();
       allow update: if canManageTeachers() && ownsBoth();
-      allow delete: if canManageTeachers() && ownsExisting();
+      allow delete: if false;
     }
 
     // Classes/streams + subjects - read broadly (used in dropdowns
@@ -598,7 +571,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isStaff() && ownsExisting();
       allow create: if isStaff() && ownsIncoming();
-      allow update, delete: if canManageAcademicStructure() && ownsExisting();
+      allow update: if canManageAcademicStructure() && ownsBoth();
+      allow delete: if canManageAcademicStructure() && ownsExisting();
     }
 
     // Assessments - read broadly (marks entry, grading, report cards, the
@@ -617,9 +591,25 @@ service cloud.firestore {
     // protection can no longer be skipped by calling the SDK directly
     // instead of going through marks.service.js.
     match /marks/{docId} {
+      function openAssessment(mark) {
+        let assessment = get(/databases/$(database)/documents/assessments/$(mark.assessmentId)).data;
+        return assessment.schoolId == mySchoolId() && assessment.status != 'locked';
+      }
+      function assigned(mark) {
+        let teacher = get(/databases/$(database)/documents/teachers/$(mark.teacherId)).data;
+        let student = get(/databases/$(database)/documents/students/$(mark.studentId)).data;
+        return teacher.schoolId == mySchoolId() && teacher.userId == request.auth.uid
+          && teacher.get('status', 'active') == 'active' && student.schoolId == mySchoolId()
+          && student.grade == mark.grade && student.get('stream', '') == mark.stream
+          && {'grade': mark.grade, 'stream': mark.stream, 'subjectCode': mark.subjectCode} in teacher.teachingAssignments;
+      }
+      function permitted(mark) {
+        return openAssessment(mark) && (canManageAcademicStructure() || (canEnterMarks() && assigned(mark)));
+      }
       allow read: if isStaff() && ownsExisting();
-      allow create: if canEnterMarks() && ownsIncoming();
-      allow update: if canEnterMarks() && ownsBoth();
+      allow create: if ownsIncoming() && permitted(request.resource.data);
+      allow update: if ownsBoth() && permitted(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['assessmentId','studentId','subjectCode']);
       allow delete: if false; // app never deletes marks
     }
 
@@ -730,7 +720,7 @@ service cloud.firestore {
     // audit.service.js actually writes for those actions.
     match /audit_logs/{logId} {
       allow read: if (isStaff() && ownsExisting()) || (isSuperAdmin() && (resource == null || resource.data.schoolId == null));
-      allow create: if isSignedIn() && (
+      allow create: if isUserActive() && request.resource.data.userId == request.auth.uid && request.resource.data.timestamp == request.time && (
         (isStaff() && mySchoolId() != null && request.resource.data.schoolId == mySchoolId()) ||
         (isSuperAdmin() && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null))
       );
@@ -755,9 +745,11 @@ service cloud.firestore {
     }
 
     match /platform_settings/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isSuperAdmin();
+      allow read: if isSignedIn() && (docId != 'email' || isSuperAdmin());
+      allow write: if isSuperAdmin() && (docId != 'email' || !request.resource.data.keys().hasAny(['smtpPass']));
     }
+
+    match /platform_settings/email/private/credentials { allow create, update: if isSuperAdmin(); }
 
     match /platform_announcements/{docId} {
       allow read: if isSignedIn() && (isStaff() || isSuperAdmin());
@@ -784,13 +776,18 @@ service cloud.firestore {
 
     match /error_logs/{docId} {
       allow read: if isSuperAdmin();
-      allow create: if true;
+      allow create: if isUserActive() && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['code','kind','message','stack','path','userAgent','userId','schoolId','createdAt'])
+        && request.resource.data.userId == request.auth.uid && request.resource.data.schoolId == mySchoolId()
+        && request.resource.data.message is string && request.resource.data.message.size() <= 8192;
       allow update, delete: if false;
     }
 
     match /error_reports/{docId} {
       allow read: if isSuperAdmin();
-      allow create: if true;
+      allow create: if isUserActive() && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['code','note','createdAt'])
+        && request.resource.data.note is string && request.resource.data.note.size() <= 4000;
       allow update, delete: if false;
     }
 

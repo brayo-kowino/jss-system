@@ -157,14 +157,15 @@ export default async (request: Request, context: Context) => {
 
   // 3. Clear trusted devices & 2FA
   try {
+    await deleteFsDoc(accessToken, "users/" + uid + "/security_private/factor");
     const devices = await listFsDocs(accessToken, `users/${uid}/trusted_devices`);
     for (const d of devices) {
       await deleteFsDoc(accessToken, `users/${uid}/trusted_devices/${d.id}`);
     }
     await patchFsDoc(accessToken, `users/${uid}`, {
       twoFactorEnabled: false,
-      twoFactorSecret: null,
-      twoFactorBackupCodes: null,
+      securityGeneration: Date.now(),
+
       twoFactorEnabledAt: null,
     });
   } catch (err) {

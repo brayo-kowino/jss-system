@@ -113,7 +113,8 @@ export default async function handler() {
       console.warn("Couldn’t read platform email settings", error.code || error.name);
       return null;
     });
-    const { send } = createPlatformEmailDispatcher(settings, { connectionTimeout: 6000, greetingTimeout: 5000, socketTimeout: 7500 });
+    const secret = (await db.collection("platform_settings/email/private").doc("credentials").get()).data();
+    const { send } = createPlatformEmailDispatcher({ ...settings, ...secret }, { connectionTimeout: 6000, greetingTimeout: 5000, socketTimeout: 7500 });
     if (!send) return new Response("Platform email is not configured. Support updates remain in the queue.");
 
     const batch = await db.collection("support_delivery").where("status", "==", "pending")

@@ -37,40 +37,23 @@ export async function checkRateLimit(
   const now = Date.now();
   const windowMs = windowSizeSeconds * 1000;
   const blobKey = `rl:${key}`;
-  const blobs = store();
-
-  let record: RateLimitRecord | null = null;
   try {
-    record = await blobs.get(blobKey, { type: "json" });
-  } catch (e) {
-    // If the blob store is unreachable, fail open rather than locking
-    // every caller out - log it so it's visible, but don't 500 the request.
-    console.error("checkRateLimit: blob read failed, failing open", e);
-    return { allowed: true, retryAfterSeconds: 0 };
-  }
-
-  if (!record || now - record.windowStart >= windowMs) {
-    const fresh: RateLimitRecord = { count: 1, windowStart: now };
-    try {
-      await blobs.setJSON(blobKey, fresh, { metadata: { expiresAt: now + windowMs } });
-    } catch (e) {
-      console.error("checkRateLimit: blob write failed", e);
+    const blobs = store();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const entry = await blobs.getWithMetadata(blobKey, { type: "json" });
+      const previous = entry?.data as RateLimitRecord | undefined;
+      const record = previous && now < previous.windowStart + windowMs ? previous : { count: 0, windowStart: now };
+      if (record.count >= windowLimit) {
+        return { allowed: false, retryAfterSeconds: Math.ceil((record.windowStart + windowMs - now) / 1000) };
+      }
+      const condition = entry?.etag ? { onlyIfMatch: entry.etag } : { onlyIfNew: true };
+      const result = await blobs.setJSON(blobKey, { ...record, count: record.count + 1 }, condition);
+      if (result.modified) return { allowed: true, retryAfterSeconds: 0 };
     }
-    return { allowed: true, retryAfterSeconds: 0 };
+  } catch (err) {
+    console.error("Rate limit store unavailable", err instanceof Error ? err.name : "unknown");
   }
-
-  if (record.count >= windowLimit) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((record.windowStart + windowMs - now) / 1000));
-    return { allowed: false, retryAfterSeconds };
-  }
-
-  const updated: RateLimitRecord = { count: record.count + 1, windowStart: record.windowStart };
-  try {
-    await blobs.setJSON(blobKey, updated, { metadata: { expiresAt: record.windowStart + windowMs } });
-  } catch (e) {
-    console.error("checkRateLimit: blob write failed", e);
-  }
-  return { allowed: true, retryAfterSeconds: 0 };
+  return { allowed: false, retryAfterSeconds: 5 };
 }
 
 export function rateLimitedResponse(retryAfterSeconds: number): Response {

@@ -1,3 +1,4 @@
+import { verifiedSession } from "./lib/session-policy.mjs";
 // ==========================================================================
 // Eeskia Platform Service Announcement & Restoration Email Broadcaster
 // Dispatches platform announcements and service updates to all school administrators,
@@ -188,7 +189,7 @@ export default async (req) => {
   }
 
   const callerUser = await getDoc(token, `users/${verifiedToken.sub}`);
-  if (!callerUser || callerUser.role !== "super_admin" || callerUser.status === "suspended") {
+  if (!verifiedSession(callerUser, verifiedToken) || callerUser.role !== "super_admin" || callerUser.status === "suspended") {
     return new Response(JSON.stringify({ error: "Forbidden: Super admin privileges required" }), {
       status: 403,
       headers: { "Content-Type": "application/json" }
@@ -198,7 +199,7 @@ export default async (req) => {
   // 1. Fetch platform email settings from Firestore if available
   let platformEmailSettings = null;
   try {
-    platformEmailSettings = await getDoc(token, "platform_settings/email");
+    platformEmailSettings = { ...await getDoc(token, "platform_settings/email"), ...await getDoc(token, "platform_settings/email/private/credentials") };
   } catch (err) {
     console.warn("broadcast-service-announcement: platform_settings/email fetch skipped", err);
   }
@@ -310,8 +311,9 @@ export default async (req) => {
   for (const school of targetList) {
     const adminEmail = school.adminEmail || schoolAdminMap.get(school.id) || school.email;
     const gmail = school.notificationProviders?.gmail;
+    const credentials = !platformMail.send && gmail?.address ? await getDoc(token, "schools/" + school.id + "/private/providers") : null;
     const send = platformMail.send || createGmailSender({
-      user: gmail?.address, pass: gmail?.appPassword,
+      user: gmail?.address, pass: credentials?.appPassword,
       senderName: platformMail.senderName, replyTo: platformMail.replyTo,
     });
 

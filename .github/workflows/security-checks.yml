@@ -1,0 +1,25 @@
+name: Security checks
+on:
+  pull_request:
+  push:
+    branches: [beta]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm test
+      - run: npx --yes --package firebase-tools@15.15.0 firebase emulators:exec --only firestore --project jss-test-project "npm run test:rules -- --no-file-parallelism"
+      - run: npm run build

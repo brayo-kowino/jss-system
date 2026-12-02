@@ -6,7 +6,7 @@
 import {
   doc,
   getDoc,
-  setDoc,
+  setDoc, writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
@@ -15,7 +15,7 @@ import { logAction } from "./audit.service.js";
 const DEFAULT_SECURITY_SETTINGS = {
   // Device approval is disabled by default for platform admin so logging in across
   // different devices (phone, laptop, home PC) works seamlessly without approval locks.
-  requireDeviceApproval: false,
+  requireDeviceApproval: true,
   twoFactorRequiredForStaff: false,
   sessionTimeoutMins: 60,
   allowedAdminIps: "",
@@ -69,12 +69,12 @@ export async function getPlatformEmailSettings() {
 
 export async function savePlatformEmailSettings(superAdminUid, settings) {
   const ref = doc(db, "platform_settings", "email");
-  const payload = {
-    ...settings,
-    updatedAt: serverTimestamp(),
-    updatedBy: superAdminUid,
-  };
-  await setDoc(ref, payload, { merge: true });
+  const { smtpPass, ...metadata } = settings;
+  const payload = { ...metadata, updatedBy: superAdminUid, updatedAt: serverTimestamp() };
+  const batch = writeBatch(db);
+  batch.set(ref, payload, { merge: true });
+  if (smtpPass || !metadata.smtpUser) batch.set(doc(ref, "private", "credentials"), { smtpPass }, { merge: true });
+  await batch.commit();
   await logAction(superAdminUid, "update_platform_email_settings", "platform_settings", "email");
   return payload;
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertFails } from "@firebase/rules-unit-testing";
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
-import { SCHOOL_A_ID, SCHOOL_B_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
+import { schoolFactory, SCHOOL_A_ID, SCHOOL_B_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
 
 const session = vi.hoisted(() => ({ db: null }));
 vi.mock("../../js/firebase-config.js", () => ({ get db() { return session.db; } }));
@@ -30,7 +30,7 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
         seedDoc(db, "users", "registrar-a", userFactory("registrar", SCHOOL_A_ID)),
         seedDoc(db, "users", "teacher-a", userFactory("class_teacher", SCHOOL_A_ID)),
         seedDoc(db, "users", "admin-b", userFactory("admin", SCHOOL_B_ID)),
-        seedDoc(db, "schools", SCHOOL_A_ID, { schoolName: "Demo School" }),
+        seedDoc(db, "schools", SCHOOL_A_ID, { ...schoolFactory(), schoolName: "Demo School" }),
         seedDoc(db, "students", "graduate", graduate),
         seedDoc(db, "students", "older", { ...graduate, fullName: "Legacy Graduate", admissionNumber: "008" }),
         seedDoc(db, "students", "active", { ...graduate, status: "active" }),

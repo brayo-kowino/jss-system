@@ -1,3 +1,4 @@
+import { verifiedSession, activeSubscription } from "./lib/session-policy.mjs";
 import { webcrypto } from "node:crypto";
 import nodemailer from "nodemailer";
 import { buildGeneralNotificationEmail } from "./lib/email-templates.mjs";
@@ -194,7 +195,7 @@ export default async (req) => {
   }
 
   const caller = await getDoc(token, `users/${verifiedToken.sub}`);
-  if (!caller || caller.status === "suspended") {
+  if (!verifiedSession(caller, verifiedToken)) {
     return new Response(JSON.stringify({ error: "Unauthorized or suspended account" }), {
       status: 403,
       headers: { "Content-Type": "application/json" }
@@ -218,7 +219,12 @@ export default async (req) => {
 
   // 2. Fetch school settings to get credentials
   const school = await getDoc(token, `schools/${schoolId}`);
-  const providers = school?.notificationProviders || {};
+  if (!activeSubscription(school)) return Response.json({ error: "Subscription unavailable." }, { status: 403 });
+  const privateSettings = await getDoc(token, 'schools/' + schoolId + '/private/providers');
+  const providers = {
+    gmail: { ...school?.notificationProviders?.gmail, appPassword: privateSettings?.appPassword },
+    africasTalking: { ...school?.notificationProviders?.africasTalking, apiKey: privateSettings?.apiKey },
+  };
 
   // 3. Fetch students and parents to resolve audience
   const [students, parents] = await Promise.all([

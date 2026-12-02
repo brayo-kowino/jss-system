@@ -184,48 +184,14 @@ export async function setSchoolStatus(superAdminUserId, schoolId, status) {
  * Super Admin function: Executes a pending ownership transfer after 24h cooling off.
  */
 export async function approveSchoolOwnershipTransfer(superAdminUserId, schoolId) {
-  const schoolRef = doc(db, "schools", schoolId);
-  const snap = await getDoc(schoolRef);
-  if (!snap.exists()) throw new Error("School not found.");
-  
-  const data = snap.data();
-  if (!data.pendingTransfer) throw new Error("No pending transfer for this school.");
-  
-  const pt = data.pendingTransfer;
-  const reqTime = new Date(pt.requestedAt).getTime();
-  const coolOffEnd = reqTime + (24 * 60 * 60 * 1000);
-  if (Date.now() < coolOffEnd) {
-    throw new Error("Cooling-off period (24 hours) has not elapsed yet.");
-  }
+  const token = await auth.currentUser.getIdToken();
+  const response = await fetch("/.netlify/functions/ownership-invitation", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ schoolId }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Ownership transfer failed.");
 
-  const secondary = initializeApp(firebaseApp.options, `secondary-${Date.now()}`);
-  attachAppCheck(secondary);
-  const secondaryAuth = getAuth(secondary);
-  try {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, pt.newAdmin.email, pt.newAdmin.tempPassword);
-    await setDoc(doc(db, "users", cred.user.uid), {
-      fullName: pt.newAdmin.fullName.trim(),
-      email: pt.newAdmin.email.trim(),
-      role: "admin",
-      schoolId: schoolId,
-      status: "active",
-      mustChangePassword: true,
-      createdAt: serverTimestamp(),
-    });
-  } finally {
-    await signOut(secondaryAuth);
-    await deleteApp(secondary);
-  }
-
-  if (pt.requestedBy) {
-    await setDoc(doc(db, "users", pt.requestedBy), {
-      role: "former_admin",
-      status: "inactive"
-    }, { merge: true });
-  }
-
-  await updateDoc(schoolRef, { pendingTransfer: null });
-  await logAction(superAdminUserId, "approve_ownership_transfer", "schools", schoolId);
 }
 
 /**

@@ -126,6 +126,8 @@ describe('Operational Collections Rules', () => {
   describe('Marks', () => {
     beforeEach(async () => {
       await env.withSecurityRulesDisabled(async (ctx) => {
+        await seedDoc(ctx.firestore(), 'teachers', 'linked-teacher', teacherFactory(SCHOOL_A_ID, { userId: 'teacher-1', teachingAssignments: [{ grade: 'Grade 7', stream: 'A', subjectCode: 'MATH' }] }));
+        await seedDoc(ctx.firestore(), 'students', 'student-id', studentFactory(SCHOOL_A_ID));
         await seedDoc(ctx.firestore(), 'assessments', 'open-assessment', assessmentFactory(SCHOOL_A_ID, { status: 'draft' }));
         await seedDoc(ctx.firestore(), 'assessments', 'locked-assessment', assessmentFactory(SCHOOL_A_ID, { status: 'locked' }));
         await seedDoc(ctx.firestore(), 'marks', 'mark-1', markFactory(SCHOOL_A_ID, 'open-assessment'));
@@ -210,7 +212,7 @@ describe('Operational Collections Rules', () => {
   describe('Audit Logs', () => {
     it('allows staff to create audit logs but no updates or deletes', async () => {
       const db = await seedUser('teacher-1', 'class_teacher');
-      await assertSucceeds(setDoc(doc(db, 'audit_logs', 'log-1'), { schoolId: SCHOOL_A_ID, action: 'test' }));
+      await assertSucceeds(setDoc(doc(db, 'audit_logs', 'log-1'), { schoolId: SCHOOL_A_ID, action: 'test', userId: 'teacher-1', timestamp: serverTimestamp() }));
       await assertFails(updateDoc(doc(db, 'audit_logs', 'log-1'), { action: 'updated' }));
       await assertFails(deleteDoc(doc(db, 'audit_logs', 'log-1')));
     });

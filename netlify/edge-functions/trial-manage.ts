@@ -85,7 +85,7 @@ export default async function trialManage(req: Request, context: Context) {
       const updates = {
         subscriptionStatus: "trial",
         trialStartedAt: now.toISOString(),
-        trialExpiresAt: expiresAt.toISOString(),
+        trialExpiresAt: expiresAt,
         trialEndedAt: null,
         trialEndReason: null,
         trialExtensions: []
@@ -135,7 +135,7 @@ export default async function trialManage(req: Request, context: Context) {
       });
 
       await patchFsDoc(accessToken, `schools/${schoolId}`, {
-        trialExpiresAt: newExpiry.toISOString(),
+        trialExpiresAt: newExpiry,
         trialExtensions: extensions
       });
 

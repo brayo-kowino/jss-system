@@ -15,8 +15,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
+  clearIndexedDbPersistence,
   enableNetwork,
   disableNetwork,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -74,9 +74,9 @@ if (!isTestEnvironment) {
 
 export const auth = getAuth(firebaseApp);
 
-export const db = initializeFirestore(firebaseApp, {
-  cache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-});
+export const db = initializeFirestore(firebaseApp, { localCache: memoryLocalCache() });
+// Clear any IndexedDB cache created by an earlier build before the first query.
+if (!isTestEnvironment) await clearIndexedDbPersistence(db).catch(() => {});
 
 // ==========================================================================
 // Keep Firestore's network layer in sync with the browser's own online/

@@ -1,9 +1,9 @@
+import { verifiedSession, activeSubscription } from "./lib/session-policy.mjs";
 import { createHash } from "node:crypto";
 import { supportStore } from "./lib/support-store.mjs";
 
 const STAFF = new Set(["admin", "principal", "deputy_principal", "academic_master", "class_teacher", "subject_teacher", "bursar", "registrar"]);
 const ACTIONS = new Set(["create", "reply", "resolve", "reopen", "help", "rate"]);
-const ADMIN = new Set(["admin", "super_admin"]);
 const ID = /^[\w-]{1,128}$/;
 const REQUEST_ID = /^[\w-]{16,80}$/;
 
@@ -54,8 +54,7 @@ function identity(profile, token, now) {
   if (!profile || profile.status === "suspended" || !(profile.role === "super_admin" || STAFF.has(profile.role) && profile.schoolId)) {
     throw new TicketError(403, "Support tickets are unavailable for this account.");
   }
-  if ((ADMIN.has(profile.role) && !(token.deviceApprovedUntilMs > now.getTime())) ||
-    (profile.twoFactorEnabled && !(token.twoFactorVerifiedUntilMs > now.getTime()))) {
+  if (!verifiedSession(profile, token, now.getTime())) {
     throw new TicketError(403, "Verify this session before managing support tickets.");
   }
   return { uid: token.uid, role: profile.role, schoolId: profile.schoolId || null };
@@ -88,6 +87,8 @@ export default async function handler(request) {
       const [actorSnap, ticketSnap, eventSnap] = await tx.getAll(actorRef, ref, event);
       const actor = identity(actorSnap.data(), token, now);
       const platform = actor.role === "super_admin";
+      const school = platform ? null : (await tx.get(db.collection("schools").doc(actor.schoolId))).data();
+      if (!platform && !activeSubscription(school)) throw new TicketError(403, "School subscription unavailable.");
       const existing = ticketSnap.data();
       let ticket = existing;
       let notification;
@@ -95,7 +96,6 @@ export default async function handler(request) {
       if (action === "create") {
         if (platform) throw new TicketError(403, "Only school staff can submit a school ticket.");
         if (existing?.raisedBy === actor.uid && existing.schoolId === actor.schoolId && eventSnap.exists) return;
-        const school = (await tx.get(db.collection("schools").doc(actor.schoolId))).data();
         if (!school) throw new TicketError(403, "School unavailable.");
         ticket = { schoolId: actor.schoolId, schoolName: school.schoolName || school.name || "School", raisedBy: actor.uid,
           subject: requireText(body.subject, 220, "Subject"), message: requireText(body.message, 6000, "Description"),

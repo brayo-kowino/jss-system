@@ -67,7 +67,8 @@ beforeEach(() => {
   autoId = 0;
   store.send.mockReset().mockResolvedValue({ accepted: ["example@test.test"] });
   documents = new Map([
-    ["schools/school1", { schoolName: "Example Academy" }],
+    ["schools/school1", { schoolName: "Example Academy", subscriptionStatus: "active", subscriptionExpiresAt: Date.now() + 60000 }],
+    ["schools/school2", { subscriptionStatus: "active", subscriptionExpiresAt: Date.now() + 60000 }],
     ["users/reporter", { role: "admin", schoolId: "school1" }],
     ["users/staff", { role: "registrar", schoolId: "school1" }],
     ["users/outsider", { role: "admin", schoolId: "school2" }],
@@ -75,7 +76,7 @@ beforeEach(() => {
     ["users/unverified", { role: "admin", schoolId: "school1" }],
   ]);
   store.get.mockReturnValue({ db: { collection, runTransaction, getAll: async (...refs) => refs.map(snapshot) }, auth: { verifyIdToken: async (uid) => {
-    return { uid, deviceApprovedUntilMs: uid === "unverified" ? 0 : Date.now() + 60_000 };
+    return { uid, firebase: { sign_in_provider: "custom" }, sessionVersion: 2, securityGeneration: 0, deviceApprovedUntilMs: uid === "unverified" ? 0 : Date.now() + 60_000 };
   } } });
 });
 

@@ -4,8 +4,8 @@
 // Handles requesting Notification permission, generating an FCM token,
 // saving it to Firestore, and calling the edge function to broadcast pushes.
 
-import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getMessaging, getToken, deleteToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+import { doc, setDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseApp, db, auth } from "../firebase-config.js";
 
 const VAPID_KEY = "BGjdTQLc6c47J66FeUC81aDh7QwIlil5oeUkmU_4KLboZxXIps971eAT8a1gDdqY942KdMwERbDuQCjpiJAQG34";
@@ -30,10 +30,19 @@ export async function registerFCMToken(uid, schoolId) {
         token,
         updatedAt: serverTimestamp()
       });
+      localStorage.setItem("eeskia_fcm_registration", token);
     }
   } catch (err) {
     console.warn("FCM registration failed:", err);
   }
+}
+
+export async function unregisterFCMToken() {
+  const token = localStorage.getItem("eeskia_fcm_registration");
+  if (!token) return;
+  const cleanup = Promise.allSettled([deleteDoc(doc(db, "fcm_tokens", token)), deleteToken(getMessaging(firebaseApp))]);
+  await Promise.race([cleanup, new Promise(resolve => setTimeout(resolve, 2000))]);
+  localStorage.removeItem("eeskia_fcm_registration");
 }
 
 // Calls the backend Edge Function to broadcast a push notification to all

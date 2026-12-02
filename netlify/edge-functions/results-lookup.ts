@@ -1,3 +1,4 @@
+import { activeSubscription } from "../functions/lib/session-policy.mjs";
 // ==========================================================================
 // Public results lookup — server-side proxy, same shape as media-upload.ts.
 // ==========================================================================
@@ -233,8 +234,8 @@ async function addDoc(token: string, collectionId: string, fields: Record<string
 async function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
   const secret = Netlify.env.get("TURNSTILE_SECRET_KEY");
   if (!secret) {
-    console.warn("results-lookup: TURNSTILE_SECRET_KEY not set - skipping captcha check (dev only)");
-    return true;
+    console.warn("results-lookup: TURNSTILE_SECRET_KEY not set - lookup disabled");
+    return false;
   }
   if (!token) return false;
   try {
@@ -335,6 +336,8 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "School not found." }, 404);
   }
   const schoolId = schoolPublic.schoolId;
+  const school = await getDoc(token, "schools/" + encodeURIComponent(schoolId));
+  if (!activeSubscription(school)) return jsonResponse({ error: "Results lookup is unavailable for this school." }, 403);
 
   // 2. Lockout check, keyed per school+admission number (not per IP - an
   //    attacker rotating IPs shouldn't get more guesses at the same child's

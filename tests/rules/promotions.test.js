@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertFails } from "@firebase/rules-unit-testing";
 import { collection, doc, getDoc, getDocs, setDoc, updateDoc, writeBatch } from "firebase/firestore";
-import { SCHOOL_A_ID, SCHOOL_B_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
+import { schoolFactory, SCHOOL_A_ID, SCHOOL_B_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
 
 const session = vi.hoisted(() => ({ db: null }));
 vi.mock("../../js/firebase-config.js", () => ({ get db() { return session.db; } }));
@@ -30,7 +30,7 @@ describe("Promotions against Firestore Rules", () => {
         seedDoc(db, "users", "admin-a", userFactory("admin", SCHOOL_A_ID)),
         seedDoc(db, "users", "admin-b", userFactory("admin", SCHOOL_B_ID)),
         seedDoc(db, "users", "principal-a", userFactory("principal", SCHOOL_A_ID)),
-        seedDoc(db, "schools", SCHOOL_A_ID, { currentAcademicYear: "2026", currentTerm: "Term 3" }),
+        seedDoc(db, "schools", SCHOOL_A_ID, { ...schoolFactory(), currentAcademicYear: "2026", currentTerm: "Term 3" }),
         seedDoc(db, "classes", "grade-8", { schoolId: SCHOOL_A_ID, grade: "Grade 8", streams: ["Blue"] }),
         seedDoc(db, "classes", "grade-9", { schoolId: SCHOOL_A_ID, grade: "Grade 9", streams: [] }),
         seedDoc(db, "fees", "exit-fee", { schoolId: SCHOOL_A_ID, grade: "Grade 9", academicYear: "2026", term: "Term 3", amount: 9000 }),

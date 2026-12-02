@@ -60,7 +60,8 @@ export default async (request: Request, context: Context) => {
   try {
     accessToken = await getAccessToken();
   } catch (err) {
-    console.error("account-recovery: service account auth failed", err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    console.error("account-recovery: service account auth failed", errorMessage);
     return jsonResponse({ error: "Recovery service unavailable." }, 500);
   }
 
@@ -84,8 +85,17 @@ export default async (request: Request, context: Context) => {
   }
 
   const action = String(body.action || "").trim();
+  // verifyFirebaseIdToken already checked this exact JWT signature and session policy.
+  if (action !== "get_details") {
+    const claims = JSON.parse(atob(idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (!caller.twoFactorEnabled || claims.sessionVersion !== 2 || !(claims.factorAt > Date.now() - 300000)) {
+      return jsonResponse({ error: "Fresh authenticator verification is required for recovery." }, 403);
+    }
+  }
   let targetUid = String(body.uid || "").trim();
   const schoolId = String(body.schoolId || "").trim();
+
+  if ([targetUid, schoolId].some(id => id && !/^[\\w-]{1,128}$/.test(id))) return jsonResponse({ error: "Invalid identifier." }, 400);
 
   // If uid not provided but schoolId is, find the admin user of this school
   let school: Record<string, any> | null = null;
@@ -206,6 +216,7 @@ export default async (request: Request, context: Context) => {
 
   // Action 3: Wipe Security (Clear 2FA, trusted devices, and pending transfer)
   if (action === "wipe_security") {
+    await deleteFsDoc(accessToken, "users/" + targetUid + "/security_private/factor");
     try {
       // 1. Delete all trusted devices
       const devices = await listFsDocs(accessToken, `users/${targetUid}/trusted_devices`);
@@ -216,8 +227,7 @@ export default async (request: Request, context: Context) => {
       // 2. Clear 2FA
       await patchFsDoc(accessToken, `users/${targetUid}`, {
         twoFactorEnabled: false,
-        twoFactorSecret: null,
-        twoFactorBackupCodes: null,
+        securityGeneration: Date.now(),
         twoFactorEnabledAt: null,
         updatedAt: new Date(),
       });
@@ -259,6 +269,7 @@ export default async (request: Request, context: Context) => {
 
   // Action 4: Issue Secure Temporary Password & Restore Access
   if (action === "issue_temp_credentials") {
+    await deleteFsDoc(accessToken, "users/" + targetUid + "/security_private/factor");
     const tempPassword = generateSecurePassword(14);
     const now = new Date();
 
@@ -291,8 +302,7 @@ export default async (request: Request, context: Context) => {
         status: "active",
         mustChangePassword: true,
         twoFactorEnabled: false,
-        twoFactorSecret: null,
-        twoFactorBackupCodes: null,
+        securityGeneration: Date.now(),
         twoFactorEnabledAt: null,
         freezeReason: null,
         frozenAt: null,

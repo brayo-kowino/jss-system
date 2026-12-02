@@ -1,66 +1,9 @@
-// ==========================================================================
-// Two-Factor Authentication Service (TOTP) - client side.
-// ==========================================================================
-// generate2FASetup() still runs client-side (it only proposes a candidate
-// secret for the QR code - nothing is persisted or trusted until the code
-// is verified). Every step that actually checks a code or writes 2FA state
-// to Firestore now goes through same-origin edge functions
-// (netlify/edge-functions/two-factor-*.ts), which hold the one
-// service-account credential capable of writing twoFactorEnabled/
-// twoFactorSecret/twoFactorBackupCodes - firestore.rules blocks a direct
-// client write to those fields outright now (see users/{uid}'s allow
-// update clause). This mirrors subscription.service.js's callFunction()
-// pattern exactly.
-// ==========================================================================
-
 import {
   doc, getDoc,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { db, auth } from "../firebase-config.js";
+import { db } from "../firebase-config.js";
 
-let OTPAuth = null;
-async function loadOTPAuth() {
-  if (OTPAuth) return OTPAuth;
-  OTPAuth = await import("https://cdn.jsdelivr.net/npm/otpauth@9/dist/otpauth.esm.min.js");
-  return OTPAuth;
-}
-
-async function callFunction(path, payload) {
-  if (!auth.currentUser) throw new Error("You must be signed in.");
-  const idToken = await auth.currentUser.getIdToken();
-  let res;
-  try {
-    res = await fetch(path, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload || {}),
-    });
-  } catch {
-    throw new Error("Couldn't reach the server. Check your connection and try again.");
-  }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    throw new Error("Unexpected response from the server.");
-  }
-  if (!res.ok) throw new Error(data.error || "Something went wrong.");
-  return data;
-}
-
-// /two-factor-verify mints twoFactorVerifiedUntil on success. Every caller
-// below that hits it needs to force a token refresh right after, or this
-// browser keeps using its old token - which firestore.rules'
-// isFullyVerified() sees as un-2FA'd - until the token naturally refreshes
-// up to an hour later.
-async function refreshClaimsToken() {
-  if (!auth.currentUser) return;
-  try {
-    await auth.currentUser.getIdToken(true);
-  } catch (err) {
-    console.error("two-factor.service: token refresh after 2FA grant failed:", err);
-  }
-}
+import { securityRequest as callFunction } from "./session-security.js";
 
 /**
  * Generates a candidate TOTP secret client-side for rendering the QR code.
@@ -68,7 +11,8 @@ async function refreshClaimsToken() {
  * verifies and saves it.
  */
 export async function generate2FASetup(uid, email) {
-  const otpauth = await loadOTPAuth();
+  const otpauth = await import("otpauth");
+  const { default: QRCode } = await import("qrcode");
   const secret = new otpauth.Secret({ size: 20 });
   const secretString = secret.base32;
   const totp = new otpauth.TOTP({
@@ -79,7 +23,7 @@ export async function generate2FASetup(uid, email) {
     period: 30,
     secret,
   });
-  return { secret: secretString, otpauthUri: totp.toString() };
+  return { secret: secretString, qrImage: await QRCode.toDataURL(totp.toString(), { width: 180 }) };
 }
 
 /**
@@ -96,13 +40,12 @@ export async function enable2FA(uid, secret, verificationCode) {
 
 /**
  * Verifies a code (TOTP or backup) server-side
- * (netlify/edge-functions/two-factor-verify.ts) and, only if valid,
+ * and, only if valid,
  * clears 2FA fields via /two-factor-disable using the short-lived
  * step-up token the verify call returns. Throws if the code is invalid.
  */
 export async function disable2FA(uid, verificationCode) {
   const verified = await callFunction("/two-factor-verify", { code: verificationCode });
-  await refreshClaimsToken();
   await callFunction("/two-factor-disable", { stepUpToken: verified.stepUpToken });
 }
 
@@ -113,7 +56,6 @@ export async function disable2FA(uid, verificationCode) {
 export async function validate2FALogin(uid, code) {
   try {
     const data = await callFunction("/two-factor-verify", { code });
-    if (data.valid === true) await refreshClaimsToken();
     return data.valid === true;
   } catch {
     return false;
@@ -128,7 +70,6 @@ export async function validate2FALogin(uid, code) {
  */
 export async function verify2FAForStepUp(code) {
   const data = await callFunction("/two-factor-verify", { code });
-  await refreshClaimsToken();
   return data;
 }
 

@@ -7,7 +7,6 @@ import {
   doc,
   addDoc,
   updateDoc,
-  deleteDoc,
   getDoc,
   getDocs,
   query,
@@ -16,11 +15,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { cached, invalidate } from "./query-cache.js";
 
 function teachersCacheKey() {
-  return `teachers:${getCurrentSchoolId()}`;
+  return `teachers:${getCurrentSchoolId()}:${getCurrentProfile()?.uid || ""}`;
 }
 
 export async function listTeachers(forceRefresh = false) {
@@ -29,8 +28,11 @@ export async function listTeachers(forceRefresh = false) {
   // just wrote a teacher record bypass a still-fresh cache entry.
   if (forceRefresh) invalidate(teachersCacheKey());
   return cached(teachersCacheKey(), 3 * 60_000, async () => {
-    const snap = await getDocs(query(collection(db, "teachers"), where("schoolId", "==", getCurrentSchoolId())));
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
+    const filters = [where("schoolId", "==", getCurrentSchoolId())];
+    const profile = getCurrentProfile();
+    if (profile?.role === "subject_teacher") filters.push(where("userId", "==", profile.uid));
+    const snap = await getDocs(query(collection(db, "teachers"), ...filters));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(teacher => teacher.status !== "archived").sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
   });
 }
 
@@ -132,7 +134,7 @@ export async function migrateLegacyTeachers(userId) {
   return migratedCount;
 }
 export async function deleteTeacher(userId, id) {
-  await deleteDoc(doc(db, "teachers", id));
+  await updateDoc(doc(db, "teachers", id), { status: "archived" });
   invalidate(teachersCacheKey());
   await logAction(userId, "delete_teacher", "teachers", id);
 }

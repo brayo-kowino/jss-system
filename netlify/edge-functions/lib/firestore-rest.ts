@@ -1,3 +1,4 @@
+import { verifiedSession } from "../../functions/lib/session-policy.mjs";
 // ==========================================================================
 // Shared Firestore REST + Google service-account auth helpers.
 // ==========================================================================
@@ -211,60 +212,10 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<string | n
     return null;
   }
 
-  return payload.sub;
+  const profile = await getFsDoc(await getAccessToken(), "users/" + encodeURIComponent(payload.sub));
+  return verifiedSession(profile, payload) ? payload.sub : null;
 }
 
-// Same verification as verifyFirebaseIdToken(), but also returns auth_time
-// (epoch seconds of the underlying sign-in/reauth, not just "was this
-// session ever authenticated"). device-register.ts uses this to require a
-// genuinely recent password entry rather than trusting an old, merely
-// still-valid session - see that file for why that distinction matters.
-export async function verifyFirebaseIdTokenWithAuthTime(idToken: string): Promise<{ uid: string; authTime: number } | null> {
-  if (!idToken) return null;
-  const parts = idToken.split(".");
-  if (parts.length !== 3) return null;
-  const [headerB64, payloadB64, sigB64] = parts;
-
-  let header: any, payload: any;
-  try {
-    header = decodeJwtJson(headerB64);
-    payload = decodeJwtJson(payloadB64);
-  } catch {
-    return null;
-  }
-  if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
-
-  const now = Math.floor(Date.now() / 1000);
-  const CLOCK_SKEW_SECS = 300;
-  if (payload.iss !== `https://securetoken.google.com/${PROJECT_ID}`) return null;
-  if (payload.aud !== PROJECT_ID) return null;
-  if (typeof payload.exp !== "number" || payload.exp <= now - CLOCK_SKEW_SECS) return null;
-  if (typeof payload.iat !== "number" || payload.iat > now + CLOCK_SKEW_SECS) return null;
-  if (typeof payload.auth_time !== "number" || payload.auth_time > now + CLOCK_SKEW_SECS) return null;
-  if (typeof payload.sub !== "string" || !payload.sub) return null;
-
-  try {
-    const key = await getGoogleSigningKey(header.kid);
-    if (!key) return null;
-    const valid = await crypto.subtle.verify(
-      { name: "RSASSA-PKCS1-v1_5" },
-      key,
-      base64UrlToBytes(sigB64),
-      new TextEncoder().encode(`${headerB64}.${payloadB64}`),
-    );
-    if (!valid) return null;
-  } catch {
-    return null;
-  }
-
-  return { uid: payload.sub, authTime: payload.auth_time };
-}
-
-// --------------------------------------------------------------------------
-// Minimal Firestore REST helpers.
-// --------------------------------------------------------------------------
-
-// --------------------------------------------------------------------------
 // Custom claims (deviceApproved / twoFactorVerified). Merges into whatever
 // claims already exist on the account - accounts:update REPLACES the whole
 // customAttributes blob, so callers must read-modify-write, not just set
@@ -294,27 +245,6 @@ export async function setCustomClaims(accessToken: string, uid: string, patch: R
   if (!res.ok) throw new Error(`accounts:update failed: ${res.status} ${await res.text()}`);
 }
 
-// Both gate claims are stored as an ISO-8601 expiry string, not a bare
-// boolean - firestore.rules compares request.time against it directly via
-// timestamp.value(). This bounds how long a claim stays valid once granted:
-// a boolean claim, once true, stays true on every future token for the
-// account until something explicitly flips it back (which nothing did,
-// pre-TTL) - including a token minted by someone who phished the password
-// and signed in fresh themselves, well after the real owner's device was
-// approved. An expiry turns "permanent until revoked" into "must be
-// re-earned periodically," which meaningfully shrinks that window without
-// requiring a Firebase Auth Blocking Function (the only mechanism that
-// could bind a claim to one specific sign-in rather than the whole
-// account - out of scope for a Netlify-only deploy).
-export function claimExpiryIso(ttlMs: number): string {
-  return new Date(Date.now() + ttlMs).toISOString();
-}
-
-export function claimExpiryMs(ttlMs: number): number {
-  return Date.now() + ttlMs;
-}
-
-// --------------------------------------------------------------------------
 // subscriptionActiveUntil claim sync.
 // --------------------------------------------------------------------------
 // firestore.rules' isSubscriptionActive() reads this claim instead of
@@ -396,6 +326,8 @@ export function fsEncode(value: any): any {
   if (typeof value === "boolean") return { booleanValue: value };
   if (value instanceof Date) return { timestampValue: value.toISOString() };
   if (value == null) return { nullValue: null };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(fsEncode) } };
+  if (typeof value === "object") return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fsEncode(item)])) } };
   return { stringValue: String(value) };
 }
 
@@ -464,120 +396,6 @@ export async function patchFsDoc(token: string, path: string, fields: Record<str
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Firestore update failed: ${res.status}`);
-}
-
-export async function reserveTrustedDeviceSlot(
-  token: string,
-  uid: string,
-  fingerprint: string,
-  deviceInfo: Record<string, any>,
-  existingDevices: Record<string, any>[],
-): Promise<{ ok: boolean; limitReached?: boolean }> {
-  const LIMIT = 5;
-  const isAlreadyTrusted = existingDevices.some((device) => device.id === fingerprint);
-  if (isAlreadyTrusted) return { ok: true };
-  if (existingDevices.length >= LIMIT) return { ok: false, limitReached: true };
-
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const currentDevices = await listFsDocs(token, `users/${uid}/trusted_devices`);
-    if (currentDevices.some((device) => device.id === fingerprint)) return { ok: true };
-    if (currentDevices.length >= LIMIT) return { ok: false, limitReached: true };
-
-    const slots = await listFsDocs(token, `users/${uid}/trusted_device_slots`);
-    const existingIds = new Set(currentDevices.map((device) => device.id));
-    const activeSlots = slots.filter((slot) => existingIds.has(slot.fingerprint));
-    const staleSlots = slots.filter((slot) => !existingIds.has(slot.fingerprint));
-
-    if (activeSlots.length >= LIMIT) return { ok: false, limitReached: true };
-
-    const activeFingerprints = new Set(activeSlots.map((slot) => slot.fingerprint));
-    const unreservedDevices = currentDevices.filter((device) => !activeFingerprints.has(device.id));
-    const slotMap = new Map<string, string>();
-    for (const slot of activeSlots) slotMap.set(slot.id, slot.fingerprint);
-
-    const freeSlotIds: string[] = [];
-    for (let slotNumber = 1; slotNumber <= LIMIT; slotNumber++) {
-      const slotId = String(slotNumber);
-      if (!slotMap.has(slotId)) freeSlotIds.push(slotId);
-    }
-
-    const assignments: string[] = [
-      ...unreservedDevices.map((device) => device.id),
-      fingerprint,
-    ];
-    if (slotMap.size + assignments.length > LIMIT) {
-      return { ok: false, limitReached: true };
-    }
-
-    for (let i = 0; i < assignments.length; i++) {
-      slotMap.set(freeSlotIds[i], assignments[i]);
-    }
-
-    const beginRes = await fetch(`${FIRESTORE_BASE}:beginTransaction`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    if (!beginRes.ok) throw new Error(`Firestore transaction begin failed: ${beginRes.status}`);
-    const { transaction } = await beginRes.json();
-
-    const writes: Record<string, any>[] = [];
-    for (const slot of staleSlots) {
-      if (!slotMap.has(slot.id)) {
-        writes.push({ delete: `${FIRESTORE_BASE}/users/${uid}/trusted_device_slots/${slot.id}` });
-      }
-    }
-
-    for (const [slotId, slotFingerprint] of slotMap) {
-      if (activeSlots.some((slot) => slot.id === slotId)) continue;
-      const slotWrite: Record<string, any> = {
-        update: {
-          name: `${FIRESTORE_BASE}/users/${uid}/trusted_device_slots/${slotId}`,
-          fields: {
-            fingerprint: { stringValue: slotFingerprint },
-            updatedAt: { timestampValue: new Date().toISOString() },
-          },
-        },
-      };
-      if (!slots.some((slot) => slot.id === slotId)) {
-        slotWrite.currentDocument = { exists: false };
-      } else {
-        const existingSlot = slots.find((slot) => slot.id === slotId);
-        if (existingSlot?._updateTime) {
-          slotWrite.currentDocument = { updateTime: existingSlot._updateTime };
-        }
-      }
-      writes.push(slotWrite);
-    }
-
-    writes.push({
-      update: {
-        name: `${FIRESTORE_BASE}/users/${uid}/trusted_devices/${fingerprint}`,
-        fields: Object.fromEntries(Object.entries({
-          fingerprint,
-          deviceName: String(deviceInfo.deviceName || "Unknown Device"),
-          screenRes: String(deviceInfo.screenRes || "Unknown"),
-          timezone: String(deviceInfo.timezone || "UTC"),
-          browser: String(deviceInfo.browser || "Unknown Browser"),
-          os: String(deviceInfo.os || "Unknown OS"),
-          isPrimary: deviceInfo.isPrimary === true,
-          registeredAt: new Date(),
-          lastSeenAt: new Date(),
-        }).map(([key, value]) => [key, fsEncode(value)])),
-      },
-    });
-
-    const commitRes = await fetch(`${FIRESTORE_BASE}:commit`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ transaction, writes }),
-    });
-    if (commitRes.status === 409 || commitRes.status === 412) continue;
-    if (!commitRes.ok) throw new Error(`Firestore transaction commit failed: ${commitRes.status}`);
-    return { ok: true };
-  }
-
-  return { ok: false, limitReached: true };
 }
 
 export async function addFsDoc(token: string, collectionId: string, fields: Record<string, any>): Promise<any> {

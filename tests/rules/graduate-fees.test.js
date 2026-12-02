@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { doc, getDoc } from "firebase/firestore";
-import { SCHOOL_A_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
+import { schoolFactory, SCHOOL_A_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
 
 const fixture = vi.hoisted(() => ({ db: null }));
 vi.mock("../../js/firebase-config.js", () => ({ get db() { return fixture.db; } }));
@@ -34,6 +34,7 @@ describe("Graduate fee and payment lifecycle against Firestore Rules", () => {
     await env.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await Promise.all([
+        seedDoc(db, "schools", SCHOOL_A_ID, schoolFactory()),
         seedDoc(db, "users", "admin-a", userFactory("admin", SCHOOL_A_ID)),
         seedDoc(db, "students", graduate.id, graduate),
         seedDoc(db, "students", active.id, active),

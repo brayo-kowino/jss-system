@@ -212,7 +212,7 @@ export async function render({ profile }) {
 
   if (settings.pendingTransfer) {
     const pt = settings.pendingTransfer;
-    const reqTime = new Date(pt.requestedAt).getTime();
+    const reqTime = (pt.requestedAt?.toDate?.() || new Date(pt.requestedAt)).getTime();
     const coolOffEnd = reqTime + (24 * 60 * 60 * 1000);
     const now = Date.now();
     const isReady = now >= coolOffEnd;

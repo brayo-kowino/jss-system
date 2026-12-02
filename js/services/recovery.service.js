@@ -9,6 +9,12 @@ import { openModal } from "../components/modal.js";
 import { el, icon, toast, busyButton, formatDateTime } from "../utils.js";
 
 async function callRecoveryApi(action, data = {}) {
+  if (action !== "get_details") {
+    const code = window.prompt("Enter your authenticator or backup code to authorize this recovery action.");
+    if (!code) throw new Error("Recovery cancelled.");
+    const { verify2FAForStepUp } = await import("./two-factor.service.js");
+    await verify2FAForStepUp(code);
+  }
   const idToken = await auth.currentUser?.getIdToken();
   if (!idToken) throw new Error("Authentication required.");
 

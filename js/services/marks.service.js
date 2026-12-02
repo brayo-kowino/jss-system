@@ -19,7 +19,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { getTeacherByUserId } from "./teacher.service.js";
+import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
 import { getAssessment } from "./assessment.service.js";
 import { cached, invalidate } from "./query-cache.js";
 
@@ -82,11 +83,19 @@ function validateScore(score, maxScore) {
   return n;
 }
 
+async function teacherReference(userId) {
+  if (!["class_teacher", "subject_teacher"].includes(getCurrentProfile()?.role)) return {};
+  const teacher = await getTeacherByUserId(userId);
+  if (!teacher) throw new Error("Ask an administrator to link your teaching assignment.");
+  return { teacherId: teacher.id };
+}
+
 export async function upsertMark(userId, { assessmentId, subjectCode, studentId, grade, stream, score, maxScore = DEFAULT_MAX_SCORE }) {
   const assessment = await getAssessment(assessmentId);
   if (assessment?.status === "locked") {
     throw new Error("This assessment is locked. Ask an admin to reopen it before entering marks.");
   }
+  const teacher = await teacherReference(userId);
   const n = validateScore(score, maxScore);
   await setDoc(
     doc(db, "marks", markId(assessmentId, subjectCode, studentId)),
@@ -99,6 +108,7 @@ export async function upsertMark(userId, { assessmentId, subjectCode, studentId,
       stream,
       score: n,
       maxScore,
+      ...teacher,
       enteredBy: userId,
       updatedAt: serverTimestamp(),
     },
@@ -137,7 +147,8 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
   // Firestore caps a single batch at 500 writes - chunk defensively even
   // though a single class roster (the only caller of this today) will
   // essentially never approach that ceiling.
-  const BATCH_LIMIT = 500;
+  const teacher = await teacherReference(userId);
+  const BATCH_LIMIT = 12; // Rules also verify each student in teacher batches.
   for (let i = 0; i < valid.length; i += BATCH_LIMIT) {
     const chunk = valid.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(db);
@@ -153,6 +164,7 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
           stream: entry.stream,
           score: entry.score,
           maxScore: entry.maxScore || DEFAULT_MAX_SCORE,
+          ...teacher,
           enteredBy: userId,
           updatedAt: serverTimestamp(),
         },

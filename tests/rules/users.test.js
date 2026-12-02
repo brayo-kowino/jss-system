@@ -354,6 +354,7 @@ describe('Users Collection Rules', () => {
       });
 
       const validDb = authedDb(env, adminId, {
+        firebase: { sign_in_provider: "custom" }, sessionVersion: 2, securityGeneration: 0,
         deviceApprovedUntilMs: Date.now() + 86400000,
         twoFactorVerifiedUntilMs: Date.now() + 86400000
       });

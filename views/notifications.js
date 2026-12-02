@@ -136,7 +136,7 @@ async function refresh(profile) {
 function renderNotificationsTab(panel, profile) {
   const canManage = CAN_MANAGE.includes(profile.role);
 
-  const hasProvider = settings.notificationProviders?.gmail?.appPassword || settings.notificationProviders?.africasTalking?.apiKey;
+  const hasProvider = settings.notificationProviders?.gmail?.configured || settings.notificationProviders?.africasTalking?.configured;
 
   if (!hasProvider) {
     panel.append(

@@ -1,3 +1,4 @@
+import { activeSubscription } from "../functions/lib/session-policy.mjs";
 // ==========================================================================
 // Signed Cloudinary upload proxy.
 // ==========================================================================
@@ -127,6 +128,9 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Your account is suspended." }, 403);
   }
 
+  if (caller.role !== "super_admin" && (!caller.schoolId || !activeSubscription(await getFsDoc(accessToken, "schools/" + encodeURIComponent(caller.schoolId))))) {
+    return jsonResponse({ error: "Subscription unavailable." }, 403);
+  }
   let incomingForm: FormData;
   try {
     incomingForm = await request.formData();

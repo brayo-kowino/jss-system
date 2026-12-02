@@ -6,7 +6,7 @@ import {
   doc,
   getDoc,
   setDoc,
-  deleteDoc,
+  deleteDoc, writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
@@ -81,8 +81,8 @@ export const DEFAULT_SETTINGS = {
   trialEndReason: null,
   // Settings for external notification APIs
   notificationProviders: {
-    gmail: { address: "", appPassword: "" },
-    africasTalking: { username: "", apiKey: "", senderId: "" }
+    gmail: { address: "", configured: false },
+    africasTalking: { username: "", configured: false, senderId: "" }
   }
 };
 
@@ -115,12 +115,33 @@ export async function saveSchoolSettings(userId, data) {
   await logAction(userId, "update_settings", "schools", schoolId);
 }
 
-export async function requestOwnershipTransfer(userId, { fullName, email, tempPassword }) {
+export async function saveNotificationProviders(userId, providers, previous) {
+  const school = schoolDocRef(getCurrentSchoolId());
+  const { appPassword, ...gmail } = providers.gmail;
+  const { apiKey, ...africasTalking } = providers.africasTalking;
+  const metadata = {
+    gmail: { ...gmail, configured: Boolean(gmail.address && (appPassword || previous?.gmail?.configured)) },
+    africasTalking: { ...africasTalking, configured: Boolean(africasTalking.username && (apiKey || previous?.africasTalking?.configured)) },
+  };
+  const batch = writeBatch(db);
+  const secrets = {};
+  if (appPassword || !gmail.address) secrets.appPassword = appPassword;
+  if (apiKey || !africasTalking.username) secrets.apiKey = apiKey;
+  if (Object.keys(secrets).length) batch.set(doc(school, "private", "providers"), secrets, { merge: true });
+  batch.update(school, { notificationProviders: metadata, updatedAt: serverTimestamp() });
+  await batch.commit();
+  invalidate("school_settings:" + school.id);
+  await logAction(userId, "update_notification_providers", "schools", school.id);
+  return metadata;
+}
+
+export async function requestOwnershipTransfer(userId, { fullName, email }) {
   const schoolId = getCurrentSchoolId();
   const pendingTransfer = {
-    newAdmin: { fullName, email, tempPassword },
+    newAdmin: { fullName, email },
     requestedBy: userId,
-    requestedAt: new Date().toISOString(),
+    requestedAt: serverTimestamp(),
+    invitationId: crypto.randomUUID(),
     status: "pending"
   };
   await setDoc(schoolDocRef(schoolId), { pendingTransfer, updatedAt: serverTimestamp() }, { merge: true });

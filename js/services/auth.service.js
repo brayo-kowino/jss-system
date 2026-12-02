@@ -41,12 +41,10 @@ import {
 import { auth, db, firebaseApp, attachAppCheck } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { cached, invalidate, clearAll as clearReadCache } from "./query-cache.js";
-import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, isDeviceTrusted, updateLastSeen, getPrimaryDevice, listTrustedDevices } from "./device.service.js";
-import { TRUSTED_DEVICE_LIMIT, shouldBlockNewDevice } from "./trusted-device-limit.js";
-import { findOrCreatePendingApproval, cleanupOldApprovals } from "./login-approval.service.js";
+import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPrimaryDevice, listTrustedDevices } from "./device.service.js";
+import { TRUSTED_DEVICE_LIMIT } from "./trusted-device-limit.js";
+import { findOrCreatePendingApproval } from "./login-approval.service.js";
 import { clearPostLoginRedirect } from "./deep-link.service.js";
-import { is2FAVerifiedThisSession } from "./two-factor.service.js";
-import { getSchoolSettings } from "./settings.service.js";
 
 // ==========================================================================
 // School-id cookie
@@ -106,28 +104,11 @@ function syncSchoolIdCookie(schoolId) {
 const PROFILE_STORAGE_KEY = "jss_cached_profile";
 const SCHOOL_STORAGE_KEY = "jss_cached_school";
 
-function readCachedProfile() {
-  try { return JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || "null"); } catch { return null; }
+for (const key of [PROFILE_STORAGE_KEY, SCHOOL_STORAGE_KEY]) {
+  try { localStorage.removeItem(key); } catch {}
 }
-function writeCachedProfile(profile) {
-  try {
-    if (profile) localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    else localStorage.removeItem(PROFILE_STORAGE_KEY);
-  } catch {}
-}
-
-function readCachedSchool() {
-  try { return JSON.parse(localStorage.getItem(SCHOOL_STORAGE_KEY) || "null"); } catch { return null; }
-}
-function writeCachedSchool(school) {
-  try {
-    if (school) localStorage.setItem(SCHOOL_STORAGE_KEY, JSON.stringify(school));
-    else localStorage.removeItem(SCHOOL_STORAGE_KEY);
-  } catch {}
-}
-
-let currentProfile = readCachedProfile(); // cached { uid, ...firestore user doc }
-let currentSchool = readCachedSchool();
+let currentProfile = null;
+let currentSchool = null;
 
 // Live listener on the signed-in user's own schools/{id} doc, so a
 // platform admin hitting Suspend (or issuing/expiring a subscription) locks
@@ -151,8 +132,6 @@ function watchCurrentUser(uid, onChange) {
         if (data.status === "suspended") {
           currentProfile = null;
           currentSchool = null;
-          writeCachedProfile(null);
-          writeCachedSchool(null);
           syncSchoolIdCookie(null);
           unsubscribeProfileListener?.();
           unsubscribeProfileListener = null;
@@ -165,7 +144,6 @@ function watchCurrentUser(uid, onChange) {
           return;
         }
         currentProfile = { uid, ...data };
-        writeCachedProfile(currentProfile);
       }
       onChange(currentProfile);
     },
@@ -198,7 +176,6 @@ function watchCurrentSchool(schoolId, onChange) {
       if (snap.exists()) {
         const newData = snap.data();
         currentSchool = { id: schoolId, ...newData };
-        writeCachedSchool(currentSchool);
 
         const newLockState = getLockState(newData);
         if (!firstFire && newLockState !== prevLockState) {
@@ -218,6 +195,7 @@ function watchCurrentSchool(schoolId, onChange) {
 
 export function onAuthChange(callback) {
   return onAuthStateChanged(auth, async (fbUser) => {
+    if (!fbUser || fbUser.uid !== currentProfile?.uid) { clearReadCache(); currentProfile = null; currentSchool = null; }
     unsubscribeSchoolListener?.();
     unsubscribeSchoolListener = null;
     unsubscribeProfileListener?.();
@@ -225,8 +203,6 @@ export function onAuthChange(callback) {
     if (!fbUser) {
       currentProfile = null;
       currentSchool = null;
-      writeCachedProfile(null);
-      writeCachedSchool(null);
       syncSchoolIdCookie(null);
       callback(null);
       return;
@@ -236,8 +212,6 @@ export function onAuthChange(callback) {
       if (liveProfile?.status === "suspended") {
         currentProfile = null;
         currentSchool = null;
-        writeCachedProfile(null);
-        writeCachedSchool(null);
         syncSchoolIdCookie(null);
         await signOut(auth);
         const { toast } = await import("../utils.js");
@@ -245,35 +219,12 @@ export function onAuthChange(callback) {
         callback(null);
         return;
       }
-      if (liveProfile) {
-        currentProfile = liveProfile;
-        writeCachedProfile(currentProfile);
-      } else if (!currentProfile || currentProfile.uid !== fbUser.uid) {
-        currentProfile = readCachedProfile();
-      }
-
-      if (currentProfile?.schoolId) {
-        const liveSchool = await fetchSchool(currentProfile.schoolId);
-        if (liveSchool) {
-          currentSchool = liveSchool;
-          writeCachedSchool(currentSchool);
-        } else if (!currentSchool) {
-          currentSchool = readCachedSchool();
-        }
-      } else {
-        currentSchool = null;
-      }
+      currentProfile = liveProfile;
+      currentSchool = liveProfile?.schoolId ? await fetchSchool(liveProfile.schoolId) : null;
     } catch (err) {
-      // Offline fallback: if Firestore reads fail, fall back to cached profile/school in localStorage
-      const cachedProf = readCachedProfile();
-      if (cachedProf && cachedProf.uid === fbUser.uid) {
-        currentProfile = cachedProf;
-        currentSchool = readCachedSchool();
-      } else {
+      if (!currentProfile || currentProfile.uid !== fbUser.uid || err.code === "permission-denied") {
         currentProfile = null;
         currentSchool = null;
-        writeCachedProfile(null);
-        writeCachedSchool(null);
         syncSchoolIdCookie(null);
         const { errorToast } = await import("../error-handler.js");
         errorToast(err, { where: "auth.onAuthChange.fetchProfile" });
@@ -337,7 +288,6 @@ export async function refreshCurrentSchool() {
   try {
     currentSchool = await fetchSchool(currentProfile.schoolId);
     if (currentSchool) {
-      writeCachedSchool(currentSchool);
       if (!unsubscribeSchoolListener && typeof navigator !== "undefined" && navigator.onLine) {
         watchCurrentSchool(currentProfile.schoolId, () => {
           import("../router.js").then(({ renderRoute }) => renderRoute()).catch(() => {});
@@ -371,12 +321,10 @@ export async function login(email, password) {
     throw new Error("This account has been suspended.");
   }
   currentProfile = profile;
-  writeCachedProfile(profile);
   if (profile.schoolId) {
     const school = await fetchSchool(profile.schoolId);
     if (school) {
       currentSchool = school;
-      writeCachedSchool(school);
     }
   }
   await logAction(profile.uid, "login", "auth", null);
@@ -415,126 +363,55 @@ export async function login(email, password) {
 // session). Otherwise returns { type: 'approval', uid, approvalId,
 // fingerprint, deviceInfo } or { type: '2fa', uid }.
 // ==========================================================================
-export async function getAuthGateStatus(profile) {
+let gateRequest = null;
+
+export function getAuthGateStatus(profile) {
   if (!profile || profile.mustChangePassword) return null;
-  const isProtectedRole = profile.role === "admin" || profile.role === "super_admin";
-  if (!isProtectedRole) return null;
+  if (gateRequest?.uid === profile.uid) return gateRequest.promise;
+  const promise = checkSession(profile).finally(() => {
+    if (gateRequest?.promise === promise) gateRequest = null;
+  });
+  gateRequest = { uid: profile.uid, promise };
+  return promise;
+}
 
-  const fingerprint = generateDeviceFingerprint();
-  const trusted = await isDeviceTrusted(profile.uid, fingerprint);
-
-  if (trusted) {
-    updateLastSeen(profile.uid, fingerprint).catch(() => {});
-    cleanupOldApprovals(profile.uid).catch(() => {});
-
-    if (profile.twoFactorEnabled && !is2FAVerifiedThisSession(profile.uid)) {
-      return { type: "2fa", uid: profile.uid };
-    }
-    return null;
-  }
-
-  const registeredDevices = await listTrustedDevices(profile.uid).catch(() => null);
-  if (registeredDevices && shouldBlockNewDevice(registeredDevices.length, false, TRUSTED_DEVICE_LIMIT)) {
-    return {
-      type: "device_limit",
-      uid: profile.uid,
-      limit: TRUSTED_DEVICE_LIMIT,
-      count: registeredDevices.length,
-    };
-  }
-
-  // Unknown device: check if this user has ANY trusted devices registered.
-  // If they have none (e.g. brand-new account that hasn't gone through
-  // forced password change yet, or all devices were reset), skip the
-  // approval gate - otherwise they'd be locked out with nobody to approve.
-  const deviceInfo = getDeviceInfo();
-  const primaryDevice = await getPrimaryDevice(profile.uid);
-  if (!primaryDevice) {
-    // Bootstrap: very first device for this account. No existing trust boundary
-    // to protect, so a failure here just means registration will retry on the
-    // next login — the user shouldn't be left staring at a crash.
+async function checkSession(profile) {
+  const user = auth.currentUser;
+  if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid };
+  const { claims } = await user.getIdTokenResult();
+  const verified = claims.firebase?.sign_in_provider === "custom" && claims.sessionVersion === 2
+    && claims.securityGeneration === (profile.securityGeneration || 0);
+  if (["admin", "super_admin"].includes(profile.role) && !(verified && claims.deviceApprovedUntilMs > Date.now())) {
+    const fingerprint = generateDeviceFingerprint();
+    const deviceInfo = getDeviceInfo();
     try {
-      await registerTrustedDevice(profile.uid, fingerprint, deviceInfo, true);
-    } catch (regErr) {
-      console.error("getAuthGateStatus: bootstrap device registration failed:", regErr);
-      // Treat as a registration error — the shell would open but every Firestore
-      // call would fail with permission-denied (no deviceApprovedUntil claim).
-      // A clear retry screen is better than a broken shell or a fatal crash.
+      await registerTrustedDevice(profile.uid, fingerprint, deviceInfo);
+    } catch (err) {
+      if (err.status === 403) {
+        const devices = await listTrustedDevices(profile.uid);
+        if (devices.length >= TRUSTED_DEVICE_LIMIT && !devices.some(device => device.id === fingerprint)) {
+          return { type: "device_limit", uid: profile.uid, count: devices.length, limit: TRUSTED_DEVICE_LIMIT };
+        }
+        const approvalId = await findOrCreatePendingApproval(profile.uid, fingerprint, deviceInfo);
+        return { type: "approval", uid: profile.uid, approvalId, fingerprint, deviceInfo };
+      }
       return { type: "registration_error", uid: profile.uid };
     }
-    return null;
   }
-
-  // Read the school or platform device-approval policy.
-  if (profile.role === "super_admin") {
-    try {
-      const { getPlatformSecuritySettings } = await import("./platform-settings.service.js");
-      const platformSec = await getPlatformSecuritySettings();
-      // By default device approval is false for platform admin so logins on new devices work smoothly
-      if (platformSec.requireDeviceApproval !== true) {
-        try {
-          await registerTrustedDevice(profile.uid, fingerprint, deviceInfo, false);
-        } catch (regErr) {
-          console.error("getAuthGateStatus: super_admin device registration failed:", regErr);
-          return { type: "registration_error", uid: profile.uid };
-        }
-        return null;
-      }
-    } catch {
-      // getPlatformSecuritySettings failed — still try to register (device
-      // approval defaults to OFF for super_admin, so this is the safe path).
-      try {
-        await registerTrustedDevice(profile.uid, fingerprint, deviceInfo, false);
-      } catch (regErr) {
-        console.error("getAuthGateStatus: super_admin device registration failed (platform settings unavailable):", regErr);
-        return { type: "registration_error", uid: profile.uid };
-      }
-      return null;
-    }
+  if (profile.twoFactorEnabled && !(verified && claims.twoFactorVerifiedUntilMs > Date.now())) {
+    return { type: "2fa", uid: profile.uid };
   }
-
-  // Read the school's device-approval policy.
-  //
-  // NOTE: This check only decides which UI screen to render. It is NOT a
-  // security boundary. A client that patches this code and skips straight
-  // to calling /device-register will still be rejected by the edge function
-  // if the school's Firestore doc has requireDeviceApproval === true, because
-  // the edge function reads the policy independently using the service account
-  // — the client cannot influence that server-side lookup.
-  if (profile.schoolId) {
-    try {
-      const schoolSettings = await getSchoolSettings(profile.schoolId);
-      if (schoolSettings.requireDeviceApproval === false) {
-        // Policy is off: register this device immediately in the background.
-        // The /device-register edge function will enforce its own auth_time
-        // check and will read requireDeviceApproval from Firestore server-side
-        // before minting the deviceApprovedUntil claim.
-        try {
-          await registerTrustedDevice(profile.uid, fingerprint, deviceInfo, false);
-        } catch (regErr) {
-          console.error("getAuthGateStatus: admin device registration failed:", regErr);
-          return { type: "registration_error", uid: profile.uid };
-        }
-        return null;
-      }
-    } catch {
-      // If settings are unavailable, fall through to the approval gate
-      // (safe default: stricter behaviour on error).
-    }
-  }
-
-  // Reuses an existing pending request for this exact device rather than
-  // spawning a new one on every navigation while the gate is unresolved.
-  const approvalId = await findOrCreatePendingApproval(profile.uid, fingerprint, deviceInfo);
-  return { type: "approval", uid: profile.uid, approvalId, fingerprint, deviceInfo };
+  return null;
 }
 
 export async function logout() {
+  if (localStorage.getItem("eeskia_fcm_registration")) {
+    const { unregisterFCMToken } = await import("./fcm.service.js");
+    await unregisterFCMToken().catch(() => {});
+  }
   if (currentProfile) await logAction(currentProfile.uid, "logout", "auth", null);
   currentProfile = null;
   currentSchool = null;
-  writeCachedProfile(null);
-  writeCachedSchool(null);
   await signOut(auth);
   syncSchoolIdCookie(null);
   clearPostLoginRedirect();
@@ -562,7 +439,6 @@ export async function changeOwnPassword(currentPassword, newPassword) {
   if (currentProfile.mustChangePassword) {
     await setDoc(doc(db, "users", currentProfile.uid), { mustChangePassword: false }, { merge: true });
     currentProfile = { ...currentProfile, mustChangePassword: false };
-    writeCachedProfile(currentProfile);
   }
 
   // Register this device as trusted upon changing password
@@ -621,7 +497,6 @@ export async function completeForcedPasswordChange(newPassword) {
   await updatePassword(auth.currentUser, newPassword);
   await setDoc(doc(db, "users", currentProfile.uid), { mustChangePassword: false }, { merge: true }); 
   currentProfile = { ...currentProfile, mustChangePassword: false };
-  writeCachedProfile(currentProfile);
   
   // Register this device as the primary trusted device. This is the first
   // device to know the real password, so it's the natural choice for the

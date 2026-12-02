@@ -134,6 +134,7 @@ export function renderApprovalGate(gate, onDone) {
     el("h1", { class: "approval-wait__title" }, "New Device Detected"),
     el("p", { class: "approval-wait__sub" }, "A login approval request has been sent to your primary device. Please approve the login from there to continue."),
     el("div", { class: "approval-wait__device-card" }, [
+      el("div", { class: "approval-wait__device-row" }, [el("span", {}, "Request reference"), el("code", { style: "overflow-wrap:anywhere" }, gate.approvalId)]),
       el("div", { class: "approval-wait__device-row" }, [icon("computer"), el("span", { class: "approval-wait__device-label" }, "Device:"), el("span", {}, di.deviceName || "Unknown")]),
       el("div", { class: "approval-wait__device-row" }, [icon("aspect_ratio"), el("span", { class: "approval-wait__device-label" }, "Screen:"), el("span", {}, di.screenRes || "Unknown")]),
       el("div", { class: "approval-wait__device-row" }, [icon("schedule"), el("span", { class: "approval-wait__device-label" }, "Time:"), el("span", {}, timeStr)]),

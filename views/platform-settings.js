@@ -474,8 +474,8 @@ async function openEnable2FAModal(profile) {
         "Scan this QR code in your Authenticator app and enter the 6-digit code:"
       ),
       el("div", { style: "text-align:center; padding:12px; background:var(--color-surface); border:1px solid var(--color-line); border-radius:8px; margin:0 auto;" }, [
-        setup.qrCodeUrl
-          ? el("img", { src: setup.qrCodeUrl, style: "width:160px; height:160px; display:block; margin:0 auto; background:#fff; padding:6px; border-radius:6px;" })
+        setup.qrImage
+          ? el("img", { src: setup.qrImage, style: "width:160px; height:160px; display:block; margin:0 auto; background:#fff; padding:6px; border-radius:6px;" })
           : el("code", { style: "color:var(--color-primary-700); font-weight:700;" }, setup.secret),
       ]),
       el("div", { style: "background:var(--color-surface-soft); padding:8px 12px; border-radius:6px; text-align:center;" }, [

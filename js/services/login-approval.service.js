@@ -19,28 +19,7 @@ import {
 import { db, auth } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 
-async function callFunction(path, payload) {
-  if (!auth.currentUser) throw new Error("You must be signed in.");
-  const idToken = await auth.currentUser.getIdToken();
-  let res;
-  try {
-    res = await fetch(path, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload || {}),
-    });
-  } catch {
-    throw new Error("Couldn't reach the server. Check your connection and try again.");
-  }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    throw new Error("Unexpected response from the server.");
-  }
-  if (!res.ok) throw new Error(data.error || "Something went wrong.");
-  return data;
-}
+import { securityRequest as callFunction } from "./session-security.js";
 
 /**
  * Creates a new login approval request for an unrecognized device.
@@ -73,18 +52,7 @@ export async function findOrCreatePendingApproval(uid, fingerprint, deviceInfo) 
     return pendingApprovalPromise.promise;
   }
 
-  const promise = (async () => {
-    try {
-      const approvalsRef = collection(db, "users", uid, "login_approvals");
-      const q = query(approvalsRef, where("status", "==", "pending"));
-      const snap = await getDocs(q);
-      const existing = snap.docs.find((d) => d.data().deviceFingerprint === fingerprint);
-      if (existing) return existing.id;
-    } catch (e) {
-      console.warn("findOrCreatePendingApproval lookup failed:", e);
-    }
-    return createLoginApproval(uid, { ...deviceInfo, deviceFingerprint: fingerprint });
-  })();
+  const promise = createLoginApproval(uid, { ...deviceInfo, deviceFingerprint: fingerprint });
 
   pendingApprovalPromise = { key, promise };
   try {
@@ -197,16 +165,7 @@ export async function denyLogin(uid, approvalId, approverFingerprint, stepUpToke
  */
 export async function redeemLoginApproval(uid, approvalId, fingerprint, deviceInfo) {
   await callFunction("/login-approval-redeem", { approvalId, fingerprint, deviceInfo });
-  // Same reasoning as device.service.js's registerTrustedDevice(): this
-  // just granted deviceApprovedUntil server-side, so the waiting device's
-  // current token needs to be swapped for one that actually carries it.
-  if (auth.currentUser) {
-    try {
-      await auth.currentUser.getIdToken(true);
-    } catch (err) {
-      console.error("redeemLoginApproval: token refresh after grant failed:", err);
-    }
-  }
+
 }
 
 /**

@@ -117,7 +117,7 @@ export function getSubscriptionState(school) {
     }
     const msRemaining = expiresAt.getTime() - Date.now();
     const daysRemaining = Math.ceil(msRemaining / 86_400_000);
-    const trialExpired = daysRemaining < 0;
+    const trialExpired = msRemaining <= 0;
     
     // We assume grace period is 3 days as per spec. This matches firestore trial active window.
     // In grace period: school sees lock screen, but backend might allow reads. For UI, active = false.

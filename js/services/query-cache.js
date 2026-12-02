@@ -19,6 +19,7 @@
 
 import { toast } from "../utils.js";
 
+let session = 0;
 const store = new Map(); // key -> { data, expiresAt }
 
 /**
@@ -28,6 +29,7 @@ const store = new Map(); // key -> { data, expiresAt }
  * persisted lastKnown entry from localStorage so the app functions offline.
  */
 export async function cached(key, ttlMs, fetchFn) {
+  const owner = session;
   const hit = store.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.data;
   try {
@@ -38,6 +40,7 @@ export async function cached(key, ttlMs, fetchFn) {
     const fetchPromise = Promise.resolve().then(fetchFn);
     const data = await Promise.race([fetchPromise, timeoutPromise]).finally(() => clearTimeout(timer));
     
+    if (owner !== session) throw new Error("The signed-in account changed.");
     const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
     const isEmptyArray = Array.isArray(data) && data.length === 0;
     const isNull = data === null;
@@ -57,7 +60,7 @@ export async function cached(key, ttlMs, fetchFn) {
     }
     return data;
   } catch (err) {
-    if (lastKnown.has(key)) {
+    if (owner === session && err.code !== "permission-denied" && lastKnown.has(key)) {
       const fallback = lastKnown.get(key);
       store.set(key, { data: fallback, expiresAt: Date.now() + ttlMs });
       return fallback;
@@ -76,24 +79,9 @@ export async function cached(key, ttlMs, fetchFn) {
 // (e.g. offline, or a server-only aggregate query like getCountFromServer/
 // getAggregateFromServer that has no cache of its own to fall back to).
 //
-// Persisted to localStorage (not just kept in memory) specifically for the
-// service worker's app-shell caching: with the app able to boot fully
-// offline now (see /sw.js), someone can open a *fresh* session - no
-// in-memory lastKnown yet - with no connection at all. Without persistence
-// that first aggregate fetch has nothing to fall back to and silently
-// returns `fallback` (0) looking exactly like real data, no stale banner.
-// Persisting across reloads means it instead shows the school's actual
-// last-known revenue/headcount figures, correctly labeled stale.
-const LAST_KNOWN_KEY = "jss_last_known_aggregates";
-function readLastKnown() {
-  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(LAST_KNOWN_KEY) || "{}"))); }
-  catch { return new Map(); }
-}
-function writeLastKnown(map) {
-  try { localStorage.setItem(LAST_KNOWN_KEY, JSON.stringify(Object.fromEntries(map))); }
-  catch { /* storage full/blocked - falls back to in-memory-only for this session, non-fatal */ }
-}
-const lastKnown = readLastKnown();
+// Discard legacy disk snapshots on upgrade. Records belong to the current session.
+try { localStorage.removeItem("jss_last_known_aggregates"); } catch {}
+const lastKnown = new Map();
 
 /**
  * Calls `fetchFn`. On success, remembers the result under `key` (for future
@@ -105,6 +93,7 @@ const lastKnown = readLastKnown();
  * stale to show, so this isn't mislabeled as "stale."
  */
 export async function cachedWithFallback(key, fetchFn, fallback, timeoutMs = 4000) {
+  const owner = session;
   try {
     let timer;
     const timeoutPromise = new Promise((_, reject) => {
@@ -112,8 +101,8 @@ export async function cachedWithFallback(key, fetchFn, fallback, timeoutMs = 400
     });
     const fetchPromise = Promise.resolve().then(fetchFn);
     const data = await Promise.race([fetchPromise, timeoutPromise]).finally(() => clearTimeout(timer));
+    if (owner !== session) return { value: fallback, stale: true };
     lastKnown.set(key, data);
-    writeLastKnown(lastKnown);
     return { value: data, stale: false };
   } catch (err) {
     if (lastKnown.has(key)) return { value: lastKnown.get(key), stale: true };
@@ -135,12 +124,9 @@ export function invalidatePrefix(prefix) {
 
 /** Wipe the whole cache - call on logout/school switch. */
 export function clearAll() {
+  session++;
   store.clear();
-  // lastKnown intentionally left alone: its entries are already scoped by
-  // schoolId (see the `scopedId(...)` calls building each key in
-  // fee.service.js/dashboard.js), so a different account never sees another
-  // school's stale figures - wiping it here would only lose the "last known"
-  // fallback that logging back in offline later relies on.
+  lastKnown.clear();
 }
 
 export function getLastKnown(key) {
@@ -149,5 +135,4 @@ export function getLastKnown(key) {
 
 export function setLastKnown(key, data) {
   lastKnown.set(key, data);
-  writeLastKnown(lastKnown);
 }

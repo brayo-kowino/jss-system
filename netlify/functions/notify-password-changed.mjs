@@ -179,6 +179,7 @@ export default async (req) => {
 
   let user = null;
   let school = null;
+  let providerSecrets = null;
   let emailSettings = null;
 
   if (accessToken) {
@@ -186,8 +187,9 @@ export default async (req) => {
       user = await getDoc(accessToken, `users/${uid}`);
       if (user?.schoolId) {
         school = await getDoc(accessToken, `schools/${user.schoolId}`);
+        providerSecrets = await getDoc(accessToken, "schools/" + user.schoolId + "/private/providers");
       }
-      emailSettings = await getDoc(accessToken, `platform_settings/email`);
+      emailSettings = { ...await getDoc(accessToken, "platform_settings/email"), ...await getDoc(accessToken, "platform_settings/email/private/credentials") };
     } catch (err) {
       console.warn("notify-password-changed: failed to read profile/settings", err);
     }
@@ -273,12 +275,12 @@ export default async (req) => {
       auth: { user: smtpUser, pass: smtpPass },
     });
     fromAddress = `"${senderName}" <${smtpUser}>`;
-  } else if (schoolProviders.gmail?.address && schoolProviders.gmail?.appPassword) {
+  } else if (schoolProviders.gmail?.address && providerSecrets?.appPassword) {
     transporter = nodemailer.createTransport({
       service: "gmail",
       auth: {
         user: schoolProviders.gmail.address,
-        pass: schoolProviders.gmail.appPassword,
+        pass: providerSecrets.appPassword,
       },
     });
     fromAddress = `"${senderName}" <${schoolProviders.gmail.address}>`;
