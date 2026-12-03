@@ -24,6 +24,7 @@ import {
   enable2FA,
   disable2FA,
 } from "../js/services/two-factor.service.js";
+import { auth } from "../js/firebase-config.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
@@ -496,11 +497,24 @@ async function openEnable2FAModal(profile) {
       if (!code || code.length !== 6) return toast("Enter a valid 6-digit code.", "error");
       const restore = busyButton(e.submitter, "Verifying…");
       try {
-        await enable2FA(profile.uid, setup.secret, code);
+        const backupCodes = await enable2FA(profile.uid, setup.secret, code);
         toast("2FA enabled.", "success");
-        close();
-        const { renderRoute } = await import("../js/router.js");
-        renderRoute();
+        close({ immediate: true });
+        const codesBody = el("div", {}, [
+          el("p", { class: "text-sm" }, "Save these one-time backup codes before closing."),
+          el("div", { class: "backup-codes" }, backupCodes.map((code) => el("div", { class: "backup-codes__code" }, code))),
+          el("p", { class: "backup-codes__warning" }, "Keep these codes private. They will only be shown once."),
+        ]);
+        openModal({
+          title: "Backup codes",
+          body: codesBody,
+          actions: [{ label: "Done", variant: "primary" }],
+          onClose: async () => {
+            codesBody.replaceChildren();
+            const { renderRoute } = await import("../js/router.js");
+            renderRoute();
+          },
+        });
       } catch (err) {
         toast(err.message || "Invalid code.", "error");
         restore();
@@ -567,9 +581,12 @@ function buildEmailTab(profile) {
 
           const restore = busyButton(e.currentTarget, "Sending…");
           try {
+            const signedIn = auth.currentUser;
+            if (!signedIn || signedIn.uid !== profile.uid) throw new Error("Sign in again to send a test email.");
+            const idToken = await signedIn.getIdToken();
             const res = await fetch("/.netlify/functions/broadcast-service-announcement", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
               body: JSON.stringify({
                 serviceName: "Eeskia Platform Operations",
                 status: "Restored",
