@@ -29,8 +29,8 @@ import { el, icon, toast, busyButton } from "../utils.js";
 // ===========================================================================
 // Device-registration error gate.
 // Rendered when the /device-register edge function returns a 5xx (e.g. the
-// GOOGLE_SERVICE_ACCOUNT_KEY env var is missing, or the Firestore transaction
 // failed on the server side). The user IS authenticated with Firebase, but
+// GOOGLE_SERVICE_ACCOUNT_KEY env var is missing, or the Firestore transaction
 // no deviceApprovedUntil claim was minted — so opening the shell would just
 // give them a view where every Firestore call fails with permission-denied.
 // A clear retry screen is better than a broken shell, a silent data-fail
