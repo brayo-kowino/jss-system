@@ -14,6 +14,7 @@ import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
 import { cached, invalidate } from "./query-cache.js";
+import { clearOwnershipRequest } from "./ownership-invitation.service.js";
 
 export const DEFAULT_GRADING_SCALE = [
   { min: 63, max: 72, grade: "EE1", points: 8, remark: "Excellent" },
@@ -149,11 +150,10 @@ export async function requestOwnershipTransfer(userId, { fullName, email }) {
   await logAction(userId, "request_ownership_transfer", "schools", schoolId);
 }
 
-export async function cancelOwnershipTransfer(userId) {
+export async function cancelOwnershipTransfer(userId, invitationId) {
   const schoolId = getCurrentSchoolId();
-  await setDoc(schoolDocRef(schoolId), { pendingTransfer: null, updatedAt: serverTimestamp() }, { merge: true });
+  await clearOwnershipRequest({ schoolId, invitationId, userId, platform: false });
   invalidate(`school_settings:${schoolId}`);
-  await logAction(userId, "cancel_ownership_transfer", "schools", schoolId);
 }
 
 export async function uploadSchoolLogo(file) {

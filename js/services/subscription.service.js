@@ -106,6 +106,7 @@ export function getSubscriptionState(school) {
   if (school?.status === "suspended") {
     return { ...baseState, suspended: true };
   }
+  if (school?.status !== undefined && school.status !== "active") return baseState;
   if (school?.subscriptionStatus === "revoked") {
     return { ...baseState, revoked: true, revokeReason: school.subscriptionRevokeReason || null, revokeNote: school.subscriptionRevokeNote || null };
   }

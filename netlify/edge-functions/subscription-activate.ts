@@ -16,7 +16,7 @@
 // ==========================================================================
 
 import type { Context } from "https://edge.netlify.com";
-import { getAccessToken, getFsDoc, patchFsDoc, addFsDoc, syncSubscriptionClaims, verifyFirebaseIdToken, jsonResponse } from "./lib/firestore-rest.ts";
+import { getAccessToken, getFsDoc, commitFsDocs, syncSubscriptionClaims, verifyFirebaseIdToken, jsonResponse } from "./lib/firestore-rest.ts";
 import { verifySubscriptionToken } from "./lib/subscription-tokens.ts";
 import { checkRateLimit, rateLimitedResponse, clientIp } from "./lib/rate-limit.ts";
 
@@ -39,7 +39,7 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Malformed request." }, 400);
   }
 
-  const rawToken = String(body.token || "").trim();
+  const rawToken = String(body?.token || "").trim();
   if (!rawToken) return jsonResponse({ error: "Paste the token you were given first." }, 400);
 
   const authHeader = request.headers.get("authorization") || "";
@@ -55,10 +55,6 @@ export default async (request: Request, context: Context) => {
 
   const payload = await verifySubscriptionToken(tokenSecret, rawToken);
   if (!payload) return jsonResponse({ error: "That token isn't valid. Check you copied it in full." }, 400);
-
-  if (new Date(payload.exp).getTime() <= Date.now()) {
-    return jsonResponse({ error: "This token has already expired. Ask the platform administrator for a new one." }, 400);
-  }
 
   let accessToken: string;
   try {
@@ -78,80 +74,73 @@ export default async (request: Request, context: Context) => {
     console.error("subscription-activate: caller lookup failed", err);
     return jsonResponse({ error: "Subscription service is temporarily unavailable." }, 500);
   }
-  if (!caller || caller.status === "suspended" || caller.role !== "admin" || !caller.schoolId) {
+  if (!caller || ["suspended", "inactive"].includes(caller.status) || caller.role !== "admin" || !caller.schoolId) {
     return jsonResponse({ error: "Only an active school administrator can activate a subscription." }, 403);
   }
   if (caller.schoolId !== payload.sid) {
     return jsonResponse({ error: "This token was issued for a different school." }, 403);
   }
 
-  let tokenDoc: Record<string, any> | null;
-  let schoolDoc: Record<string, any> | null;
-  try {
-    tokenDoc = await getFsDoc(accessToken, `subscription_tokens/${payload.jti}`);
-    schoolDoc = await getFsDoc(accessToken, `schools/${payload.sid}`);
-  } catch (err) {
-    console.error("subscription-activate: token/school lookup failed", err);
-    return jsonResponse({ error: "Subscription service is temporarily unavailable." }, 500);
-  }
-  if (!tokenDoc) {
-    return jsonResponse({ error: "That token isn't recognized. Ask the platform administrator for a new one." }, 400);
-  }
-  if (tokenDoc.consumedAt) {
-    return jsonResponse({ error: "That token has already been used." }, 409);
-  }
-
-  const now = new Date();
-  const schoolUpdates: Record<string, any> = {
+  const tokenPath = `subscription_tokens/${payload.jti}`;
+  const schoolPath = `schools/${payload.sid}`;
+  const expiry = new Date(payload.exp);
+  const receipt = {
     subscriptionStatus: "active",
     subscriptionPlan: payload.p,
-    subscriptionExpiresAt: new Date(payload.exp),
-    subscriptionActivatedAt: now,
-    subscriptionActivatedBy: uid,
-    subscriptionTokenId: payload.jti,
+    subscriptionExpiresAt: payload.exp,
   };
-  
-  if (schoolDoc?.subscriptionStatus === "trial") {
-    schoolUpdates.trialEndedAt = now;
-    schoolUpdates.trialEndReason = "converted";
-  }
 
   try {
-    // Mark consumed first - if the schools/{id} write below somehow fails
-    // after this, the safe failure mode is "token burned, admin asks the
-    // platform administrator for a new one," not "token silently reusable."
-    await patchFsDoc(accessToken, `subscription_tokens/${payload.jti}`, {
-      consumedAt: now,
-      consumedBy: uid,
-    });
-    await patchFsDoc(accessToken, `schools/${payload.sid}`, schoolUpdates);
-    await addFsDoc(accessToken, "audit_logs", {
-      schoolId: payload.sid,
-      userId: uid,
-      action: "activate_subscription",
-      entity: "schools",
-      entityId: payload.sid,
-      timestamp: now,
-    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const [tokenDoc, schoolDoc] = await Promise.all([
+        getFsDoc(accessToken, tokenPath), getFsDoc(accessToken, schoolPath),
+      ]);
+      if (!tokenDoc) return jsonResponse({ error: "That token isn't recognized. Ask the platform administrator for a new one." }, 400);
+      if (!schoolDoc) return jsonResponse({ error: "That school doesn't exist." }, 404);
+
+      const now = new Date();
+      if (tokenDoc.consumedAt) {
+        if (schoolDoc.subscriptionTokenId === payload.jti && schoolDoc.subscriptionStatus === "active" && expiry > now) {
+          return jsonResponse(receipt, 200);
+        }
+        return jsonResponse({ error: "That token has already been used. Contact the platform administrator if your subscription did not update." }, 409);
+      }
+      if (!(expiry > now)) {
+        return jsonResponse({ error: "This token has already expired. Ask the platform administrator for a new one." }, 400);
+      }
+
+      const schoolUpdates = {
+        ...receipt,
+        subscriptionExpiresAt: expiry,
+        subscriptionActivatedAt: now,
+        subscriptionActivatedBy: uid,
+        subscriptionTokenId: payload.jti,
+        ...(schoolDoc.subscriptionStatus === "trial" && { trialEndedAt: now, trialEndReason: "converted" }),
+      };
+      const committed = await commitFsDocs(accessToken, [
+        { path: tokenPath, fields: { consumedAt: now, consumedBy: uid }, currentDocument: { updateTime: tokenDoc._updateTime } },
+        { path: schoolPath, fields: schoolUpdates, currentDocument: { updateTime: schoolDoc._updateTime } },
+        {
+          path: `audit_logs/${crypto.randomUUID()}`,
+          fields: { schoolId: payload.sid, userId: uid, action: "activate_subscription", entity: "schools", entityId: payload.sid, timestamp: now },
+          currentDocument: { exists: false },
+        },
+      ]);
+      if (!committed) continue;
+
+      // Firestore rules already see the new school record. Refresh claims for any remaining consumers.
+      try {
+        await syncSubscriptionClaims(accessToken, payload.sid);
+      } catch (err) {
+        console.error("subscription-activate: claim sync failed", err);
+      }
+      return jsonResponse(receipt, 200);
+    }
+    return jsonResponse({ error: "The subscription changed during activation. Please try again." }, 409);
   } catch (err) {
     console.error("subscription-activate: write failed", err);
     return jsonResponse({ error: "Couldn't activate that token. Please try again." }, 500);
   }
-
-  // Best-effort: the subscription is already active per the write above -
-  // a claim-sync hiccup shouldn't turn a successful activation into an
-  // error response. Staff whose claim didn't get refreshed here pick it up
-  // on their next ID token refresh regardless.
-  try {
-    await syncSubscriptionClaims(accessToken, payload.sid);
-  } catch (err) {
-    console.error("subscription-activate: claim sync failed", err);
-  }
-
-  return jsonResponse(
-    { subscriptionStatus: "active", subscriptionPlan: payload.p, subscriptionExpiresAt: payload.exp },
-    200,
-  );
 };
 
 export const config = {

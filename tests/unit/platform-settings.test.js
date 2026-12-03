@@ -44,8 +44,23 @@ function button(label) {
 
 afterEach(() => {
   document.body.replaceChildren();
+  history.replaceState(null, "", "#/platform-settings");
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it("switches sections with the keyboard and exposes the selected panel", async () => {
+  history.replaceState(null, "", "#/platform-settings");
+  document.body.append(await render({ profile }));
+  const security = document.querySelector('[role="tab"][data-tab="security"]');
+  const email = document.querySelector('[role="tab"][data-tab="email"]');
+  security.focus();
+  security.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  expect(document.activeElement).toBe(email);
+  expect(email.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector("#panel-security").hidden).toBe(true);
+  expect(document.querySelector("#panel-email").hidden).toBe(false);
+  expect(location.hash).toBe("#/platform-settings?tab=email");
 });
 
 it("lets a platform administrator save the backup codes returned by enrollment", async () => {

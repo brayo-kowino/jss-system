@@ -103,7 +103,8 @@ service cloud.firestore {
 
     // Computing/publishing class results - admin, academic_master only.
     function canComputeResults() {
-      return inRoles(['admin', 'academic_master']);
+      return inRoles(['admin', 'academic_master'])
+        && get(/databases/$(database)/documents/schools/$(mySchoolId())).data.get('canComputeOrGenerate', true) != false;
     }
 
     // Marking attendance - class_teacher for their own class, admin/
@@ -190,7 +191,8 @@ service cloud.firestore {
           ((isAdmin() || isPrincipal()) && (resource == null || resource.data.schoolId == mySchoolId()))
         ))
       );
-      allow create: if !request.resource.data.keys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && isFullyVerified() && (
+      allow create: if !uid.matches('invite-.*')
+        && !request.resource.data.keys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && isFullyVerified() && (
         isSuperAdmin()
         || (isAdmin() && request.resource.data.schoolId == mySchoolId() && request.resource.data.role != 'super_admin')
         || (isPrincipal() && request.resource.data.schoolId == mySchoolId()
@@ -327,9 +329,16 @@ service cloud.firestore {
       // touchesSubscriptionFields() here.
       allow update: if (isSuperAdmin() || (isAdmin() && schoolId == mySchoolId()))
         && isFullyVerified() && safeSchoolFields() && !touchesSubscriptionFields()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['canComputeOrGenerate', 'amountOwed'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pendingTransfer'])
           || request.resource.data.pendingTransfer == null
-          || (request.resource.data.pendingTransfer.requestedBy == request.auth.uid
+          || (resource.data.get('pendingTransfer', null) == null
+            && request.resource.data.pendingTransfer.keys().hasOnly(['newAdmin', 'requestedBy', 'requestedAt', 'invitationId', 'status'])
+            && request.resource.data.pendingTransfer.newAdmin.keys().hasOnly(['email', 'fullName'])
+            && request.resource.data.pendingTransfer.newAdmin.email is string
+            && request.resource.data.pendingTransfer.newAdmin.fullName is string
+            && request.resource.data.pendingTransfer.status == 'pending'
+            && request.resource.data.pendingTransfer.requestedBy == request.auth.uid
             && request.resource.data.pendingTransfer.requestedAt == request.time
             && request.resource.data.pendingTransfer.invitationId is string));
       allow delete: if isSuperAdmin();

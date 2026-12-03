@@ -26,6 +26,7 @@ import {
 } from "../js/services/two-factor.service.js";
 import { auth } from "../js/firebase-config.js";
 import { openModal } from "../js/components/modal.js";
+import { platformIntro } from "../js/components/platform-admin.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
 const TABS = [
@@ -66,32 +67,32 @@ export async function render({ profile }) {
     getPlatformSecuritySettings(),
     getPlatformEmailSettings(),
     getPlatformTrialConfig(),
-    listTrustedDevices(profile.uid).catch(() => []),
-    is2FAEnabled(profile.uid).catch(() => false),
-    fetchMaintenanceStatus().catch(() => ({ active: false })),
+    listTrustedDevices(profile.uid).catch(() => null),
+    is2FAEnabled(profile.uid).catch(() => null),
+    fetchMaintenanceStatus().catch(() => null),
   ]);
 
-  const wrap = el("div", { class: "platform-settings-wrap" });
-
-  // Clean, minimal header
-  wrap.append(
-    el("div", { class: "page-header", style: "margin-bottom:var(--sp-4);" }, [
-      el("h2", { style: "margin:0;" }, "Platform Settings"),
-    ])
-  );
+  const wrap = el("div", { class: "platform-admin platform-settings-wrap" },
+    platformIntro("Configure platform security, email delivery, and trial defaults."));
 
   // Tabs Navigation
-  const tabsNav = el("div", { class: "profile-tabs no-print", style: "margin-bottom:var(--sp-4);" });
+  const tabsNav = el("div", { class: "profile-tabs platform-admin__settings-tabs no-print", role: "tablist", "aria-label": "Platform settings sections" });
   const activeTab = getActiveTabFromUrl();
 
   const panels = {};
   for (const t of TABS) {
-    panels[t.id] = el("div", { class: "settings-tab-panel", id: `panel-${t.id}` });
+    const selected = t.id === activeTab;
+    panels[t.id] = el("div", {
+      class: "settings-tab-panel", id: `panel-${t.id}`, role: "tabpanel", "aria-labelledby": `platform-settings-${t.id}`,
+    });
+    panels[t.id].hidden = !selected;
     const btn = el(
       "button",
       {
         type: "button",
-        class: `profile-tab${t.id === activeTab ? " profile-tab--active" : ""}`,
+        id: `platform-settings-${t.id}`, role: "tab",
+        class: `profile-tab${selected ? " profile-tab--active" : ""}`,
+        "aria-selected": String(selected), "aria-controls": panels[t.id].id, tabindex: selected ? "0" : "-1",
         "data-tab": t.id,
         onClick: () => switchTab(t.id, tabsNav, panels),
       },
@@ -100,7 +101,17 @@ export async function render({ profile }) {
     tabsNav.append(btn);
   }
 
-  for (const t of TABS) panels[t.id].style.display = t.id === activeTab ? "" : "none";
+  tabsNav.addEventListener("keydown", (event) => {
+    const index = TABS.findIndex(tab => tab.id === event.target.dataset.tab);
+    if (index < 0) return;
+    const destinations = { ArrowLeft: (index + TABS.length - 1) % TABS.length, ArrowRight: (index + 1) % TABS.length, Home: 0, End: TABS.length - 1 };
+    const destination = destinations[event.key];
+    if (destination === undefined) return;
+    event.preventDefault();
+    const id = TABS[destination].id;
+    switchTab(id, tabsNav, panels);
+    tabsNav.querySelector(`[data-tab="${id}"]`).focus();
+  });
 
   panels.security.append(buildSecurityTab(profile));
   panels.email.append(buildEmailTab(profile));
@@ -115,9 +126,12 @@ export async function render({ profile }) {
 
 function switchTab(tabId, tabsNav, panels) {
   for (const btn of tabsNav.querySelectorAll(".profile-tab")) {
-    btn.classList.toggle("profile-tab--active", btn.dataset.tab === tabId);
+    const selected = btn.dataset.tab === tabId;
+    btn.classList.toggle("profile-tab--active", selected);
+    btn.setAttribute("aria-selected", String(selected));
+    btn.tabIndex = selected ? 0 : -1;
   }
-  for (const t of TABS) panels[t.id].style.display = t.id === tabId ? "" : "none";
+  for (const t of TABS) panels[t.id].hidden = t.id !== tabId;
   try {
     history.replaceState(null, "", `#/platform-settings?tab=${encodeURIComponent(tabId)}`);
   } catch {}
@@ -128,29 +142,27 @@ function switchTab(tabId, tabsNav, panels) {
 // =========================================================================
 
 function buildSecurityTab(profile) {
-  const container = el("div", { style: "display:flex; flex-direction:column; gap:var(--sp-4);" });
+  const container = el("div", { class: "platform-admin__settings-grid" });
+  const devices = trustedDevices || [];
 
   // 0. Emergency Platform Killswitch (Inbound Cutoff)
   const isKillswitchActive = maintenanceState?.active === true;
   const killswitchCard = el("div", {
-    class: "card",
-    style: isKillswitchActive
-      ? "padding:20px; border:2px solid #dc2626; background: rgba(220, 38, 38, 0.03);"
-      : "padding:20px;",
+    class: `platform-admin__surface platform-admin__settings-card platform-admin__wide${isKillswitchActive ? " platform-admin__settings-card--attention" : ""}`,
   }, [
-    el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;" }, [
+    el("div", { class: "platform-admin__section-head" }, [
       el("div", {}, [
         el("h3", { style: "margin:0; font-size:16px; display:flex; align-items:center; gap:8px;" }, [
           icon(isKillswitchActive ? "error" : "shield", isKillswitchActive ? "text-danger" : "text-primary"),
-          "Emergency Platform Killswitch",
+          "Emergency platform lockdown",
         ]),
         el("p", { class: "text-muted text-xs", style: "margin:4px 0 0;" },
-          "Instantly sever client Firestore connections, pause pending auto-saves, and lock client browser tabs across all schools."
+          "Pause school access and autosaves during a platform incident."
         ),
       ]),
       el("span", {
-        class: `badge badge--${isKillswitchActive ? "danger" : "success"}`,
-      }, isKillswitchActive ? "🚨 KILLSWITCH ACTIVE (Inbound Cut Off)" : "🟢 Inbound Connections Live"),
+        class: `badge badge--${maintenanceState === null ? "muted" : isKillswitchActive ? "danger" : "success"}`,
+      }, maintenanceState === null ? "Status unavailable" : isKillswitchActive ? "Lockdown active" : "School access open"),
     ]),
 
     isKillswitchActive
@@ -163,8 +175,9 @@ function buildSecurityTab(profile) {
         ])
       : "",
 
-    el("div", { style: "display:flex; gap:10px; align-items:center; flex-wrap:wrap;" }, [
-      isKillswitchActive
+    el("div", { class: "platform-admin__actions" }, [
+      maintenanceState === null ? el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: reloadSettings }, "Retry status")
+        : isKillswitchActive
         ? el("button", {
             type: "button",
             class: "btn btn--success btn--sm",
@@ -177,15 +190,15 @@ function buildSecurityTab(profile) {
           }, [icon("power_settings_new", "text-xs"), "Engage Emergency Killswitch"]),
     ]),
   ]);
-  container.append(killswitchCard);
+  if (isKillswitchActive) container.append(killswitchCard);
 
   // 1. Device Approval Policy
   const isApprovalReq = securitySettings.requireDeviceApproval === true;
-  const policyCard = el("div", { class: "card", style: "padding:20px;" }, [
-    el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;" }, [
-      el("h3", { style: "margin:0; font-size:16px;" }, "Device Approval Policy"),
+  const policyCard = el("div", { class: "platform-admin__surface platform-admin__settings-card" }, [
+    el("div", { class: "platform-admin__section-head" }, [
+      el("h3", { style: "margin:0; font-size:16px;" }, "Device approval policy"),
       el("span", { class: `badge badge--${isApprovalReq ? "warning" : "success"}` },
-        isApprovalReq ? "Approval Required" : "Direct Multi-Device Login"
+        isApprovalReq ? "Approval Required" : "No Approval Required"
       ),
     ]),
 
@@ -224,15 +237,15 @@ function buildSecurityTab(profile) {
   container.append(policyCard);
 
   // 2. Two-Factor Authentication
-  const mfaCard = el("div", { class: "card", style: "padding:20px;" }, [
-    el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;" }, [
+  const mfaCard = el("div", { class: "platform-admin__surface platform-admin__settings-card" }, [
+    el("div", { class: "platform-admin__section-head" }, [
       el("h3", { style: "margin:0; font-size:16px;" }, "Two-Factor Authentication (2FA)"),
       el("span", { class: `badge badge--${has2FA ? "success" : "muted"}` },
-        has2FA ? "Enabled" : "Disabled"
+        has2FA === null ? "Status unavailable" : has2FA ? "Enabled" : "Disabled"
       ),
     ]),
     el("div", { style: "display:flex; gap:10px; align-items:center;" }, [
-      has2FA
+      has2FA === null ? el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: reloadSettings }, "Retry status") : has2FA
         ? el("button", {
             type: "button",
             class: "btn btn--outline btn--sm",
@@ -248,10 +261,10 @@ function buildSecurityTab(profile) {
   container.append(mfaCard);
 
   // 3. Trusted Devices
-  const devicesCard = el("div", { class: "card", style: "padding:20px;" }, [
-    el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;" }, [
-      el("h3", { style: "margin:0; font-size:16px;" }, `Registered Devices (${trustedDevices.length})`),
-      trustedDevices.length > 0
+  const devicesCard = el("div", { class: "platform-admin__surface platform-admin__settings-card platform-admin__wide" }, [
+    el("div", { class: "platform-admin__section-head" }, [
+      el("h3", {}, trustedDevices === null ? "Trusted devices" : `Trusted devices (${devices.length})`),
+      devices.length > 0
         ? el("button", {
             type: "button",
             class: "btn btn--danger btn--xs",
@@ -272,9 +285,12 @@ function buildSecurityTab(profile) {
         : "",
     ]),
 
-    trustedDevices.length === 0
+    trustedDevices === null ? el("div", { class: "platform-admin__actions" }, [
+      el("p", { class: "text-muted text-sm" }, "Trusted devices couldn’t load."),
+      el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: reloadSettings }, "Retry"),
+    ]) : devices.length === 0
       ? el("p", { class: "text-muted text-sm", style: "margin:0;" }, "No devices registered.")
-      : el("div", { class: "table-wrap table-wrap--responsive" }, [
+      : el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" }, [
           el("table", {}, [
             el("thead", {}, el("tr", {}, [
               el("th", {}, "Device / Browser"),
@@ -283,19 +299,19 @@ function buildSecurityTab(profile) {
               el("th", {}, "Status"),
               el("th", { style: "text-align:right;" }, "Action"),
             ])),
-            el("tbody", {}, trustedDevices.map((d) =>
+            el("tbody", {}, devices.map((d) =>
               el("tr", {}, [
-                el("td", {}, [
+                el("td", { "data-label": "Device" }, [
                   el("strong", {}, d.deviceName || "Browser"),
                   el("div", { class: "text-xs text-muted" }, d.browser || ""),
                 ]),
-                el("td", { class: "text-sm text-muted" }, d.screenRes || "—"),
-                el("td", { class: "text-sm text-muted" }, d.timezone || "—"),
-                el("td", {}, d.isPrimary
+                el("td", { class: "text-sm text-muted", "data-label": "Screen" }, d.screenRes || "—"),
+                el("td", { class: "text-sm text-muted", "data-label": "Timezone" }, d.timezone || "—"),
+                el("td", { "data-label": "Status" }, d.isPrimary
                   ? el("span", { class: "badge badge--success" }, "Primary")
                   : el("span", { class: "badge badge--muted" }, "Active")
                 ),
-                el("td", { style: "text-align:right;" }, [
+                el("td", { class: "row-actions", "data-label": "Action" }, [
                   el("button", {
                     type: "button",
                     class: "btn btn--ghost btn--xs btn--danger",
@@ -320,8 +336,14 @@ function buildSecurityTab(profile) {
         ]),
   ]);
   container.append(devicesCard);
+  if (!isKillswitchActive) container.append(killswitchCard);
 
   return container;
+}
+
+async function reloadSettings() {
+  const { renderRoute } = await import("../js/router.js");
+  renderRoute();
 }
 
 // -------------------------------------------------------------------------
@@ -357,8 +379,8 @@ function openActivateKillswitchModal(profile) {
 
   const form = el("form", { style: "display:flex; flex-direction:column; gap:14px;" }, [
     el("div", { style: "background:#fee2e2; border:1px solid #f87171; border-radius:8px; padding:12px; color:#991b1b; font-size:13px; line-height:1.5;" }, [
-      el("strong", { style: "display:block; margin-bottom:4px;" }, "⚠️ Extreme Caution: Global Network Cutoff"),
-      "Activating the Emergency Killswitch will immediately sever client-side Firestore connections across all schools worldwide, discard pending auto-saves, and mount a full-screen maintenance lock on all active devices.",
+      el("strong", { style: "display:block; margin-bottom:4px;" }, "Extreme Caution: Global Network Cutoff"),
+      "Activating the Emergency Killswitch will immediately sever client-side database connections across all schools worldwide, discard pending auto-saves, and mount a full-screen maintenance lock on all active devices.",
     ]),
 
     el("div", { class: "field" }, [
@@ -384,7 +406,7 @@ function openActivateKillswitchModal(profile) {
     ]),
   ]);
 
-  const close = openModal("🚨 Engage Emergency Killswitch", form);
+  const close = openModal("Engage Emergency Killswitch", form);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -566,11 +588,11 @@ async function openDisable2FAModal(profile) {
 // =========================================================================
 
 function buildEmailTab(profile) {
-  const card = el("div", { class: "card", style: "padding:20px;" });
+  const card = el("div", { class: "platform-admin__surface platform-admin__settings-card" });
 
   card.append(
-    el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;" }, [
-      el("h3", { style: "margin:0; font-size:16px;" }, "Platform Email Engine"),
+    el("div", { class: "platform-admin__section-head" }, [
+      el("h3", {}, "Email delivery"),
       el("button", {
         type: "button",
         class: "btn btn--outline btn--xs",
@@ -613,12 +635,14 @@ function buildEmailTab(profile) {
   );
 
   const smtpUserInput = el("input", {
+    id: "platform-smtp-user",
     type: "email",
     placeholder: "e.g. notifications@eeskia.iskify360.tech or your-admin@gmail.com",
     value: emailSettings.smtpUser || "",
   });
 
   const smtpPassInput = el("input", {
+    id: "platform-smtp-pass",
     type: "password",
     placeholder: "16-character Google App Password (•••• •••• •••• ••••)",
     value: emailSettings.smtpPass || "",
@@ -630,11 +654,11 @@ function buildEmailTab(profile) {
     el("button", {
       type: "button",
       class: "input-with-action__btn",
-      title: "Toggle password visibility",
-      tabindex: "-1",
-      onClick: () => {
+      "aria-label": "Show app password",
+      onClick: (event) => {
         const isPass = smtpPassInput.type === "password";
         smtpPassInput.type = isPass ? "text" : "password";
+        event.currentTarget.setAttribute("aria-label", isPass ? "Hide app password" : "Show app password");
       },
     }, [icon("visibility", "text-xs")]),
   ]);
@@ -651,12 +675,12 @@ function buildEmailTab(profile) {
       ]),
       el("div", { class: "filter-grid" }, [
         el("div", { class: "field" }, [
-          el("label", {}, "SMTP Gmail Address"),
+          el("label", { for: smtpUserInput.id }, "SMTP Gmail Address"),
           smtpUserInput,
           el("small", { class: "text-muted", style: "font-size:11px;" }, "Google/Gmail account used to authenticate and send"),
         ]),
         el("div", { class: "field" }, [
-          el("label", {}, "Google App Password"),
+          el("label", { for: smtpPassInput.id }, "Google App Password"),
           passWrap,
           el("small", { class: "text-muted", style: "font-size:11px;" }, "16-char password from Google Account > Security > 2-Step > App Passwords"),
         ]),
@@ -723,29 +747,29 @@ function buildEmailTab(profile) {
 // =========================================================================
 
 function buildTrialsTab(profile) {
-  const card = el("div", { class: "card", style: "padding:20px;" });
+  const card = el("div", { class: "platform-admin__surface platform-admin__settings-card" });
 
   card.append(
-    el("h3", { style: "margin:0 0 16px; font-size:16px;" }, "Subscription & Trial Defaults")
+    el("div", { class: "platform-admin__section-head" }, el("h3", {}, "Trial defaults"))
   );
 
-  const trialDaysInput = el("input", { type: "number", min: "1", max: "365", value: trialConfig.defaultTrialDays || 30 });
-  const maxExtInput = el("input", { type: "number", min: "0", max: "10", value: trialConfig.maxExtensions || 2 });
-  const extDaysInput = el("input", { type: "number", min: "1", max: "60", value: trialConfig.extensionDays || 7 });
-  const graceDaysInput = el("input", { type: "number", min: "0", max: "30", value: trialConfig.gracePeriodDays || 3 });
-  const autoTrialCheckbox = el("input", { type: "checkbox", checked: trialConfig.autoTrialOnCreate !== false, style: "width:18px; height:18px; cursor:pointer;" });
+  const trialDaysInput = el("input", { id: "platform-trial-days", type: "number", min: "1", max: "365", value: trialConfig.defaultTrialDays ?? 30 });
+  const maxExtInput = el("input", { id: "platform-trial-extensions", type: "number", min: "0", max: "10", value: trialConfig.maxExtensions ?? 2 });
+  const extDaysInput = el("input", { id: "platform-extension-days", type: "number", min: "1", max: "60", value: trialConfig.extensionDays ?? 7 });
+  const graceDaysInput = el("input", { id: "platform-trial-grace", type: "number", min: "0", max: "30", value: trialConfig.gracePeriodDays ?? 3 });
+  const autoTrialCheckbox = el("input", { id: "platform-auto-trial", type: "checkbox", checked: trialConfig.autoTrialOnCreate !== false, style: "width:18px; height:18px; cursor:pointer;" });
 
   const form = el("form", { style: "display:flex; flex-direction:column; gap:14px;" }, [
     el("div", { class: "filter-grid" }, [
-      el("div", { class: "field" }, [el("label", {}, "Default Trial Days"), trialDaysInput]),
-      el("div", { class: "field" }, [el("label", {}, "Days per Extension"), extDaysInput]),
-      el("div", { class: "field" }, [el("label", {}, "Max Extensions"), maxExtInput]),
-      el("div", { class: "field" }, [el("label", {}, "Grace Period (Days)"), graceDaysInput]),
+      el("div", { class: "field" }, [el("label", { for: trialDaysInput.id }, "Default trial days"), trialDaysInput]),
+      el("div", { class: "field" }, [el("label", { for: extDaysInput.id }, "Days per extension"), extDaysInput]),
+      el("div", { class: "field" }, [el("label", { for: maxExtInput.id }, "Maximum extensions"), maxExtInput]),
+      el("div", { class: "field" }, [el("label", { for: graceDaysInput.id }, "Grace period (days)"), graceDaysInput]),
     ]),
 
     el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
       autoTrialCheckbox,
-      el("label", { style: "margin:0; cursor:pointer; font-size:var(--fs-sm);" },
+      el("label", { for: autoTrialCheckbox.id, style: "margin:0; cursor:pointer; font-size:var(--fs-sm);" },
         "Assign trial automatically when creating a school"
       ),
     ]),
@@ -758,11 +782,12 @@ function buildTrialsTab(profile) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const restore = busyButton(e.submitter, "Saving…");
+    const readNumber = (input, fallback) => input.value === "" ? fallback : Number(input.value);
     const payload = {
-      defaultTrialDays: parseInt(trialDaysInput.value, 10) || 30,
-      maxExtensions: parseInt(maxExtInput.value, 10) || 2,
-      extensionDays: parseInt(extDaysInput.value, 10) || 7,
-      gracePeriodDays: parseInt(graceDaysInput.value, 10) || 3,
+      defaultTrialDays: readNumber(trialDaysInput, 30),
+      maxExtensions: readNumber(maxExtInput, 2),
+      extensionDays: readNumber(extDaysInput, 7),
+      gracePeriodDays: readNumber(graceDaysInput, 3),
       autoTrialOnCreate: autoTrialCheckbox.checked,
       warningThresholds: [7, 3, 1],
     };
@@ -786,23 +811,11 @@ function buildTrialsTab(profile) {
 // =========================================================================
 
 function buildAccountTab(profile) {
-  const card = el("div", { class: "card", style: "padding:20px;" }, [
-    el("h3", { style: "margin:0 0 16px; font-size:16px;" }, "Platform Admin Profile"),
-
-    el("div", { class: "filter-grid", style: "margin-bottom:16px;" }, [
-      el("div", { class: "field" }, [
-        el("label", {}, "Name"),
-        el("input", { type: "text", value: profile.fullName || "Platform Admin", disabled: true }),
-      ]),
-      el("div", { class: "field" }, [
-        el("label", {}, "Email"),
-        el("input", { type: "text", value: profile.email || "", disabled: true }),
-      ]),
-      el("div", { class: "field" }, [
-        el("label", {}, "Role"),
-        el("input", { type: "text", value: "Super Administrator", disabled: true }),
-      ]),
-    ]),
+  const card = el("div", { class: "platform-admin__surface platform-admin__settings-card" }, [
+    el("div", { class: "platform-admin__section-head" }, el("h3", {}, "Administrator profile")),
+    el("dl", { class: "platform-admin__profile" }, [
+      ["Name", profile.fullName || "Platform Admin"], ["Email", profile.email || "—"], ["Role", "Super Administrator"],
+    ].map(([label, value]) => el("div", {}, [el("dt", {}, label), el("dd", {}, value)]))),
 
     el("div", { style: "display:flex; justify-content:flex-start;" }, [
       el("a", { href: "#/change-password", class: "btn btn--primary btn--sm" }, [icon("lock_reset", "text-xs"), "Change Password"]),

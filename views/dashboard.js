@@ -216,9 +216,12 @@ export async function render({ profile }) {
     const coolOffEnd = reqTime + (24 * 60 * 60 * 1000);
     const now = Date.now();
     const isReady = now >= coolOffEnd;
+    const approved = ["approved", "invited"].includes(pt.status);
     
     let timeText = "";
-    if (isReady) {
+    if (approved) {
+      timeText = "The current administrator keeps access until the recipient signs in.";
+    } else if (isReady) {
       timeText = "Cooling-off period complete. Awaiting Platform Admin approval.";
     } else {
       const remainingHours = Math.floor((coolOffEnd - now) / (1000 * 60 * 60));
@@ -231,7 +234,8 @@ export async function render({ profile }) {
       el("div", { style: "flex: 1;" }, [
         el("strong", { style: "display: block; color: var(--color-red); margin-bottom: 4px;" }, `Transfer Pending: Ownership transfer to ${pt.newAdmin?.fullName || 'another user'} initiated.`),
         el("span", { style: "font-size: var(--fs-sm); display: block;" }, timeText),
-        el("span", { style: "font-size: var(--fs-sm); display: block; margin-top: 2px;" }, "Status: Awaiting Platform Admin approval.")
+        el("span", { style: "font-size: var(--fs-sm); display: block; margin-top: 2px;" },
+          pt.status === "invited" ? "Awaiting recipient sign-in." : approved ? "Invitation delivery pending." : "Awaiting Platform Admin approval.")
       ]),
       el("button", { 
         class: "btn btn--danger btn--sm",
@@ -241,7 +245,7 @@ export async function render({ profile }) {
           const { busyButton, toast } = await import("../js/utils.js");
           const restore = busyButton(e.currentTarget, "Canceling…");
           try {
-            await cancelOwnershipTransfer(activeProfile.uid);
+            await cancelOwnershipTransfer(activeProfile.uid, pt.invitationId);
             toast("Ownership transfer cancelled.", "success");
             banner.remove();
             settings.pendingTransfer = null;

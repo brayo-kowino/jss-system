@@ -8,87 +8,51 @@
 // An already-open session for a school that gets suspended is kicked to
 // the lock screen within moments via auth.service.js's live listener on
 // the school doc, not just on that tab's next sign-in.
-import { listSchools, createSchool, setSchoolStatus } from "../js/services/school.service.js";
+import { listSchools, createSchool, setSchoolStatus, saveSchoolArrears } from "../js/services/school.service.js";
 import { openAccountRecoveryModal } from "../js/services/recovery.service.js";
 import { issueSubscriptionToken, listSubscriptionTokens, revokeSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, SUBSCRIPTION_DURATIONS, REVOKE_REASONS } from "../js/services/subscription.service.js";
 import { getTrialState, assignTrial, extendTrial, endTrial, getTrialConfig, updateTrialConfig } from "../js/services/trial.service.js";
 import { openModal } from "../js/components/modal.js";
+import { platformIntro } from "../js/components/platform-admin.js";
+import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
 import { datePickerInput } from "../js/components/datepicker.js";
 import { el, icon, toast, formatDate, formatDateTime, busyButton } from "../js/utils.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../js/firebase-config.js";
 
-let schools = [];
-
 export async function render({ profile }) {
-  schools = await listSchools();
-  const wrap = el("div", {});
-  wrap.append(
-    el("div", { class: "page-header" }, [
-      el("div", {}, [
-        el("p", {}, "Manage or create schools on this platform."),
-      ]),
-      el("div", { style: "display: flex; gap: 8px;" }, [
-        el("button", { class: "btn btn--ghost", id: "trial-settings-btn" }, [
-          el("span", { class: "material-symbols-rounded" }, "settings"),
-          " Trial Settings",
-        ]),
-        el("button", { class: "btn btn--primary", id: "new-school-btn" }, [
-          el("span", { class: "material-symbols-rounded" }, "add_business"),
-          " New School",
-        ]),
-      ])
-    ])
-  );
+  const schools = await listSchools();
+  const wrap = el("div", { class: "platform-admin" });
+  wrap.append(platformIntro("Manage school access, subscriptions, and administrator accounts.", [
+    el("button", { type: "button", class: "btn btn--outline", id: "trial-settings-btn" }, [icon("settings"), "Trial settings"]),
+    el("button", { type: "button", class: "btn btn--primary", id: "new-school-btn" }, [icon("add_business"), "New school"]),
+  ]));
   if (!schools.length) {
     wrap.append(el("div", { class: "card empty-state" }, [icon("corporate_fare", "empty-state__icon"), el("h3", {}, "No schools yet"), el("p", {}, "Create the first one to get started.")]));
     return wrap;
   }
 
-  const activeCount = schools.filter(s => s.status === "active").length;
-  const suspendedCount = schools.filter(s => s.status === "suspended").length;
-  const subbedCount = schools.filter(s => s.subscriptionStatus === "active").length;
-  const trialCount = schools.filter(s => s.subscriptionStatus === "trial").length;
+  const accessBySchool = new Map(schools.map(school => [school.id, getSubscriptionState(school)]));
+  const accessStates = [...accessBySchool.values()];
+  const suspendedCount = accessStates.filter(state => state.suspended).length;
+  const subbedCount = accessStates.filter(state => state.active && !state.trial).length;
+  const trialCount = accessStates.filter(state => state.active && state.trial).length;
 
-  const statsRow = el("div", { style: "display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;" }, [
-    el("div", { class: "card", style: "padding: 20px; display: flex; align-items: center; gap: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);" }, [
-      el("div", { style: "width: 48px; height: 48px; border-radius: 12px; background: var(--color-primary-100); color: var(--color-primary-700); display: flex; align-items: center; justify-content: center;" }, [icon("corporate_fare")]),
-      el("div", {}, [
-        el("div", { class: "text-muted text-sm", style: "text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;" }, "Total Schools"),
-        el("div", { style: "font-size: 28px; font-weight: 700; color: var(--color-ink); line-height: 1.2;" }, schools.length)
-      ])
-    ]),
-    el("div", { class: "card", style: "padding: 20px; display: flex; align-items: center; gap: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);" }, [
-      el("div", { style: "width: 48px; height: 48px; border-radius: 12px; background: rgba(34, 197, 94, 0.12); color: #16a34a; display: flex; align-items: center; justify-content: center;" }, [icon("verified")]),
-      el("div", {}, [
-        el("div", { class: "text-muted text-sm", style: "text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;" }, "Active Subs"),
-        el("div", { style: "font-size: 28px; font-weight: 700; color: var(--color-ink); line-height: 1.2;" }, subbedCount)
-      ])
-    ]),
-    el("div", { class: "card", style: "padding: 20px; display: flex; align-items: center; gap: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);" }, [
-      el("div", { style: "width: 48px; height: 48px; border-radius: 12px; background: rgba(201, 162, 39, 0.12); color: var(--color-gold); display: flex; align-items: center; justify-content: center;" }, [icon("stars")]),
-      el("div", {}, [
-        el("div", { class: "text-muted text-sm", style: "text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;" }, "On Trial"),
-        el("div", { style: "font-size: 28px; font-weight: 700; color: var(--color-ink); line-height: 1.2;" }, trialCount)
-      ])
-    ]),
-    el("div", { class: "card", style: "padding: 20px; display: flex; align-items: center; gap: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);" }, [
-      el("div", { style: "width: 48px; height: 48px; border-radius: 12px; background: rgba(220, 38, 38, 0.08); color: var(--color-red); display: flex; align-items: center; justify-content: center;" }, [icon("block")]),
-      el("div", {}, [
-        el("div", { class: "text-muted text-sm", style: "text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;" }, "Suspended"),
-        el("div", { style: "font-size: 28px; font-weight: 700; color: var(--color-ink); line-height: 1.2;" }, suspendedCount)
-      ])
-    ])
-  ]);
-  wrap.append(statsRow);
+  wrap.append(el("div", { class: "platform-admin__metrics", role: "group", "aria-label": "School access overview" }, [
+    schoolMetric("Total schools", schools.length, "corporate_fare", "total"),
+    schoolMetric("Active subscriptions", subbedCount, "verified", "paid"),
+    schoolMetric("On trial", trialCount, "stars", "trial"),
+    schoolMetric("Suspended", suspendedCount, "block", "suspended"),
+  ]));
 
   const pendingTransfers = schools.filter(s => s.pendingTransfer);
   if (pendingTransfers.length > 0) {
-    wrap.append(el("h3", { style: "margin-top: 24px; color: var(--color-red);" }, [icon("swap_horiz"), " Pending Admin Transfers"]));
-    const ptWrap = el("div", { class: "table-wrap table-wrap--responsive card", style: "border: 1px solid var(--color-red-light); background: rgba(220, 38, 38, 0.02); margin-bottom: 32px;" });
+    const transfers = el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-transfers-heading" },
+      el("div", { class: "platform-admin__section-head" }, el("h2", { id: "platform-transfers-heading" }, "Pending admin transfers")));
+    const ptWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" });
     const ptTable = el("table", {}, [
       el("thead", {}, el("tr", {}, [
-        el("th", {}, "School"), el("th", {}, "Requested By"), el("th", {}, "New Admin"), el("th", {}, "Time Left"), el("th", { style: "text-align: right;" }, "Actions")
+        el("th", {}, "School"), el("th", {}, "Requested By"), el("th", {}, "New Admin"), el("th", {}, "Status"), el("th", { style: "text-align: right;" }, "Actions")
       ]))
     ]);
     const ptBody = el("tbody");
@@ -98,9 +62,14 @@ export async function render({ profile }) {
       const coolOffEnd = reqTime + (24 * 60 * 60 * 1000);
       const now = Date.now();
       const isReady = now >= coolOffEnd;
+      const approved = ["approved", "invited"].includes(pt.status);
       
       let timeText = "";
-      if (isReady) {
+      if (pt.status === "invited") {
+        timeText = el("span", { class: "badge badge--warning" }, "Awaiting recipient sign-in");
+      } else if (approved) {
+        timeText = el("span", { class: "badge badge--warning" }, "Approved · delivery pending");
+      } else if (isReady) {
         timeText = el("span", { class: "badge badge--success" }, "Ready for Approval");
       } else {
         const remainingHours = Math.floor((coolOffEnd - now) / (1000 * 60 * 60));
@@ -122,28 +91,30 @@ export async function render({ profile }) {
             el("div", { style: "display: flex; align-items: center; gap: 6px;" }, [icon("person", "text-muted", { style: "font-size: 16px;" }), pt.newAdmin?.fullName]),
             el("div", { class: "text-sm text-muted", style: "display: flex; align-items: center; gap: 6px; margin-top: 2px;" }, [icon("mail", "text-muted", { style: "font-size: 16px;" }), pt.newAdmin?.email])
           ]),
-          el("td", { "data-label": "Time Left" }, timeText),
+          el("td", { "data-label": "Status" }, timeText),
           el("td", { class: "row-actions", "data-label": "Actions" }, [
             el("div", { style: "display: flex; gap: 8px; justify-content: flex-end;" }, [
               el("button", {
                 class: "btn btn--sm btn--primary",
                 disabled: !isReady,
-                title: !isReady ? "Wait for 24h cooling-off period" : "Approve Transfer",
+                title: !isReady ? "Wait for 24h cooling-off period" : approved ? "Resend invitation" : "Approve and send invitation",
                 onClick: async (e) => {
-                  if (!confirm(`Approve transfer for ${s.schoolName}? This will instantly replace the current admin.`)) return;
-                  const restore = busyButton(e.currentTarget, "");
+                  if (!confirm(approved ? `Resend the invitation to ${pt.newAdmin.email}?`
+                    : `Send the ownership invitation for ${s.schoolName}? The current admin keeps access until the recipient signs in.`)) return;
+                  const restore = busyButton(e.currentTarget, "Sending…");
                   try {
                     const { approveSchoolOwnershipTransfer } = await import("../js/services/school.service.js");
-                    await approveSchoolOwnershipTransfer(profile.uid, s.id);
-                    toast("Ownership transfer approved.", "success");
+                    await approveSchoolOwnershipTransfer(s.id, pt.invitationId);
+                    toast("Invitation sent. Waiting for the recipient to sign in.", "success");
+                  } catch (err) {
+                    toast(err.message || "Failed to send the invitation.", "error");
+                  } finally {
+                    restore();
                     const { renderRoute } = await import("../js/router.js");
                     renderRoute();
-                  } catch (err) {
-                    toast(err.message || "Failed to approve transfer.", "error");
-                    restore();
                   }
                 }
-              }, [icon("check")]),
+              }, [icon(approved ? "forward_to_inbox" : "check"), approved ? "Resend" : "Approve & send"]),
               el("button", {
                 class: "btn btn--sm btn--danger",
                 title: "Reject Transfer",
@@ -152,7 +123,7 @@ export async function render({ profile }) {
                   const restore = busyButton(e.currentTarget, "");
                   try {
                     const { rejectSchoolOwnershipTransfer } = await import("../js/services/school.service.js");
-                    await rejectSchoolOwnershipTransfer(profile.uid, s.id);
+                    await rejectSchoolOwnershipTransfer(profile.uid, s.id, pt.invitationId);
                     toast("Transfer rejected.", "success");
                     const { renderRoute } = await import("../js/router.js");
                     renderRoute();
@@ -169,119 +140,126 @@ export async function render({ profile }) {
     }
     ptTable.append(ptBody);
     ptWrap.append(ptTable);
-    wrap.append(ptWrap);
+    transfers.append(ptWrap);
+    wrap.append(transfers);
   }
 
-  wrap.append(el("h3", { style: "margin-top: 24px;" }, [icon("corporate_fare"), " All Schools"]));
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive card" });
+  const directory = el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-directory-heading" },
+    el("div", { class: "platform-admin__section-head" }, el("h2", { id: "platform-directory-heading" }, "School directory")));
+  const search = el("input", { type: "search", id: "platform-school-search", placeholder: "Name, code, or contact" });
+  const filter = el("select", { id: "platform-school-filter" }, [
+    ["all", "All schools"], ["paid", "Active subscriptions"], ["trial", "Active trials"],
+    ["locked", "Locked"], ["suspended", "Suspended"],
+  ].map(([value, label]) => el("option", { value }, label)));
+  const searchField = recordField("Search schools", search);
+  searchField.classList.add("platform-admin__search");
+  const result = el("p", { class: "platform-admin__result", role: "status" });
+  const empty = recordEmpty("search_off", "No matching schools", "Change the search or access filter.");
+  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" });
   const table = el("table", {}, [
     el("thead", {}, el("tr", {}, [
       el("th", {}, "School"), el("th", {}, "Contact"), el("th", {}, "Account"), el("th", {}, "Billing"), el("th", {}, "Trial"), el("th", {}, "Created"), el("th", { style: "text-align: right;" }, "Actions"),
     ])),
   ]);
   const tbody = el("tbody");
-  for (const s of schools) {
+  const rows = schools.map(s => {
     const ts = getTrialState(s);
-    tbody.append(
-      el("tr", {}, [
+    const access = accessBySchool.get(s.id);
+    const name = s.schoolName || s.name || "Unnamed school";
+    const keywords = [name, s.slug, s.address, s.email, s.adminEmail, s.phone].filter(Boolean).join(" ").toLowerCase();
+    const category = access.suspended ? "suspended" : !access.active ? "locked" : access.trial ? "trial" : "paid";
+    const element = el("tr", {}, [
         el("td", { "data-label": "School" }, [
-          el("div", { style: "display: flex; align-items: center; gap: 12px;" }, [
-            el("div", { style: "width: 40px; height: 40px; border-radius: 8px; background: var(--color-primary-100); color: var(--color-primary-700); display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 16px; flex-shrink: 0;" }, s.schoolName ? s.schoolName.charAt(0).toUpperCase() : "?"),
+          el("div", { class: "platform-admin__identity" }, [
+            el("span", { class: "platform-admin__initial", "aria-hidden": "true" }, name.charAt(0).toUpperCase()),
             el("div", {}, [
-              el("strong", { style: "display: block; color: var(--color-ink); margin-bottom: 2px;" }, s.schoolName || "(unnamed)"),
-              el("div", { class: "text-sm text-muted", style: "display: flex; align-items: center; gap: 4px;" }, [icon("location_on", "text-muted", { style: "font-size: 14px;" }), s.address || "No address provided"])
+              el("strong", {}, name),
+              s.address ? el("div", { class: "text-xs text-muted" }, s.address) : null,
+              s.slug ? el("div", { class: "text-xs text-muted" }, s.slug) : null,
             ])
           ])
         ]),
-        el("td", { "data-label": "Contact" }, [
-          el("div", { style: "display: flex; flex-direction: column; gap: 4px;" }, [
-            el("div", { style: "display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--color-ink);" }, [icon("mail", "text-muted", { style: "font-size: 16px;" }), s.email || "N/A"]),
-            s.adminEmail && s.adminEmail !== s.email ? el("div", { style: "display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--color-primary-700);" }, [icon("badge", "text-xs"), s.adminEmail]) : "",
-            el("div", { style: "display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--color-ink-soft);" }, [icon("phone", "text-muted", { style: "font-size: 16px;" }), s.phone || "N/A"])
-          ])
-        ]),
-        el("td", { "data-label": "Account" }, el("span", { class: `badge badge--${s.status === "active" ? "success" : "danger"}` }, s.status || "active")),
-        el("td", { "data-label": "Billing" }, subscriptionBadge(s)),
+        el("td", { "data-label": "Contact" }, el("div", { class: "platform-admin__contact" }, [
+          s.email ? el("div", {}, [icon("mail", { "aria-hidden": "true" }), s.email]) : null,
+          s.adminEmail && s.adminEmail !== s.email ? el("div", {}, [icon("badge", { "aria-label": "Administrator" }), s.adminEmail]) : null,
+          s.phone ? el("div", {}, [icon("phone", { "aria-hidden": "true" }), s.phone]) : null,
+          !s.email && !s.adminEmail && !s.phone ? el("span", { class: "text-muted" }, "No contact details") : null,
+        ])),
+        el("td", { "data-label": "Account" }, el("span", { class: `badge badge--${access.active ? "success" : "danger"}` },
+          access.suspended ? "Suspended" : access.active ? "Active" : "Locked")),
+        el("td", { "data-label": "Billing" }, subscriptionBadge(s, access)),
         el("td", { "data-label": "Trial" }, trialBadge(s, ts)),
         el("td", { "data-label": "Created" }, s.createdAt ? formatDate(s.createdAt) : "N/A"),
-        el("td", { class: "row-actions", "data-label": "Actions" }, [
-          el("div", { style: "display: flex; gap: 8px; justify-content: flex-end;" }, [
-            el("button", {
-              class: "btn btn--sm btn--ghost",
-              title: "Issue subscription token",
-              onClick: () => openIssueTokenModal(s),
-            }, [icon("key")]),
-            el("button", {
-              class: "btn btn--sm btn--ghost",
-              style: "color: #b45309;",
-              title: "Admin Account Recovery & Security",
-              onClick: () => openAccountRecoveryModal(s.id, s.adminEmail, profile),
-            }, [icon("shield", "text-amber")]),
-            el("button", {
-              class: "btn btn--sm btn--ghost",
-              title: "Token history",
-              onClick: () => openTokenHistoryModal(s),
-            }, [icon("history")]),
-              el("button", {
-                class: "btn btn--sm btn--ghost",
-                title: "Manage Arrears",
-                onClick: () => openArrearsModal(s),
-              }, [icon("receipt_long")]),
-
-            ...(s.subscriptionStatus === "active" ? [
-              el("button", {
-                class: "btn btn--sm btn--ghost",
-                style: "color: var(--color-red);",
-                title: "Revoke subscription",
-                onClick: () => openRevokeModal(s),
-              }, [icon("money_off")]),
-            ] : []),
-            ...(!ts.onTrial && s.subscriptionStatus !== "active" ? [
-              el("button", {
-                class: "btn btn--sm btn--ghost",
-                style: "color: var(--color-gold);",
-                title: "Assign trial",
-                onClick: () => openAssignTrialModal(s),
-              }, [icon("stars")]),
-            ] : []),
-            ...(ts.onTrial && ts.canExtend ? [
-              el("button", {
-                class: "btn btn--sm btn--ghost",
-                title: "Extend trial",
-                onClick: () => openExtendTrialModal(s, ts),
-              }, [icon("more_time")]),
-            ] : []),
-            ...(ts.onTrial ? [
-              el("button", {
-                class: "btn btn--sm btn--ghost",
-                style: "color: var(--color-red);",
-                title: "End trial",
-                onClick: () => openEndTrialModal(s),
-              }, [icon("timer_off")]),
-            ] : []),
-            el("button", {
-              class: "btn btn--sm btn--ghost",
-              title: s.status === "suspended" ? "Reactivate school" : "Suspend school",
-              onClick: (e) => toggleStatus(profile, s, e.currentTarget),
-            }, [icon(s.status === "suspended" ? "play_circle" : "pause_circle")]),
-          ])
-        ]),
-      ])
-    );
-  }
+        el("td", { class: "row-actions", "data-label": "Actions" }, el("button", {
+          type: "button", class: "btn btn--sm btn--outline", "aria-label": `Manage ${name}`, "aria-haspopup": "dialog",
+          onClick: event => openSchoolActions(profile, s, ts, event.currentTarget),
+        }, ["Manage", icon("more_horiz", { "aria-hidden": "true" })])),
+    ]);
+    return { keywords, category, element };
+  });
   table.append(tbody);
   tableWrap.append(table);
-  wrap.append(tableWrap);
+  directory.append(el("div", { class: "platform-admin__filters" }, [searchField, recordField("Access", filter)]), result, tableWrap, empty);
+  wrap.append(directory);
+
+  function updateDirectory() {
+    const query = search.value.trim().toLowerCase();
+    const matches = rows.filter(row => row.keywords.includes(query) && (filter.value === "all" || row.category === filter.value));
+    result.textContent = `${matches.length} of ${schools.length} ${schools.length === 1 ? "school" : "schools"}`;
+    tbody.replaceChildren(...matches.map(row => row.element));
+    tableWrap.hidden = matches.length === 0;
+    empty.hidden = matches.length > 0;
+  }
+  search.addEventListener("input", updateDirectory);
+  filter.addEventListener("change", updateDirectory);
+  updateDirectory();
 
   return wrap;
+}
+
+function schoolMetric(label, value, symbol, tone) {
+  return el("div", { class: `platform-admin__metric platform-admin__metric--${tone}` }, [
+    el("span", { class: "platform-admin__metric-icon", "aria-hidden": "true" }, icon(symbol)),
+    el("dl", {}, [el("dt", {}, label), el("dd", {}, value)]),
+  ]);
+}
+
+function openSchoolActions(profile, school, trial, trigger) {
+  function action(label, symbol, run, danger = false) {
+    return el("button", { type: "button", class: `btn ${danger ? "btn--danger" : "btn--ghost"}`, onClick: () => {
+      close();
+      run();
+    } }, [icon(symbol, { "aria-hidden": "true" }), label]);
+  }
+  const suspended = school.status === "suspended";
+  const body = el("div", { class: "platform-admin__manage-list" }, [
+    el("section", { class: "platform-admin__manage-group" }, [
+      el("h4", {}, "Billing and trials"),
+      action("Issue subscription token", "key", () => openIssueTokenModal(school)),
+      action("View token history", "history", () => openTokenHistoryModal(school)),
+      action("Manage arrears", "receipt_long", () => openArrearsModal(school)),
+      school.subscriptionStatus === "active" ? action("Revoke subscription", "money_off", () => openRevokeModal(school), true) : null,
+      !trial.onTrial && school.subscriptionStatus !== "active" ? action("Assign trial", "stars", () => openAssignTrialModal(school)) : null,
+      trial.onTrial && trial.canExtend ? action("Extend trial", "more_time", () => openExtendTrialModal(school, trial)) : null,
+      trial.onTrial ? action("End trial", "timer_off", () => openEndTrialModal(school), true) : null,
+    ]),
+    el("section", { class: "platform-admin__manage-group" }, [
+      el("h4", {}, "Account access"),
+      action("Recover administrator account", "shield", () => openAccountRecoveryModal(school.id, school.adminEmail, profile)),
+      action(suspended ? "Reactivate school" : "Suspend school", suspended ? "play_circle" : "pause_circle", () => toggleStatus(profile, school, trigger), !suspended),
+    ]),
+  ]);
+  const close = openRecordModal(school.schoolName || school.name || "Manage school", body);
 }
 
 // Renders a school's subscription state as a badge + "N days left"/"expired
 // N days ago"/"revoked" caption. Pure display - getSubscriptionState() is
 // the single shared definition of "active" (also used by
 // school-settings.js's activation panel and the router's lock gate).
-function subscriptionBadge(school) {
-  const { active, daysRemaining, revoked, revokeReason } = getSubscriptionState(school);
+function subscriptionBadge(school, access) {
+  // Keep the billing term visible even on an account that is operationally suspended.
+  const { active, daysRemaining, revoked, revokeReason, trial } = access.suspended
+    ? getSubscriptionState({ ...school, status: "active" }) : access;
   const wrapEl = el("div", {});
   if (revoked) {
     wrapEl.append(
@@ -290,8 +268,16 @@ function subscriptionBadge(school) {
     );
     return wrapEl;
   }
-  if (school.subscriptionStatus === "inactive" || !school.subscriptionExpiresAt) {
+  if (trial) {
+    wrapEl.append(el("span", { class: `badge badge--${active ? "gold" : "danger"}` }, active ? "Trial" : "Trial expired"));
+    return wrapEl;
+  }
+  if (!["active", "expired"].includes(school.subscriptionStatus)) {
     wrapEl.append(el("span", { class: "badge badge--muted" }, "Not activated"));
+    return wrapEl;
+  }
+  if (!school.subscriptionExpiresAt && school.subscriptionStatus === "active") {
+    wrapEl.append(el("span", { class: "badge badge--danger" }, "Missing expiry"));
     return wrapEl;
   }
   if (active) {
@@ -326,13 +312,13 @@ function trialBadge(school, ts) {
   if (ts.trialExpired) {
     wrapEl.append(
       el("span", { class: "badge badge--danger" }, "Trial Expired"),
-      el("div", { class: "text-sm text-muted" }, ts.inGracePeriod ? `Grace: ${ts.graceDaysRemaining}d left` : "Locked")
+      el("div", { class: "text-sm text-muted" }, "Locked")
     );
     return wrapEl;
   }
   if (ts.onTrial) {
     wrapEl.append(
-      el("span", { class: "badge badge--gold" }, "Active Trial"),
+      el("span", { class: "badge badge--gold" }, school.status === "suspended" ? "Trial · access suspended" : "Active Trial"),
       el("div", { class: "text-sm text-muted" }, `${ts.daysRemaining}d left (Ext: ${ts.extensionCount}/${ts.maxExtensions})`)
     );
     return wrapEl;
@@ -590,6 +576,7 @@ function showIssuedTokenModal(school, result) {
 
 async function toggleStatus(profile, school, button) {
   const next = school.status === "suspended" ? "active" : "suspended";
+  if (!confirm(`${next === "suspended" ? "Suspend" : "Reactivate"} ${school.schoolName || "this school"}?`)) return;
   const restore = button ? busyButton(button) : () => {};
   try {
     await setSchoolStatus(profile.uid, school.id, next);
@@ -751,39 +738,27 @@ function val(id) {
       ]),
       el("div", { class: "field field--full", style: "margin-top:12px;" }, [
         el("label", {}, "Amount Owed (KES)"),
-        el("input", { type: "number", id: "arrears-amount", value: amountOwed, placeholder: "e.g. 50000" })
+        el("input", { type: "number", min: 0, step: 1, id: "arrears-amount", value: amountOwed, placeholder: "e.g. 50000" })
       ]),
       el("button", { type: "submit", class: "btn btn--primary", style: "margin-top: 16px;" }, "Save Arrears Policy")
     ]);
 
+    const close = openModal(`Manage Arrears for ${school.schoolName || "School"}`, form);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = e.submitter;
-      const originalText = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "Saving...";
+      const restore = busyButton(e.submitter, "Saving…");
       try {
         const isNowBlocked = document.getElementById("arrears-block").value === "true";
-        const newAmount = parseInt(document.getElementById("arrears-amount").value, 10) || 0;
-        
-        // This relies on touchesSubscriptionFields allowing this if super_admin updates it.
-        const { updateDoc, doc } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
-        const { db } = await import("../js/firebase-config.js");
-        await updateDoc(doc(db, "schools", school.id), {
-          canComputeOrGenerate: !isNowBlocked,
-          amountOwed: newAmount
-        });
+        const newAmount = Number(document.getElementById("arrears-amount").value);
+        await saveSchoolArrears(school.id, !isNowBlocked, newAmount);
         toast("Arrears policy saved", "success");
+        close();
         const { renderRoute } = await import("../js/router.js");
         renderRoute();
-        import("../js/components/modal.js").then(m => m.closeModal());
       } catch (err) {
         toast(err.message || "Failed to save arrears policy", "error");
-        btn.disabled = false;
-        btn.textContent = originalText;
+        restore();
       }
     });
-
-    openModal(`Manage Arrears for ${school.schoolName || "School"}`, form);
   }
 

@@ -1,140 +1,92 @@
 import { listErrorLogs } from "../js/services/support.service.js";
-import { el, icon, formatDate, busyButton, toast } from "../js/utils.js";
-import { openModal } from "../js/components/modal.js";
+import { platformIntro } from "../js/components/platform-admin.js";
+import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
+import { el, icon, formatDateTime } from "../js/utils.js";
 
-let logs = [];
-
-function renderRow(log) {
-  const tr = el("tr", {});
-  tr.append(
-    el("td", { "data-label": "Code" }, el("strong", { style: "font-family: monospace;" }, log.code)),
-    el("td", { "data-label": "Error & Path" }, [
-      el("strong", {}, log.kind || "generic"),
-      el("div", { class: "text-sm text-muted", style: "margin-top: 4px; max-width: 300px; white-space: normal;" }, log.message),
-      el("div", { class: "text-xs text-muted", style: "margin-top: 4px;" }, `Path: ${log.path || "/"}`)
-    ]),
-    el("td", { "data-label": "School/User" }, [
-      el("div", { class: "text-sm" }, `School: ${log.schoolId || "N/A"}`),
-      el("div", { class: "text-xs text-muted" }, `User: ${log.userId || "N/A"}`)
-    ]),
-    el("td", { "data-label": "Time" }, formatDate(log.createdAt?.seconds * 1000) || "Unknown"),
-    el("td", { "data-label": "Actions", class: "row-actions" }, [
-      el("button", {
-        class: "btn btn--ghost btn--sm",
-        onClick: () => showStackModal(log)
-      }, [icon("code"), "View Details"])
-    ])
-  );
-  return tr;
-}
-
-function showStackModal(log) {
-  const body = el("div", { style: "display: flex; flex-direction: column; gap: var(--sp-4);" }, [
-    el("div", {}, [
-      el("label", { class: "form-label" }, "Error Message"),
-      el("div", { class: "text-sm", style: "background: var(--color-cream); padding: var(--sp-3); border-radius: var(--radius-sm);" }, log.message)
-    ]),
-    el("div", {}, [
-      el("label", { class: "form-label" }, "Stack Trace"),
-      el("pre", { style: "background: var(--color-ink); color: #fff; padding: var(--sp-3); border-radius: var(--radius-sm); font-size: 11px; overflow-x: auto; max-height: 300px; white-space: pre-wrap;" }, log.stack || "No stack trace available.")
-    ]),
-    el("div", {}, [
-      el("label", { class: "form-label" }, "User Agent"),
-      el("div", { class: "text-xs text-muted", style: "word-break: break-all;" }, log.userAgent || "Unknown")
-    ])
+function showErrorDetails(log) {
+  const detail = (label, content) => el("section", { class: "field" }, [el("h4", {}, label), content]);
+  const body = el("div", { class: "platform-admin__stack" }, [
+    detail("Error message", el("p", { class: "platform-admin__error-message" }, log.message || "No message recorded.")),
+    detail("Stack trace", el("pre", { class: "platform-admin__error-message platform-admin__trace", tabindex: "0" }, log.stack || "No stack trace recorded.")),
+    detail("User agent", el("p", { class: "text-sm text-muted" }, log.userAgent || "Unknown")),
   ]);
-  openModal(`Error Details: ${log.code}`, body);
+  openRecordModal(`Error ${log.code || "details"}`, body);
 }
 
-function renderTable() {
-  if (logs.length === 0) {
-    return el("div", { class: "card" }, [
-      el("div", { class: "empty-state" }, [
-        el("span", { class: "material-symbols-rounded icon empty-state__icon" }, "check_circle"),
-        el("h3", {}, "No Errors Found"),
-        el("p", { class: "text-muted" }, "No error logs matched your search or the log is empty.")
-      ])
-    ]);
+function renderTable(logs) {
+  return el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" }, el("table", {}, [
+    el("thead", {}, el("tr", {}, ["Code", "Error and path", "School or user", "Recorded", "Actions"]
+      .map(label => el("th", { scope: "col" }, label)))),
+    el("tbody", {}, logs.map(log => el("tr", {}, [
+      el("td", { "data-label": "Code" }, el("code", {}, log.code || "—")),
+      el("td", { "data-label": "Error and path" }, el("div", { class: "platform-admin__announcement" }, [
+        el("strong", {}, log.kind || "Error"),
+        log.message ? el("span", { class: "text-sm text-muted" }, log.message) : null,
+        el("code", { class: "text-xs text-muted" }, log.path || "/"),
+      ])),
+      el("td", { "data-label": "School or user" }, el("div", {}, [
+        log.schoolId ? el("div", {}, log.schoolId) : null,
+        el("div", { class: "text-xs text-muted" }, log.userId || "Unknown user"),
+      ])),
+      el("td", { "data-label": "Recorded" }, log.createdAt ? formatDateTime(log.createdAt) : "Unknown"),
+      el("td", { "data-label": "Actions", class: "row-actions" }, el("button", {
+        type: "button", class: "btn btn--sm btn--outline", "aria-haspopup": "dialog", onClick: () => showErrorDetails(log),
+      }, [icon("code", { "aria-hidden": "true" }), "Details"])),
+    ]))),
+  ]));
+}
+
+export function render() {
+  const input = el("input", { id: "platform-error-code", type: "search", placeholder: "EKA- code", autocomplete: "off" });
+  const searchField = recordField("Reference code", input);
+  searchField.classList.add("platform-admin__search");
+  const form = el("form", { class: "platform-admin__filters", role: "search", "aria-label": "Error logs" }, [
+    searchField,
+    el("button", { type: "submit", class: "btn btn--primary" }, [icon("search", { "aria-hidden": "true" }), "Search"]),
+    el("button", { type: "button", class: "btn btn--outline", onClick: clearSearch }, "Clear"),
+  ]);
+  const summary = el("p", { class: "platform-admin__result", role: "status" });
+  const results = el("div", { "aria-busy": "true" });
+  const page = el("div", { class: "platform-admin" }, [
+    platformIntro("Look up crash reports by the reference code shown to a user."),
+    el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-errors-heading" }, [
+      el("div", { class: "platform-admin__section-head" }, el("h2", { id: "platform-errors-heading" }, "Error reports")),
+      form, summary, results,
+    ]),
+  ]);
+  let requestVersion = 0;
+
+  async function load(code = "") {
+    const request = ++requestVersion;
+    summary.textContent = "Loading error reports…";
+    results.setAttribute("aria-busy", "true");
+    results.replaceChildren();
+    try {
+      const logs = await listErrorLogs(code || null);
+      if (request !== requestVersion) return;
+      summary.textContent = logs.length ? `${logs.length} ${logs.length === 1 ? "report" : "reports"}` : "";
+      results.replaceChildren(logs.length ? renderTable(logs) : recordEmpty("search_off", "No reports found",
+        code ? `No error reports match ${code}.` : "Recent error reports will appear here."));
+    } catch {
+      if (request !== requestVersion) return;
+      summary.textContent = "";
+      results.replaceChildren(recordEmpty("error_outline", "Error reports couldn’t load", "Try the same search again.",
+        el("button", { type: "button", class: "btn btn--sm btn--outline", onClick: () => load(code) }, "Retry")));
+    } finally {
+      if (request === requestVersion) results.setAttribute("aria-busy", "false");
+    }
   }
 
-  return el("div", { class: "card" }, [
-    el("div", { class: "table-wrap table-wrap--responsive" }, [
-      el("table", {}, [
-        el("thead", {}, [
-          el("tr", {}, [
-            el("th", { style: "width: 140px;" }, "Code"),
-            el("th", {}, "Error & Path"),
-            el("th", {}, "School/User ID"),
-            el("th", { style: "width: 160px;" }, "Time"),
-            el("th", { style: "width: 120px;" }, "")
-          ])
-        ]),
-        el("tbody", {}, logs.map(renderRow))
-      ])
-    ])
-  ]);
-}
+  function clearSearch() {
+    input.value = "";
+    input.focus();
+    load();
+  }
 
-export async function render({ profile }) {
-  const wrap = el("div", {});
-
-  const searchInput = el("input", {
-    type: "text",
-    class: "input",
-    placeholder: "Search EKA- code...",
-    style: "max-width: 300px;"
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    load(input.value.trim().toUpperCase());
   });
-
-  const searchBtn = el("button", { class: "btn btn--primary" }, [icon("search"), "Search"]);
-  const clearBtn = el("button", { class: "btn btn--ghost" }, "Clear");
-
-  const header = el("div", { class: "page-header" }, [
-    el("div", {}, [
-      el("p", { class: "text-sm text-muted" }, "View technical crash reports and trace EKA- codes.")
-    ])
-  ]);
-  wrap.append(header);
-
-  const filterCard = el("div", { class: "card", style: "margin-bottom: var(--sp-4); display: flex; gap: 8px; align-items: flex-end;" }, [
-    el("div", { class: "field", style: "margin-bottom: 0; flex: 1; max-width: 300px;" }, [
-      el("label", {}, "Search by Reference Code"),
-      searchInput
-    ]),
-    searchBtn,
-    clearBtn
-  ]);
-  wrap.append(filterCard);
-  
-  const tableContainer = el("div", { class: "page-content" }, [
-    el("div", { class: "empty-state" }, [
-      el("span", { class: "spinner spinner--md spinner--dark" })
-    ])
-  ]);
-  wrap.append(tableContainer);
-
-  const loadData = async (code = null) => {
-    try {
-      logs = await listErrorLogs(code);
-      tableContainer.innerHTML = "";
-      tableContainer.append(renderTable());
-    } catch (err) {
-      toast("Could not load error logs.", "error");
-    }
-  };
-
-  searchBtn.addEventListener("click", async () => {
-    const code = searchInput.value.trim().toUpperCase();
-    await busyButton(searchBtn, () => loadData(code || null));
-  });
-
-  clearBtn.addEventListener("click", async () => {
-    searchInput.value = "";
-    await busyButton(clearBtn, () => loadData());
-  });
-
-  // Since render returns the DOM node immediately for the router,
-  // we do the initial fetch asynchronously after returning.
-  loadData();
-
-  return wrap;
+  load();
+  return page;
 }

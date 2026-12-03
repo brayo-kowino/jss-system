@@ -18,39 +18,26 @@ import {
   SEVERITIES,
 } from "../js/services/platform-announcement.service.js";
 import { openModal } from "../js/components/modal.js";
+import { platformIntro } from "../js/components/platform-admin.js";
+import { recordEmpty } from "../js/components/records-workspace.js";
 import { el, icon, toast, formatDateTime, busyButton, toDate } from "../js/utils.js";
 import { auth } from "../js/firebase-config.js";
 
-let announcements = [];
-
 export async function render({ profile }) {
-  announcements = await listAllAnnouncements();
-
-  const wrap = el("div", {});
-  wrap.append(
-    el("div", { class: "page-header" }, [
-      el("div", {}, [
-        el("p", {}, "Broadcast a banner to every signed-in staff member across every school - maintenance windows, degraded-service notices, surveys, anything platform-wide. Not visible to parents; the public results portal doesn't show these."),
-      ]),
-      el("button", { class: "btn btn--primary", onClick: () => openComposeModal(profile) }, [
-        icon("campaign"),
-        " New Announcement",
-      ]),
-    ])
-  );
+  const announcements = await listAllAnnouncements();
+  const wrap = el("div", { class: "platform-admin" }, platformIntro("Send maintenance and service updates to school staff.", [
+    el("button", { type: "button", class: "btn btn--primary", onClick: () => openComposeModal(profile) }, [icon("campaign"), "New announcement"]),
+  ]));
+  const history = el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-broadcast-heading" },
+    el("div", { class: "platform-admin__section-head" }, el("h2", { id: "platform-broadcast-heading" }, "Broadcast history")));
+  wrap.append(history);
 
   if (!announcements.length) {
-    wrap.append(
-      el("div", { class: "card empty-state" }, [
-        icon("campaign", "empty-state__icon"),
-        el("h3", {}, "No announcements yet"),
-        el("p", {}, "Nothing has ever been broadcast to schools. Create one when you need to."),
-      ])
-    );
+    history.append(recordEmpty("campaign", "No announcements yet", "Create an announcement when you have an update for schools."));
     return wrap;
   }
 
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive card" });
+  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" });
   const table = el("table", {}, [
     el("thead", {}, el("tr", {}, [
       el("th", {}, "Announcement"), el("th", {}, "Severity"), el("th", {}, "Status"), el("th", {}, "Posted"), el("th", {}, ""),
@@ -62,14 +49,14 @@ export async function render({ profile }) {
     const meta = severityMeta(a.severity);
     tbody.append(
       el("tr", {}, [
-        el("td", { "data-label": "Announcement" }, [
+        el("td", { "data-label": "Announcement" }, el("div", { class: "platform-admin__announcement" }, [
           el("strong", {}, a.title),
           el("div", { class: "text-sm text-muted" }, a.message),
-        ]),
+        ])),
         el("td", { "data-label": "Severity" }, el("span", { class: `badge badge--${severityBadgeTone(a.severity)}` }, meta.label)),
         el("td", { "data-label": "Status" }, statusCell(a, live)),
         el("td", { "data-label": "Posted" }, a.createdAt ? formatDateTime(a.createdAt) : "N/A"),
-        el("td", { class: "row-actions", "data-label": "Actions", style: "white-space:nowrap;" }, [
+        el("td", { class: "row-actions", "data-label": "Actions" }, el("div", { class: "platform-admin__actions platform-admin__row-actions" }, [
           el("button", { class: "btn btn--sm btn--ghost", onClick: () => openComposeModal(profile, a) }, [icon("edit"), "Edit"]),
           el("button", {
             class: "btn btn--sm btn--ghost",
@@ -79,13 +66,13 @@ export async function render({ profile }) {
             class: "btn btn--sm btn--danger",
             onClick: (e) => confirmDelete(profile, a, e.currentTarget),
           }, [icon("delete"), "Delete"]),
-        ]),
+        ])),
       ])
     );
   }
   table.append(tbody);
   tableWrap.append(table);
-  wrap.append(tableWrap);
+  history.append(tableWrap);
 
   return wrap;
 }
@@ -98,8 +85,8 @@ function severityBadgeTone(severity) {
 
 function statusCell(a, live) {
   if (live) {
-    const expiry = a.expiresAt ? ` · expires ${formatDateTime(a.expiresAt)}` : "";
-    return el("span", {}, [el("span", { class: "badge badge--success" }, "Live"), expiry]);
+    const expiry = a.expiresAt ? el("div", { class: "text-xs text-muted" }, `Expires ${formatDateTime(a.expiresAt)}`) : null;
+    return el("div", {}, [el("span", { class: "badge badge--success" }, "Live"), expiry]);
   }
   if (a.active && a.expiresAt) return el("span", { class: "badge badge--muted" }, "Expired");
   return el("span", { class: "badge badge--muted" }, "Ended");

@@ -45,6 +45,7 @@ import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPri
 import { TRUSTED_DEVICE_LIMIT } from "./trusted-device-limit.js";
 import { findOrCreatePendingApproval } from "./login-approval.service.js";
 import { clearPostLoginRedirect } from "./deep-link.service.js";
+import { requestOwnershipInvitation } from "./ownership-invitation.service.js";
 
 // ==========================================================================
 // School-id cookie
@@ -129,7 +130,7 @@ function watchCurrentUser(uid, onChange) {
     async (snap) => {
       if (snap.exists()) {
         const data = snap.data();
-        if (data.status === "suspended") {
+        if (["suspended", "inactive"].includes(data.status)) {
           currentProfile = null;
           currentSchool = null;
           syncSchoolIdCookie(null);
@@ -139,7 +140,7 @@ function watchCurrentUser(uid, onChange) {
           unsubscribeSchoolListener = null;
           await signOut(auth);
           const { toast } = await import("../utils.js");
-          toast("Your account has been suspended.", "error");
+          toast(data.status === "suspended" ? "Your account has been suspended." : "Your account is inactive.", "error");
           onChange(null);
           return;
         }
@@ -162,7 +163,10 @@ function watchCurrentSchool(schoolId, onChange) {
       status: data.status,
       subStatus: data.subscriptionStatus,
       subPlan: data.subscriptionPlan,
-      subExp: data.subscriptionExpiresAt?.seconds || String(data.subscriptionExpiresAt)
+      subExp: data.subscriptionExpiresAt?.seconds ?? data.subscriptionExpiresAt,
+      trialExp: data.trialExpiresAt?.seconds ?? data.trialExpiresAt,
+      canComputeOrGenerate: data.canComputeOrGenerate,
+      amountOwed: data.amountOwed,
     });
   };
 
@@ -208,14 +212,14 @@ export function onAuthChange(callback) {
       return;
     }
     try {
-      const liveProfile = await fetchProfile(fbUser.uid);
-      if (liveProfile?.status === "suspended") {
+      const liveProfile = await fetchSignInProfile(fbUser);
+      if (["suspended", "inactive"].includes(liveProfile?.status)) {
         currentProfile = null;
         currentSchool = null;
         syncSchoolIdCookie(null);
         await signOut(auth);
         const { toast } = await import("../utils.js");
-        toast("This account has been suspended.", "error");
+        toast(liveProfile.status === "suspended" ? "This account has been suspended." : "This account is inactive.", "error");
         callback(null);
         return;
       }
@@ -260,6 +264,22 @@ async function fetchProfile(uid) {
   const snap = await getDoc(doc(db, "users", uid));
   if (!snap.exists()) return null;
   return { uid, ...snap.data() };
+}
+
+let ownershipAcceptance;
+
+async function fetchSignInProfile(user) {
+  const profile = await fetchProfile(user.uid);
+  if (profile || !user.uid.startsWith("invite-")) return profile;
+  if (ownershipAcceptance?.uid === user.uid) return ownershipAcceptance.promise;
+
+  const promise = requestOwnershipInvitation(user, { action: "accept" })
+    .then(() => fetchProfile(user.uid))
+    .finally(() => {
+      if (ownershipAcceptance?.promise === promise) ownershipAcceptance = null;
+    });
+  ownershipAcceptance = { uid: user.uid, promise };
+  return promise;
 }
 
 async function fetchSchool(schoolId) {
@@ -314,11 +334,20 @@ export function isSuperAdmin() {
 
 export async function login(email, password) {
   const cred = await signInWithEmailAndPassword(auth, email, password);
-  const profile = await fetchProfile(cred.user.uid);
-  if (!profile) throw new Error("Account has no role profile. Contact the administrator.");
-  if (profile.status === "suspended") {
+  let profile;
+  try {
+    profile = await fetchSignInProfile(cred.user);
+  } catch (err) {
     await signOut(auth);
-    throw new Error("This account has been suspended.");
+    throw err;
+  }
+  if (!profile) {
+    await signOut(auth);
+    throw new Error("Account has no role profile. Contact the administrator.");
+  }
+  if (["suspended", "inactive"].includes(profile.status)) {
+    await signOut(auth);
+    throw new Error(profile.status === "suspended" ? "This account has been suspended." : "This account is inactive.");
   }
   currentProfile = profile;
   if (profile.schoolId) {

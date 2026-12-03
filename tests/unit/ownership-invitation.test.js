@@ -28,14 +28,16 @@ it("forwards App Check to Firebase and leaves the previous administrator in plac
   const schools = { doc: () => ({ get: async () => ({ data: () => ({
     pendingTransfer: {
       invitationId: "pending",
+      requestedBy: "previous",
       requestedAt: { toMillis: () => Date.now() - 2 * 86400000 },
       newAdmin: { email },
     },
   }) }) }) };
-  const runTransaction = vi.fn();
-  const createUser = vi.fn();
+  const runTransaction = vi.fn(async () => 200);
+  const createUser = vi.fn(async () => ({ uid: "invite-user" }));
   supportStore.mockReturnValue({
-    db: { collection: (name) => ({ users, schools })[name], runTransaction },
+    db: { collection: (name) => ({ users, schools, ownership_invitations: users })[name], runTransaction },
+    appCheck: { verifyToken: async () => ({ appId: "fixture" }) },
     auth: {
       verifyIdToken: async () => ({
         uid: "admin", sessionVersion: 2, securityGeneration: 0,
@@ -47,12 +49,12 @@ it("forwards App Check to Firebase and leaves the previous administrator in plac
   const send = vi.fn(async () => new Response(null, { status: 401 }));
   vi.stubGlobal("fetch", send);
 
-  expect((await approve("test-attestation")).status).toBe(409);
+  expect((await approve("test-attestation")).status).toBe(502);
   expect(createUser).toHaveBeenCalledWith(expect.objectContaining({ email }));
   expect(send).toHaveBeenCalledOnce();
   const [url, init] = send.mock.calls[0];
   expect(new URL(url).pathname).toBe("/v1/accounts:sendOobCode");
   expect(new Headers(init.headers).get("X-Firebase-AppCheck")).toBe("test-attestation");
   expect(JSON.parse(init.body)).toEqual({ requestType: "PASSWORD_RESET", email });
-  expect(runTransaction).not.toHaveBeenCalled();
+  expect(runTransaction).toHaveBeenCalledOnce();
 });

@@ -22,7 +22,7 @@
 // ==========================================================================
 
 import type { Context } from "https://edge.netlify.com";
-import { getAccessToken, getFsDoc, patchFsDoc, addFsDoc, syncSubscriptionClaims, verifyFirebaseIdToken, jsonResponse } from "./lib/firestore-rest.ts";
+import { getAccessToken, getFsDoc, commitFsDocs, syncSubscriptionClaims, verifyFirebaseIdToken, jsonResponse } from "./lib/firestore-rest.ts";
 import { checkRateLimit, rateLimitedResponse, clientIp } from "./lib/rate-limit.ts";
 
 export default async (request: Request, context: Context) => {
@@ -44,9 +44,9 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Malformed request." }, 400);
   }
 
-  const schoolId = String(body.schoolId || "").trim();
-  const status = body.status;
-  if (!schoolId) return jsonResponse({ error: "A school is required." }, 400);
+  const schoolId = String(body?.schoolId || "").trim();
+  const status = body?.status;
+  if (!/^[\w-]{1,128}$/.test(schoolId)) return jsonResponse({ error: "A valid school is required." }, 400);
   if (status !== "active" && status !== "suspended") {
     return jsonResponse({ error: "Status must be either active or suspended." }, 400);
   }
@@ -73,44 +73,34 @@ export default async (request: Request, context: Context) => {
     console.error("school-status: caller lookup failed", err);
     return jsonResponse({ error: "School service is temporarily unavailable." }, 500);
   }
-  if (!caller || caller.status === "suspended" || caller.role !== "super_admin") {
+  if (!caller || ["suspended", "inactive"].includes(caller.status) || caller.role !== "super_admin") {
     return jsonResponse({ error: "Only the platform administrator can change a school's status." }, 403);
   }
 
-  let school: Record<string, any> | null;
+  const path = `schools/${schoolId}`;
   try {
-    school = await getFsDoc(accessToken, `schools/${schoolId}`);
-  } catch (err) {
-    console.error("school-status: school lookup failed", err);
-    return jsonResponse({ error: "School service is temporarily unavailable." }, 500);
-  }
-  if (!school) return jsonResponse({ error: "That school doesn't exist." }, 404);
+    const school = await getFsDoc(accessToken, path);
+    if (!school) return jsonResponse({ error: "That school doesn't exist." }, 404);
+    const publicPath = school.slug ? `school_public/${school.slug}` : null;
+    const branding = publicPath ? await getFsDoc(accessToken, publicPath) : null;
+    const needsBrandingUpdate = branding?.schoolId === schoolId && branding.status !== status;
+    if (school.status === status && !needsBrandingUpdate) return jsonResponse({ status }, 200);
 
-  const now = new Date();
-  try {
-    await patchFsDoc(accessToken, `schools/${schoolId}`, { status, updatedAt: now });
-    // Keep the public login-branding doc's status in step, same as the
-    // client used to do (a merge-only write touching just `status`, so no
-    // other branding field on that doc is disturbed) - so a suspended
-    // school's direct login link stops resolving instead of still showing
-    // its branding to anonymous visitors. Best-effort: a school without a
-    // slug yet has never had a public branding doc created, nothing to
-    // keep in step.
-    if (school.slug) {
-      try {
-        await patchFsDoc(accessToken, `school_public/${school.slug}`, { status });
-      } catch (err) {
-        console.error("school-status: school_public sync failed", err);
-      }
+    const now = new Date();
+    const writes: Parameters<typeof commitFsDocs>[1] = [
+      { path, fields: { status, updatedAt: now }, currentDocument: { updateTime: school._updateTime } },
+      {
+        path: `audit_logs/${crypto.randomUUID()}`,
+        fields: { schoolId, userId: uid, action: status === "suspended" ? "suspend_school" : "activate_school", entity: "schools", entityId: schoolId, timestamp: now },
+        currentDocument: { exists: false },
+      },
+    ];
+    if (publicPath && branding && needsBrandingUpdate) {
+      writes.push({ path: publicPath, fields: { status }, currentDocument: { updateTime: branding._updateTime } });
     }
-    await addFsDoc(accessToken, "audit_logs", {
-      schoolId,
-      userId: uid,
-      action: status === "suspended" ? "suspend_school" : "activate_school",
-      entity: "schools",
-      entityId: schoolId,
-      timestamp: now,
-    });
+    if (!await commitFsDocs(accessToken, writes)) {
+      return jsonResponse({ error: "The school changed while saving. Refresh and try again." }, 409);
+    }
   } catch (err) {
     console.error("school-status: write failed", err);
     return jsonResponse({ error: "Couldn't update this school's status. Please try again." }, 500);

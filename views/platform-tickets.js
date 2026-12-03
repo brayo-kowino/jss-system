@@ -3,6 +3,7 @@ import { listSchools } from "../js/services/school.service.js";
 import { openAccountRecoveryModal } from "../js/services/recovery.service.js";
 import { getTicketTiming } from "../js/support-workflow.js";
 import { openSupportTicket } from "../js/components/support-ticket.js";
+import { platformIntro } from "../js/components/platform-admin.js";
 import { caseStatus, recordEmpty, recordField } from "../js/components/records-workspace.js";
 import { el, icon, formatDate } from "../js/utils.js";
 
@@ -42,9 +43,9 @@ function ticketRow(ticket, school, profile, show) {
     el("div", { class: "support-ticket-item__status" }, [caseStatus(ticket.status === "open"), el("span", { class: "records-muted" }, formatDate(ticket.raisedAt))]),
     el("div", { class: "support-ticket-item__view records-actions" }, [
       ticket.schoolId && !["unresolved", "unassigned"].includes(ticket.schoolId) ? el("button", {
-        type: "button", class: `btn btn--sm ${critical ? "btn--danger" : "btn--ghost"}`,
+        type: "button", class: `btn btn--sm ${critical ? "btn--danger" : "btn--outline"}`,
         onClick: () => openAccountRecoveryModal(ticket.schoolId, ticket.contactEmail || ticket.raisedBy, profile),
-      }, [icon("shield"), "Recovery"]) : null,
+      }, [icon("shield"), "Account recovery"]) : null,
       el("button", { type: "button", class: "btn btn--ghost btn--sm", "aria-label": `View ticket: ${subject}`, onClick: () => show(ticket) },
         ["View ticket", icon("chevron_right", { "aria-hidden": "true" })]),
     ]),
@@ -113,11 +114,19 @@ export async function render({ profile, params = {} }) {
 
   filter.addEventListener("change", reload);
   search.addEventListener("input", update);
-  const page = el("div", { class: "records-workspace" }, el("section", { class: "records-card" }, [
-    el("div", { class: "records-card-head" }, el("h2", {}, "Support queue")),
-    el("div", { class: "records-controls records-controls--issues" }, [recordField("Search tickets", search), recordField("Queue", filter)]),
-    el("div", { class: "records-result" }, results), list,
-  ]));
+  const searchField = recordField("Search tickets", search);
+  searchField.classList.add("platform-admin__search");
+  const page = el("div", { class: "records-workspace platform-admin" }, [
+    platformIntro("Review school requests, response deadlines, and follow-ups."),
+    el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-queue-heading" }, [
+      el("div", { class: "platform-admin__section-head" }, [
+        el("h2", { id: "platform-queue-heading" }, "Support queue"),
+        el("button", { type: "button", class: "btn btn--sm btn--outline", onClick: reload }, [icon("refresh"), "Refresh"]),
+      ]),
+      el("div", { class: "platform-admin__filters" }, [searchField, recordField("Queue", filter)]),
+      el("div", { class: "records-result" }, results), list,
+    ]),
+  ]);
   if (params.ticket) {
     const linked = /^[\w-]{1,128}$/.test(params.ticket) ? getSupportTicket(params.ticket).catch(() => null) : null;
     const [ticket] = await Promise.all([linked, reload()]);

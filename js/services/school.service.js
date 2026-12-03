@@ -8,7 +8,6 @@
 // and suspending/reactivating one.
 // ==========================================================================
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js";
 import { getAuth, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection,
@@ -22,6 +21,7 @@ import {
 import { db, auth, firebaseApp, attachAppCheck } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { DEFAULT_SETTINGS, slugify, isSlugAvailable, publishSchoolBranding } from "./settings.service.js";
+import { clearOwnershipRequest, requestOwnershipInvitation } from "./ownership-invitation.service.js";
 
 export async function listSchools() {
   const snap = await getDocs(collection(db, "schools"));
@@ -182,34 +182,27 @@ export async function setSchoolStatus(superAdminUserId, schoolId, status) {
 }
 
 /**
- * Super Admin function: Executes a pending ownership transfer after 24h cooling off.
+ * Approves and delivers the invitation after the cooling-off period.
  */
-export async function approveSchoolOwnershipTransfer(superAdminUserId, schoolId) {
-  const appCheck = attachAppCheck(firebaseApp);
-  if (!appCheck) throw new Error("App verification is unavailable. Check your connection and try again.");
-  const [idToken, appCheckResult] = await Promise.all([
-    auth.currentUser.getIdToken(),
-    getToken(appCheck),
-  ]);
-  const response = await fetch("/.netlify/functions/ownership-invitation", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + idToken,
-      "Content-Type": "application/json",
-      "X-Firebase-AppCheck": appCheckResult.token,
-    },
-    body: JSON.stringify({ schoolId }),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Ownership transfer failed.");
-
+export async function approveSchoolOwnershipTransfer(schoolId, invitationId) {
+  await requestOwnershipInvitation(auth.currentUser, { action: "send", schoolId, invitationId });
 }
 
 /**
  * Super Admin function: Rejects/Cancels a pending ownership transfer.
  */
-export async function rejectSchoolOwnershipTransfer(superAdminUserId, schoolId) {
-  const schoolRef = doc(db, "schools", schoolId);
-  await updateDoc(schoolRef, { pendingTransfer: null });
-  await logAction(superAdminUserId, "reject_ownership_transfer", "schools", schoolId);
+export async function rejectSchoolOwnershipTransfer(userId, schoolId, invitationId) {
+  await clearOwnershipRequest({ schoolId, invitationId, userId, platform: true });
+}
+
+export async function saveSchoolArrears(schoolId, canComputeOrGenerate, amountOwed) {
+  if (!auth.currentUser) throw new Error("You must be signed in.");
+  const idToken = await auth.currentUser.getIdToken();
+  const response = await fetch("/.netlify/functions/school-arrears", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ schoolId, canComputeOrGenerate, amountOwed }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(result?.error || "Couldn't save the arrears policy.");
 }

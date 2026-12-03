@@ -333,8 +333,8 @@ export function fsEncode(value: any): any {
 
 function fsDocToObject(doc: any): Record<string, any> {
   const out: Record<string, any> = { id: doc.name.split("/").pop() };
-  if (doc.updateTime) out._updateTime = doc.updateTime;
   for (const [k, v] of Object.entries(doc.fields || {})) out[k] = fsDecode(v);
+  if (doc.updateTime) out._updateTime = doc.updateTime;
   return out;
 }
 
@@ -396,6 +396,39 @@ export async function patchFsDoc(token: string, path: string, fields: Record<str
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Firestore update failed: ${res.status}`);
+}
+
+type CommitDocument = {
+  path: string;
+  fields: Record<string, any>;
+  currentDocument: { updateTime: string } | { exists: boolean };
+};
+
+/** Returns false on a precondition conflict. Firestore applies all writes together. */
+export async function commitFsDocs(token: string, documents: CommitDocument[]): Promise<boolean> {
+  const writes = documents.map(({ path, fields, currentDocument }) => {
+    if ("updateTime" in currentDocument && !currentDocument.updateTime) throw new Error("Firestore document has no update time");
+    return {
+      update: {
+        name: `projects/${PROJECT_ID}/databases/(default)/documents/${path}`,
+        fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, fsEncode(value)])),
+      },
+      updateMask: { fieldPaths: Object.keys(fields) },
+      currentDocument,
+    };
+  });
+  const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ writes }),
+  });
+  if (res.status === 409 || res.status === 412 || res.status === 404) return false;
+  if (!res.ok) {
+    const error = await res.json().catch(() => null);
+    if (error?.error?.status === "FAILED_PRECONDITION") return false;
+    throw new Error(`Firestore commit failed: ${res.status}`);
+  }
+  return true;
 }
 
 export async function addFsDoc(token: string, collectionId: string, fields: Record<string, any>): Promise<any> {

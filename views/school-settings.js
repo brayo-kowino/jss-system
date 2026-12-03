@@ -1523,11 +1523,12 @@ function buildSecurityPanel(profile) {
 
   if (settings.pendingTransfer) {
     const pt = settings.pendingTransfer;
+    const approved = ["approved", "invited"].includes(pt.status);
     transferCard.append(
-      el("p", { class: "settings-card__sub" }, `A transfer to ${pt.newAdmin?.fullName} is currently pending. The 24-hour cooling-off period is active.`),
+      el("p", { class: "settings-card__sub" }, `A transfer to ${pt.newAdmin?.fullName} is pending. Your access continues until the recipient signs in.`),
       el("div", { class: "notice-banner notice-banner--warning", style: "margin-top: 16px;" }, [
         icon("hourglass_empty"),
-        el("span", {}, "Awaiting Platform Admin approval. See dashboard for countdown.")
+        el("span", {}, pt.status === "invited" ? "Awaiting recipient sign-in." : approved ? "Invitation delivery pending." : "Awaiting Platform Admin approval.")
       ]),
       el("div", { class: "settings-form-actions", style: "justify-content: flex-start; margin-top: 16px;" }, [
         el("button", { 
@@ -1537,7 +1538,7 @@ function buildSecurityPanel(profile) {
             const restore = busyButton(e.currentTarget, "Canceling…");
             try {
               const { cancelOwnershipTransfer } = await import("../js/services/settings.service.js");
-              await cancelOwnershipTransfer(profile.uid);
+              await cancelOwnershipTransfer(profile.uid, pt.invitationId);
               settings.pendingTransfer = null;
               toast("Transfer cancelled.", "success");
               // Quick reload to show the form again
