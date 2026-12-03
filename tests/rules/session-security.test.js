@@ -79,17 +79,26 @@ it("isolates push registration by school and rejects legacy account-wide device 
 it("migrates legacy credentials atomically per document and skips completed documents", async () => {
   const { migrateSecurityData } = await import("../../scripts/migrate-security-data.mjs");
   const school = db.collection("schools").doc(SCHOOL_A_ID);
+  const user = db.doc("users/" + uid);
+  const factor = new TOTP({ secret: new Secret({ size: 20 }) });
+  const expiry = new Date(Date.now() + 3600000);
   await school.set({ notificationProviders: { gmail: { address: "school@example.test", appPassword: "fixture" } },
-    pendingTransfer: { newAdmin: { tempPassword: "fixture" } } }, { merge: true });
+    pendingTransfer: { newAdmin: { tempPassword: "fixture" } }, subscriptionExpiresAt: expiry.toISOString() }, { merge: true });
   await db.doc("platform_settings/email").set({ smtpPass: "fixture" });
-  await db.doc("users/" + uid).update({ twoFactorEnabled: true, twoFactorSecret: "fixture", twoFactorBackupCodes: ["fixture"] });
+  await user.update({ twoFactorEnabled: true, twoFactorSecret: factor.secret.base32, twoFactorBackupCodes: ["fixture"] });
   expect(await migrateSecurityData(db)).toMatchObject({ users: 1, schools: 1 });
   expect((await school.get()).get("notificationProviders.gmail.appPassword")).toBe("fixture");
   await migrateSecurityData(db, true);
   expect((await school.get()).get("notificationProviders.gmail")).toEqual({ address: "school@example.test", configured: true });
   expect((await school.get()).get("pendingTransfer")).toBeNull();
   expect((await school.collection("private").doc("providers").get()).get("appPassword")).toBe("fixture");
+  expect((await school.get()).get("subscriptionExpiresAt").toMillis()).toBe(expiry.getTime());
   expect((await db.doc("platform_settings/email").get()).get("smtpPass")).toBeUndefined();
-  expect((await db.doc("users/" + uid).get()).get("twoFactorSecret")).toBeUndefined();
+  expect((await user.get()).get("twoFactorSecret")).toBeUndefined();
+  expect((await user.collection("security_private").doc("factor").get()).data()).toEqual({
+    secret: factor.secret.base32, backupHashes: [],
+  });
   expect(await migrateSecurityData(db, true)).toEqual({});
+  expect((await call("device-register")).status).toBe(200);
+  expect((await call("two-factor-verify", { code: factor.generate() })).status).toBe(200);
 });

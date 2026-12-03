@@ -8,6 +8,7 @@
 // and suspending/reactivating one.
 // ==========================================================================
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js";
 import { getAuth, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection,
@@ -184,9 +185,19 @@ export async function setSchoolStatus(superAdminUserId, schoolId, status) {
  * Super Admin function: Executes a pending ownership transfer after 24h cooling off.
  */
 export async function approveSchoolOwnershipTransfer(superAdminUserId, schoolId) {
-  const token = await auth.currentUser.getIdToken();
+  const appCheck = attachAppCheck(firebaseApp);
+  if (!appCheck) throw new Error("App verification is unavailable. Check your connection and try again.");
+  const [idToken, appCheckResult] = await Promise.all([
+    auth.currentUser.getIdToken(),
+    getToken(appCheck),
+  ]);
   const response = await fetch("/.netlify/functions/ownership-invitation", {
-    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + idToken,
+      "Content-Type": "application/json",
+      "X-Firebase-AppCheck": appCheckResult.token,
+    },
     body: JSON.stringify({ schoolId }),
   });
   const result = await response.json();

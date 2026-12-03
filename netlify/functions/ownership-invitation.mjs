@@ -5,6 +5,8 @@ import { verifiedSession } from "./lib/session-policy.mjs";
 
 export default async function handler(request) {
   if (request.method !== "POST") return new Response(null, { status: 405 });
+  const appCheckToken = request.headers.get("X-Firebase-AppCheck");
+  if (!appCheckToken) return Response.json({ error: "App verification required. Refresh and try again." }, { status: 401 });
   const { db, auth } = supportStore();
   const bearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") || "");
   const token = bearer && await auth.verifyIdToken(bearer[1], true).catch(() => null);
@@ -30,7 +32,9 @@ export default async function handler(request) {
     // Firebase delivers the single-use password setup link directly to its owner.
     const apiKey = process.env.FIREBASE_WEB_API_KEY || "AIzaSyCURCEhuxdsfVNqBLdHTLfzZ8mYn_yQsVQ";
     const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + encodeURIComponent(apiKey), {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestType: "PASSWORD_RESET", email }),
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Firebase-AppCheck": appCheckToken },
+      body: JSON.stringify({ requestType: "PASSWORD_RESET", email }),
     });
     if (!response.ok) throw new Error("Invitation delivery failed");
     await db.runTransaction(async tx => {
