@@ -1198,7 +1198,7 @@ async function savePendingMarks() {
   if (!validIds.length) return;
 
   try {
-    const entries = validIds.map((studentId) => ({ studentId, grade, stream, score: pendingValues[studentId], maxScore }));
+    const entries = validIds.map((studentId) => ({ studentId, grade, stream, score: pendingValues[studentId] }));
     const results = await bulkUpsertMarks(currentProfile.uid, assessmentId, subjectCode, entries);
     const failedIds = new Set((results.failed || []).map((f) => f.studentId));
     for (const { studentId: id, score } of entries) {
@@ -1623,7 +1623,6 @@ function openQuickEditModal({ student, subject, assessment, classKey, currentSco
         grade,
         stream,
         score: n,
-        maxScore,
       });
       toast(`Mark saved for ${student.fullName}: ${n}/${maxScore}`, "success");
       close();

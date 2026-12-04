@@ -69,7 +69,7 @@ export async function saveFeeStructure(userId, { grade, academicYear, term, amou
   const n = Number(amount);
   if (!grade) throw new Error("Select a grade.");
   if (!academicYear || !term) throw new Error("Academic year and term are required.");
-  if (Number.isNaN(n) || n < 0) throw new Error("Enter a valid amount.");
+  if (!Number.isFinite(n) || n < 0) throw new Error("Enter a valid amount.");
   const schoolId = getCurrentSchoolId();
   const id = structureId(schoolId, grade, academicYear, term);
   await setDoc(

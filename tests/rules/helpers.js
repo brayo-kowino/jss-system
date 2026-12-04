@@ -122,6 +122,7 @@ export function markFactory(schoolId, assessmentId, overrides = {}) {
     studentId: 'student-id',
     subjectId: 'subject-id', teacherId: 'linked-teacher', grade: 'Grade 7', stream: 'A', subjectCode: 'MATH',
     score: 85,
+    maxScore: 100,
     ...overrides
   };
 }

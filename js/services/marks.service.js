@@ -21,10 +21,8 @@ import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getTeacherByUserId } from "./teacher.service.js";
 import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
-import { getAssessment } from "./assessment.service.js";
+import { getAssessment, getAssessmentMaxScore } from "./assessment.service.js";
 import { cached, invalidate } from "./query-cache.js";
-
-export const DEFAULT_MAX_SCORE = 100;
 
 function markId(assessmentId, subjectCode, studentId) {
   return `${assessmentId}_${subjectCode}_${studentId}`;
@@ -78,7 +76,7 @@ export async function listAllMarks() {
 
 function validateScore(score, maxScore) {
   const n = Number(score);
-  if (score === "" || score === null || Number.isNaN(n)) throw new Error("Enter a number.");
+  if (score === "" || score === null || !Number.isFinite(n)) throw new Error("Enter a number.");
   if (n < 0 || n > maxScore) throw new Error(`Score must be between 0 and ${maxScore}.`);
   return n;
 }
@@ -90,11 +88,17 @@ async function teacherReference(userId) {
   return { teacherId: teacher.id };
 }
 
-export async function upsertMark(userId, { assessmentId, subjectCode, studentId, grade, stream, score, maxScore = DEFAULT_MAX_SCORE }) {
+async function getMarkEntryMaximum(assessmentId, subjectCode) {
   const assessment = await getAssessment(assessmentId);
-  if (assessment?.status === "locked") {
+  if (!assessment) throw new Error("This assessment is no longer available.");
+  if (assessment.status === "locked") {
     throw new Error("This assessment is locked. Ask an admin to reopen it before entering marks.");
   }
+  return getAssessmentMaxScore(assessment, subjectCode);
+}
+
+export async function upsertMark(userId, { assessmentId, subjectCode, studentId, grade, stream, score }) {
+  const maxScore = await getMarkEntryMaximum(assessmentId, subjectCode);
   const teacher = await teacherReference(userId);
   const n = validateScore(score, maxScore);
   await setDoc(
@@ -119,10 +123,7 @@ export async function upsertMark(userId, { assessmentId, subjectCode, studentId,
 }
 
 export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries) {
-  const assessment = await getAssessment(assessmentId);
-  if (assessment?.status === "locked") {
-    throw new Error("This assessment is locked. Ask an admin to reopen it before entering marks.");
-  }
+  const maxScore = await getMarkEntryMaximum(assessmentId, subjectCode);
   const schoolId = getCurrentSchoolId();
   const results = { saved: 0, failed: [] };
 
@@ -137,7 +138,7 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
   const valid = [];
   for (const entry of entries) {
     try {
-      const n = validateScore(entry.score, entry.maxScore || DEFAULT_MAX_SCORE);
+      const n = validateScore(entry.score, maxScore);
       valid.push({ ...entry, score: n });
     } catch (err) {
       results.failed.push({ studentId: entry.studentId, error: err.message });
@@ -163,7 +164,7 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
           grade: entry.grade,
           stream: entry.stream,
           score: entry.score,
-          maxScore: entry.maxScore || DEFAULT_MAX_SCORE,
+          maxScore,
           ...teacher,
           enteredBy: userId,
           updatedAt: serverTimestamp(),

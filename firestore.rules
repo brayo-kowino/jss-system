@@ -135,6 +135,15 @@ service cloud.firestore {
       return inRoles(['admin', 'bursar']);
     }
 
+    function isFiniteNumber(value) {
+      // A finite number minus itself is zero. NaN and infinities cannot pass.
+      return value is number && value - value == 0;
+    }
+
+    function isNonnegativeNumber(value) {
+      return isFiniteNumber(value) && value >= 0;
+    }
+
     // Notifications + Newsletters - everyone reads them, this narrower set
     // can compose/send/delete.
     function canManageComms() {
@@ -615,9 +624,19 @@ service cloud.firestore {
     // protection can no longer be skipped by calling the SDK directly
     // instead of going through marks.service.js.
     match /marks/{docId} {
-      function openAssessment(mark) {
-        let assessment = get(/databases/$(database)/documents/assessments/$(mark.assessmentId)).data;
-        return assessment.schoolId == mySchoolId() && assessment.status != 'locked';
+      function scoreMaximum(value, fallback) {
+        // Older assessment settings can store maxima as numeric strings.
+        let text = value is string ? value : '';
+        let trimmed = text.trim();
+        let maximum = trimmed.matches('[+]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?') ? float(trimmed) : value;
+        return isFiniteNumber(maximum) && maximum > 0 ? maximum : fallback;
+      }
+      function validScore(mark, assessment) {
+        let overrides = assessment.get('subjectMaxScores', {});
+        let subjectMaximum = overrides is map ? overrides.get(mark.subjectCode, null) : null;
+        let defaultMaximum = scoreMaximum(assessment.get('maxScore', null), 100);
+        let maximum = scoreMaximum(subjectMaximum, defaultMaximum);
+        return isNonnegativeNumber(mark.score) && mark.score <= maximum && mark.maxScore == maximum;
       }
       function assigned(mark) {
         let teacher = get(/databases/$(database)/documents/teachers/$(mark.teacherId)).data;
@@ -628,7 +647,10 @@ service cloud.firestore {
           && {'grade': mark.grade, 'stream': mark.stream, 'subjectCode': mark.subjectCode} in teacher.teachingAssignments;
       }
       function permitted(mark) {
-        return openAssessment(mark) && (canManageAcademicStructure() || (canEnterMarks() && assigned(mark)));
+        let assessment = get(/databases/$(database)/documents/assessments/$(mark.assessmentId)).data;
+        return assessment.schoolId == mySchoolId() && assessment.status != 'locked'
+          && (canManageAcademicStructure() || (canEnterMarks() && assigned(mark)))
+          && validScore(mark, assessment);
       }
       allow read: if isStaff() && ownsExisting();
       allow create: if ownsIncoming() && permitted(request.resource.data);
@@ -703,8 +725,8 @@ service cloud.firestore {
     // for every role that can print one), write admin/bursar only.
     match /fees/{docId} {
       allow read: if isStaff() && ownsExisting();
-      allow create: if canManageFees() && ownsIncoming();
-      allow update: if canManageFees() && ownsBoth();
+      allow create: if canManageFees() && ownsIncoming() && isNonnegativeNumber(request.resource.data.amount);
+      allow update: if canManageFees() && ownsBoth() && isNonnegativeNumber(request.resource.data.amount);
       allow delete: if canManageFees() && ownsExisting();
     }
 
@@ -714,9 +736,13 @@ service cloud.firestore {
     // by a user. Read/write groups mirror /fees 1:1 since it's derived from
     // the same data and gated by the same actions.
     match /student_fee_status/{docId} {
+      function validBalance(summary) {
+        return isNonnegativeNumber(summary.expected) && isNonnegativeNumber(summary.paid)
+          && summary.balance == (summary.paid < summary.expected ? summary.expected - summary.paid : 0);
+      }
       allow read: if isStaff() && ownsExisting();
-      allow create: if canManageFees() && ownsIncoming();
-      allow update: if canManageFees() && ownsBoth();
+      allow create: if canManageFees() && ownsIncoming() && validBalance(request.resource.data);
+      allow update: if canManageFees() && ownsBoth() && validBalance(request.resource.data);
       allow delete: if canManageFees() && ownsExisting();
     }
 
@@ -724,8 +750,13 @@ service cloud.firestore {
     // (the app never edits or deletes a recorded payment - corrections go
     // in as a new entry), admin/bursar only.
     match /fee_payments/{docId} {
+      function validPayment(payment) {
+        return isFiniteNumber(payment.amount) && payment.amount > 0
+          && payment.recordedBy == request.auth.uid && payment.studentId is string
+          && get(/databases/$(database)/documents/students/$(payment.studentId)).data.schoolId == mySchoolId();
+      }
       allow read: if canManageFees() && ownsExisting();
-      allow create: if canManageFees() && ownsIncoming();
+      allow create: if canManageFees() && ownsIncoming() && validPayment(request.resource.data);
       allow update, delete: if false;
     }
 

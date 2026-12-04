@@ -88,7 +88,7 @@ describe("Import Scores from the Marks Entry sheet", () => {
     button("Apply 1 Score", dialog()).click();
     await vi.waitFor(() => expect(dialog().textContent).toContain("1 score saved."));
     expect(marks.save).toHaveBeenCalledExactlyOnceWith(expect.any(String), "exam", "MATH", [
-      { studentId: "new", grade: "Grade 5", stream: "Blue", score: "0", maxScore: 50 },
+      { studentId: "new", grade: "Grade 5", stream: "Blue", score: "0" },
     ]);
     expect(scoreInput("existing").value).toBe("0");
   });

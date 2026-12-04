@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, serverTimestamp 
 import { 
   getTestEnv, authedDb, seedDoc, schoolFactory, userFactory, 
   studentFactory, teacherFactory, assessmentFactory, markFactory, 
-  resultFactory, feeFactory, feePaymentFactory, SCHOOL_A_ID 
+  resultFactory, feeFactory, feePaymentFactory, SCHOOL_A_ID, SCHOOL_B_ID
 } from './helpers.js';
 
 describe('Operational Collections Rules', () => {
@@ -144,6 +144,33 @@ describe('Operational Collections Rules', () => {
       await assertSucceeds(setDoc(doc(db, 'marks', 'new-mark'), markFactory(SCHOOL_A_ID, 'open-assessment')));
     });
 
+    it('validates marks against the saved subject maximum on create and update', async () => {
+      const db = await seedUser('teacher-1', 'subject_teacher');
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await seedDoc(ctx.firestore(), 'assessments', 'subject-assessment', assessmentFactory(SCHOOL_A_ID, {
+          maxScore: 60,
+          subjectMaxScores: { MATH: ' 40.5 ' },
+        }));
+      });
+      const markRef = doc(db, 'marks', 'subject-mark');
+      const validMark = markFactory(SCHOOL_A_ID, 'subject-assessment', { score: 40.5, maxScore: 40.5 });
+      await assertFails(setDoc(markRef, { ...validMark, score: 41, maxScore: 60 }));
+      await assertSucceeds(setDoc(markRef, validMark));
+      await assertFails(updateDoc(markRef, { score: 41 }));
+      await assertFails(updateDoc(markRef, { maxScore: 60 }));
+      await assertSucceeds(updateDoc(markRef, { score: 0 }));
+    });
+
+    it('requires finite numeric scores for assessments using the legacy default maximum', async () => {
+      const db = await seedUser('admin-1', 'admin');
+      const markRef = doc(db, 'marks', 'default-mark');
+      const mark = markFactory(SCHOOL_A_ID, 'open-assessment');
+      for (const score of [-1, 100.5, Infinity, NaN, '85']) {
+        await assertFails(setDoc(markRef, { ...mark, score }));
+      }
+      await assertSucceeds(setDoc(markRef, { ...mark, score: 100 }));
+    });
+
     it('denies marks being written when parent assessment is locked', async () => {
       const db = await seedUser('teacher-1', 'subject_teacher');
       await assertFails(setDoc(doc(db, 'marks', 'new-mark-2'), markFactory(SCHOOL_A_ID, 'locked-assessment')));
@@ -191,9 +218,27 @@ describe('Operational Collections Rules', () => {
   });
 
   describe('Fees & Payments', () => {
+    beforeEach(async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await seedDoc(ctx.firestore(), 'students', 'student-id', studentFactory(SCHOOL_A_ID));
+        await seedDoc(ctx.firestore(), 'students', 'other-student', studentFactory(SCHOOL_B_ID));
+      });
+    });
+
     it('allows admin/bursar to create/update fees', async () => {
       const db = await seedUser('bursar-1', 'bursar');
       await assertSucceeds(setDoc(doc(db, 'fees', 'fee-1'), feeFactory(SCHOOL_A_ID)));
+    });
+
+    it('accepts zero and fractional fees and rejects invalid amounts on writes', async () => {
+      const db = await seedUser('bursar-1', 'bursar');
+      const feeRef = doc(db, 'fees', 'fee-amount');
+      await assertFails(setDoc(feeRef, feeFactory(SCHOOL_A_ID, { amount: -1 })));
+      await assertSucceeds(setDoc(feeRef, feeFactory(SCHOOL_A_ID, { amount: 0 })));
+      for (const amount of [-1, Infinity, NaN, '1500']) {
+        await assertFails(updateDoc(feeRef, { amount }));
+      }
+      await assertSucceeds(updateDoc(feeRef, { amount: 1500.75 }));
     });
 
     it('denies class_teacher creating fees', async () => {
@@ -203,9 +248,32 @@ describe('Operational Collections Rules', () => {
 
     it('allows admin/bursar to create fee payments but not update/delete', async () => {
       const db = await seedUser('bursar-1', 'bursar');
-      await assertSucceeds(setDoc(doc(db, 'fee_payments', 'pay-1'), feePaymentFactory(SCHOOL_A_ID)));
+      await assertSucceeds(setDoc(doc(db, 'fee_payments', 'pay-1'), feePaymentFactory(SCHOOL_A_ID, { recordedBy: 'bursar-1' })));
       await assertFails(updateDoc(doc(db, 'fee_payments', 'pay-1'), { amount: 1000 }));
       await assertFails(deleteDoc(doc(db, 'fee_payments', 'pay-1')));
+    });
+
+    it('requires a positive payment for a same-school learner and the signed-in recorder', async () => {
+      const db = await seedUser('bursar-1', 'bursar');
+      const paymentRef = doc(db, 'fee_payments', 'pay-validated');
+      const payment = feePaymentFactory(SCHOOL_A_ID, { recordedBy: 'bursar-1', amount: 250.25 });
+      for (const amount of [0, -1, Infinity, NaN, '250']) {
+        await assertFails(setDoc(paymentRef, { ...payment, amount }));
+      }
+      await assertFails(setDoc(paymentRef, { ...payment, recordedBy: 'another-user' }));
+      await assertFails(setDoc(paymentRef, { ...payment, studentId: 'other-student' }));
+      await assertSucceeds(setDoc(paymentRef, payment));
+    });
+
+    it('requires consistent balance summaries and allows overpayments', async () => {
+      const db = await seedUser('bursar-1', 'bursar');
+      const summaryRef = doc(db, 'student_fee_status', 'student-balance');
+      const summary = { schoolId: SCHOOL_A_ID, studentId: 'student-id', expected: 100.1, paid: 30.2, balance: 100.1 - 30.2 };
+      await assertSucceeds(setDoc(summaryRef, summary));
+      await assertFails(updateDoc(summaryRef, { balance: 0 }));
+      await assertFails(updateDoc(summaryRef, { paid: -50, balance: 150.1 }));
+      await assertFails(updateDoc(summaryRef, { paid: Infinity, balance: 0 }));
+      await assertSucceeds(updateDoc(summaryRef, { paid: 150, balance: 0 }));
     });
   });
 

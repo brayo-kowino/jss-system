@@ -85,7 +85,8 @@ export function getAssessmentMaxScore(assessment, subjectCode) {
   if (override !== undefined && override !== null && override !== "" && Number.isFinite(Number(override)) && Number(override) > 0) {
     return Number(override);
   }
-  return Number(assessment?.maxScore) || DEFAULT_ASSESSMENT_MAX_SCORE;
+  const maximum = Number(assessment?.maxScore);
+  return Number.isFinite(maximum) && maximum > 0 ? maximum : DEFAULT_ASSESSMENT_MAX_SCORE;
 }
 
 export async function addAssessment(userId, data) {
