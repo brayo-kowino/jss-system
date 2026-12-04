@@ -155,13 +155,11 @@ this once, manually:
 
 ## 4. Run it locally
 
-Because this uses native ES modules, open it through a local server (not
-`file://`):
+Install the dependencies and start the Vite development server.
 
 ```bash
-npx serve .
-# or
-python3 -m http.server 5500
+npm ci
+npm run dev
 ```
 
 Then visit the printed localhost URL.
@@ -215,11 +213,8 @@ views/
   attendance.js           Attendance (class/date picker, roster status, term summary)
   fees.js                 Fee Management (structures, class balances, payments, receipts)
   timetable.js            Timetable (periods manager, class grid, teacher grid)
-  coming-soon.js         stub for not-yet-built modules
 ```
 
 Each view module exports `render(ctx)` (returns a DOM node) and `init(ctx)`
 (wires up event listeners after the node is in the document) - follow that
 pattern for every new module.
-
-## Next build step

@@ -25,7 +25,7 @@ function versionTrackerPlugin() {
     name: "version-tracker",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url === "/version.json") {
+        if (req.url?.split("?", 1)[0] === "/version.json") {
           res.setHeader("Content-Type", "application/json");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
           res.end(
@@ -71,21 +71,6 @@ function versionTrackerPlugin() {
         );
         writeFileSync(swDistPath, swContent, "utf8");
       }
-      // Also ensure public/version.json is synced on disk
-      const publicVersionPath = resolve(root, "public/version.json");
-      writeFileSync(
-        publicVersionPath,
-        JSON.stringify(
-          {
-            version: appVersion,
-            buildId,
-            builtAt: buildTime,
-          },
-          null,
-          2
-        ),
-        "utf8"
-      );
     },
   };
 }

@@ -2,6 +2,8 @@
 
 Pushing this branch runs review checks. Netlify and Firestore deploy separately. Coordinate the cutover before reopening the application. The migration needs an operator with Firestore access. Use the existing service account configuration through a protected environment, and keep its contents out of terminal output and source control.
 
+Set the same `STEP_UP_TOKEN_SECRET` for Netlify Functions and Edge Functions so password-change alerts can generate valid emergency freeze links.
+
 1. Rehearse the cutover on an isolated Firebase project with representative legacy data. Confirm that the Admin SDK project, frontend Firebase configuration, edge project, and Firebase email action templates all target the intended environment. Confirm the results portal has its Turnstile secret. Capture a restorable Firestore backup and retain authentication, Netlify, and messaging-provider logs.
 2. During the production cutover, pause traffic to the old handlers and temporarily deny direct client Firestore access. A maintenance banner alone leaves direct Firestore clients operational. Keep an independently authenticated Firebase operator available for the first administrator device.
 3. Run `node scripts/migrate-security-data.mjs` for counts, then `node scripts/migrate-security-data.mjs --apply`. Each source document and its private settings migrate in one transaction. Rerun the dry run and confirm the counts are empty. Legacy ownership requests must be reissued. Legacy backup codes are invalidated. Existing authenticator seeds move into private storage pending rotation.
