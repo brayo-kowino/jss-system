@@ -51,7 +51,7 @@ export async function getAttendanceForClassDate(grade, stream, date) {
  * Upserts the whole day's roster for a class in one write. `records` is a
  * plain object of { studentId: status }.
  */
-export async function saveAttendance(userId, { grade, stream, date, academicYear, term, records }) {
+export async function saveAttendance(userId, { grade, stream, date, academicYear, term, records, teacherId = null, assignmentSubject = "" }) {
   const schoolId = getCurrentSchoolId();
   const id = attendanceId(schoolId, grade, stream, date);
   await setDoc(
@@ -64,6 +64,8 @@ export async function saveAttendance(userId, { grade, stream, date, academicYear
       academicYear: academicYear || "",
       term: term || "",
       records,
+      teacherId,
+      assignmentSubject,
       markedBy: userId,
       markedAt: serverTimestamp(),
     },

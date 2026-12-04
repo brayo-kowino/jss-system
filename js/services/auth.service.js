@@ -144,6 +144,8 @@ function watchCurrentUser(uid, onChange) {
           onChange(null);
           return;
         }
+        if (currentProfile?.role !== data.role || currentProfile?.schoolId !== data.schoolId ||
+            currentProfile?.securityGeneration !== data.securityGeneration || currentProfile?.twoFactorEnabled !== data.twoFactorEnabled) clearReadCache();
         currentProfile = { uid, ...data };
       }
       onChange(currentProfile);
@@ -154,7 +156,6 @@ function watchCurrentUser(uid, onChange) {
 
 function watchCurrentSchool(schoolId, onChange) {
   unsubscribeSchoolListener?.();
-  let firstFire = true;
   let prevLockState = null;
 
   const getLockState = (data) => {
@@ -174,27 +175,51 @@ function watchCurrentSchool(schoolId, onChange) {
     prevLockState = getLockState(currentSchool);
   }
 
-  unsubscribeSchoolListener = onSnapshot(
+  let expiryTimer;
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
+    const school = currentSchool;
+    if (!school || !["active", "trial"].includes(school.subscriptionStatus)) return;
+    const expiry = school.subscriptionStatus === "trial" ? school.trialExpiresAt : school.subscriptionExpiresAt;
+    const remaining = (expiry?.toMillis?.() ?? Date.parse(expiry)) - Date.now();
+    if (!(remaining > 0)) return;
+    expiryTimer = setTimeout(() => {
+      if (remaining > 2147483647) scheduleExpiry();
+      else { clearReadCache(); onChange(); }
+    }, Math.min(remaining, 2147483647));
+  }
+  scheduleExpiry();
+  const stopWatching = onSnapshot(
     doc(db, "schools", schoolId),
     (snap) => {
       if (snap.exists()) {
         const newData = snap.data();
         currentSchool = { id: schoolId, ...newData };
 
+        scheduleExpiry();
         const newLockState = getLockState(newData);
-        if (!firstFire && newLockState !== prevLockState) {
+        if (newLockState !== prevLockState) {
+          clearReadCache();
           prevLockState = newLockState;
           onChange();
         } else {
           prevLockState = newLockState;
         }
-      } else if (!firstFire) {
+      } else {
+        currentSchool = null;
+        clearReadCache();
         onChange();
       }
-      firstFire = false;
     },
-    () => {} // best-effort - a real problem here still surfaces normally on next navigation/read
+    error => {
+      if (error.code === "permission-denied" || error.code === "unauthenticated") {
+        currentSchool = null;
+        clearReadCache();
+        onChange();
+      }
+    }
   );
+  unsubscribeSchoolListener = () => { clearTimeout(expiryTimer); stopWatching(); };
 }
 
 export function onAuthChange(callback) {

@@ -319,7 +319,7 @@ export function openShareTimetableModal({
     pinCheck,
     el("div", {}, [
       el("strong", {}, "Require a 4-digit PIN code to view (Optional)"),
-      el("div", { class: "text-muted text-xs", style: "margin-top:2px;" }, "Recommended if faculty contact numbers or internal teacher notes are displayed."),
+      el("div", { class: "text-muted text-xs", style: "margin-top:2px;" }, "Links expire after 30 days. Share the PIN separately."),
     ]),
   ]);
   pinWrap.append(pinLabel, pinInput);
@@ -336,8 +336,8 @@ export function openShareTimetableModal({
 
     try {
       const pinValue = pinCheck.checked ? pinInput.value.trim() : null;
-      if (pinCheck.checked && (!pinValue || pinValue.length < 3)) {
-        toast("Please enter a PIN with at least 3 digits.", "error");
+      if (pinCheck.checked && !/^\d{4}$/.test(pinValue)) {
+        toast("Enter a four-digit PIN.", "error");
         if (restore) restore();
         return;
       }

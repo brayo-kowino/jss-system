@@ -33,6 +33,7 @@ const STATUS_ICONS = {
 
 let classes = [];
 let settings = null;
+let registerTeacher = null;
 let allowedClassKeys = null; // null = unrestricted
 let selection = { classKey: "", date: "" };
 let roster = [];
@@ -58,6 +59,7 @@ export async function render({ profile, params = {} }) {
   [classes, settings] = await Promise.all([listClasses(), getSchoolSettings()]);
   const today = todayStr();
 
+  registerTeacher = null;
   allowedClassKeys = null;
   if (!CAN_MARK_ANY_CLASS.includes(profile.role)) {
     let teacher = null;
@@ -73,6 +75,7 @@ export async function render({ profile, params = {} }) {
         console.warn("attendance: getTeacherByEmail failed:", err);
       }
     }
+    registerTeacher = teacher;
     if (profile.role === "class_teacher" && teacher?.homeroom) {
       allowedClassKeys = new Set([teacher.homeroom]);
     } else {
@@ -493,6 +496,8 @@ async function handleSave(profile, container, button) {
   const restore = busyButton(button, "Saving…");
   try {
     await saveAttendance(profile.uid, {
+      teacherId: registerTeacher?.id || null,
+      assignmentSubject: registerTeacher?.teachingAssignments?.find(a => a.grade === grade && (a.stream || "") === stream)?.subjectCode || "",
       grade,
       stream,
       date: selection.date,

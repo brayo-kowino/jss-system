@@ -10,7 +10,7 @@ import {
   getFsDoc,
   patchFsDoc,
   addFsDoc,
-  deleteFsDoc,
+  commitFsDocs,
   listFsDocs,
   runFsQuery,
   verifyFirebaseIdToken,
@@ -95,7 +95,7 @@ export default async (request: Request, context: Context) => {
   let targetUid = String(body.uid || "").trim();
   const schoolId = String(body.schoolId || "").trim();
 
-  if ([targetUid, schoolId].some(id => id && !/^[\\w-]{1,128}$/.test(id))) return jsonResponse({ error: "Invalid identifier." }, 400);
+  if ([targetUid, schoolId].some(id => id && !/^[\w-]{1,128}$/.test(id))) return jsonResponse({ error: "Invalid identifier." }, 400);
 
   // If uid not provided but schoolId is, find the admin user of this school
   let school: Record<string, any> | null = null;
@@ -214,129 +214,41 @@ export default async (request: Request, context: Context) => {
     }
   }
 
-  // Action 3: Wipe Security (Clear 2FA, trusted devices, and pending transfer)
-  if (action === "wipe_security") {
-    await deleteFsDoc(accessToken, "users/" + targetUid + "/security_private/factor");
-    try {
-      // 1. Delete all trusted devices
-      const devices = await listFsDocs(accessToken, `users/${targetUid}/trusted_devices`);
-      for (const d of devices) {
-        await deleteFsDoc(accessToken, `users/${targetUid}/trusted_devices/${d.id}`);
-      }
-
-      // 2. Clear 2FA
-      await patchFsDoc(accessToken, `users/${targetUid}`, {
-        twoFactorEnabled: false,
-        securityGeneration: Date.now(),
-        twoFactorEnabledAt: null,
-        updatedAt: new Date(),
-      });
-
-      // 3. Clear pending ownership transfer on school
-      const resolvedSchoolId = targetUser.schoolId || schoolId;
-      if (resolvedSchoolId) {
-        await patchFsDoc(accessToken, `schools/${resolvedSchoolId}`, {
-          pendingTransfer: null,
-          updatedAt: new Date(),
-        });
-      }
-
-      // 4. Invalidate sessions
-      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          localId: targetUid,
-          validSince: String(Math.floor(Date.now() / 1000)),
-        }),
-      });
-
-      await addFsDoc(accessToken, "audit_logs", {
-        userId: callerUid,
-        action: "wipe_user_security_credentials",
-        entity: "users",
-        entityId: targetUid,
-        timestamp: new Date(),
-        details: { targetEmail: targetUser.email, clearedDevices: devices.length },
-      });
-
-      return jsonResponse({ success: true, clearedDevicesCount: devices.length }, 200);
-    } catch (err: any) {
-      console.error("account-recovery: wipe security failed", err);
-      return jsonResponse({ error: err.message || "Failed to wipe security setup." }, 500);
-    }
-  }
-
-  // Action 4: Issue Secure Temporary Password & Restore Access
-  if (action === "issue_temp_credentials") {
-    await deleteFsDoc(accessToken, "users/" + targetUid + "/security_private/factor");
-    const tempPassword = generateSecurePassword(14);
+  if (action === "wipe_security" || action === "issue_temp_credentials") {
     const now = new Date();
-
+    const tempPassword = action === "issue_temp_credentials" ? generateSecurePassword() : null;
     try {
-      // 1. Update Firebase Auth password and revoke all existing sessions
-      const authRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          localId: targetUid,
-          password: tempPassword,
-          validSince: String(Math.floor(Date.now() / 1000)),
-          returnSecureToken: false,
-        }),
+      const base = "users/" + targetUid;
+      const devices = await listFsDocs(accessToken, base + "/trusted_devices");
+      const factor = await getFsDoc(accessToken, base + "/security_private/factor");
+      const ownerSchool = targetUser.schoolId ? await getFsDoc(accessToken, "schools/" + targetUser.schoolId) : null;
+      const writes: Parameters<typeof commitFsDocs>[1] = [
+        { path: base, currentDocument: { updateTime: targetUser._updateTime }, fields: {
+          twoFactorEnabled: false, twoFactorEnabledAt: null, securityGeneration: (targetUser.securityGeneration || 0) + 1, devicesRevokedAtMs: now.getTime(), updatedAt: now,
+          ...(tempPassword && { status: "active", mustChangePassword: true, freezeReason: null, frozenAt: null }),
+        } },
+        { path: "audit_logs/" + crypto.randomUUID(), currentDocument: { exists: false }, fields: {
+          userId: callerUid, action: tempPassword ? "issue_recovery_temp_password" : "wipe_user_security_credentials",
+          schoolId: null, entity: "users", entityId: targetUid, timestamp: now, details: { clearedDevices: devices.length },
+        } },
+      ];
+      for (const device of devices) writes.push({ path: base + "/trusted_devices/" + device.id, delete: true, currentDocument: { updateTime: device._updateTime } });
+      if (factor) writes.push({ path: base + "/security_private/factor", delete: true, currentDocument: { updateTime: factor._updateTime } });
+      if (ownerSchool?.pendingTransfer) writes.push({ path: "schools/" + targetUser.schoolId,
+        fields: { pendingTransfer: null, updatedAt: now }, currentDocument: { updateTime: ownerSchool._updateTime } });
+
+      const authResult = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
+        method: "POST", headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ localId: targetUid, validSince: String(Math.floor(now.getTime() / 1000)),
+          ...(tempPassword && { password: tempPassword, returnSecureToken: false }) }),
       });
-
-      if (!authRes.ok) {
-        const errData = await authRes.json();
-        throw new Error(errData?.error?.message || "Failed to update auth password.");
-      }
-
-      // 2. Wipe trusted devices & 2FA
-      const devices = await listFsDocs(accessToken, `users/${targetUid}/trusted_devices`);
-      for (const d of devices) {
-        await deleteFsDoc(accessToken, `users/${targetUid}/trusted_devices/${d.id}`);
-      }
-
-      // 3. Mark user mustChangePassword, active, and clean 2FA
-      await patchFsDoc(accessToken, `users/${targetUid}`, {
-        status: "active",
-        mustChangePassword: true,
-        twoFactorEnabled: false,
-        securityGeneration: Date.now(),
-        twoFactorEnabledAt: null,
-        freezeReason: null,
-        frozenAt: null,
-        updatedAt: now,
-      });
-
-      // 4. Clear pending ownership transfer
-      const resolvedSchoolId = targetUser.schoolId || schoolId;
-      if (resolvedSchoolId) {
-        await patchFsDoc(accessToken, `schools/${resolvedSchoolId}`, {
-          pendingTransfer: null,
-          updatedAt: now,
-        });
-      }
-
-      // 5. Audit log
-      await addFsDoc(accessToken, "audit_logs", {
-        userId: callerUid,
-        action: "issue_recovery_temp_password",
-        entity: "users",
-        entityId: targetUid,
-        timestamp: now,
-        details: { targetEmail: targetUser.email },
-      });
-
-      return jsonResponse({
-        success: true,
-        tempPassword,
-        email: targetUser.email,
-        fullName: targetUser.fullName,
-      }, 200);
-    } catch (err: any) {
-      console.error("account-recovery: issue temp credentials failed", err);
-      return jsonResponse({ error: err.message || "Failed to issue temporary credentials." }, 500);
+      if (!authResult.ok) return jsonResponse({ error: "Firebase Auth declined the recovery request." }, 502);
+      if (!await commitFsDocs(accessToken, writes)) return jsonResponse({ error: "Account changed during recovery. Refresh and retry to finish." }, 409);
+      return jsonResponse(tempPassword ? { success: true, tempPassword, email: targetUser.email, fullName: targetUser.fullName }
+        : { success: true, clearedDevicesCount: devices.length }, 200);
+    } catch (error) {
+      console.error("Account recovery incomplete", error instanceof Error ? error.name : "unknown");
+      return jsonResponse({ error: "Recovery incomplete. Refresh the account details and retry." }, 503);
     }
   }
 

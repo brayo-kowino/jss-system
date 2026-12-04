@@ -1,32 +1,19 @@
-// ==========================================================================
-// Lightweight session-level read cache.
-//
-// getDocs()/getDoc() (used throughout js/services) hit the server first
-// whenever the device is online, even with Firestore's persistentLocalCache
-// enabled in firebase-config.js - the local cache is only populated as a
-// side effect, it doesn't get consulted first or refresh itself in the
-// background. This module sits in front of specific service functions to
-// avoid re-issuing the same query on every view render for data that
-// rarely changes within a session (school settings, classes/subjects,
-// teacher roster, assessments, etc).
-//
-// Not a replacement for Firestore's own offline cache - just cuts down how
-// often we ask the server for something we already asked for moments ago.
-// Cleared entirely on logout (see auth.service.js) and per-key on write via
-// invalidate()/invalidatePrefix(), so nobody is ever shown data that's
-// known to be out of date.
-// ==========================================================================
-
 import { toast } from "../utils.js";
 
 let session = 0;
 const store = new Map(); // key -> { data, expiresAt }
 
+function connectivityFailure(error) {
+  if (["permission-denied", "unauthenticated"].includes(error?.code)) return false;
+  return ["unavailable", "deadline-exceeded"].includes(error?.code)
+    || (!error?.code && typeof navigator !== "undefined" && !navigator.onLine);
+}
+
 /**
  * Returns the cached value for `key` if it hasn't expired yet; otherwise
  * calls `fetchFn`, caches the result for `ttlMs`, and returns it.
  * If fetchFn fails (or returns empty while offline), falls back to the
- * persisted lastKnown entry from localStorage so the app functions offline.
+ * last successful value in this session when the network is unavailable.
  */
 export async function cached(key, ttlMs, fetchFn) {
   const owner = session;
@@ -60,11 +47,12 @@ export async function cached(key, ttlMs, fetchFn) {
     }
     return data;
   } catch (err) {
-    if (owner === session && err.code !== "permission-denied" && lastKnown.has(key)) {
+    if (owner === session && connectivityFailure(err) && lastKnown.has(key)) {
       const fallback = lastKnown.get(key);
       store.set(key, { data: fallback, expiresAt: Date.now() + ttlMs });
       return fallback;
     }
+    if (owner === session && !connectivityFailure(err)) invalidate(key);
     if (err.message === "offline_no_cache" || (typeof navigator !== "undefined" && !navigator.onLine)) {
       toast("We genuinely need an internet connection for this.", "error");
       throw new Error("We genuinely need an internet connection to load this data.");
@@ -105,6 +93,11 @@ export async function cachedWithFallback(key, fetchFn, fallback, timeoutMs = 400
     lastKnown.set(key, data);
     return { value: data, stale: false };
   } catch (err) {
+    if (owner !== session) return { value: fallback, stale: true };
+    if (!connectivityFailure(err)) {
+      invalidate(key);
+      throw err;
+    }
     if (lastKnown.has(key)) return { value: lastKnown.get(key), stale: true };
     return { value: fallback, stale: false };
   }
@@ -113,12 +106,13 @@ export async function cachedWithFallback(key, fetchFn, fallback, timeoutMs = 400
 /** Drop one cached entry (call after any write that changes it). */
 export function invalidate(key) {
   store.delete(key);
+  lastKnown.delete(key);
 }
 
 /** Drop every cached entry whose key starts with `prefix`. */
 export function invalidatePrefix(prefix) {
-  for (const key of store.keys()) {
-    if (key.startsWith(prefix)) store.delete(key);
+  for (const key of new Set([...store.keys(), ...lastKnown.keys()])) {
+    if (key.startsWith(prefix)) invalidate(key);
   }
 }
 

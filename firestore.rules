@@ -109,8 +109,25 @@ service cloud.firestore {
 
     // Marking attendance - class_teacher for their own class, admin/
     // principal for any class.
+    function premiumModules() {
+      let school = get(/databases/$(database)/documents/schools/$(mySchoolId())).data;
+      return school.subscriptionStatus == 'trial' || school.get('subscriptionPlan', '') in ['growth', 'district'];
+    }
+
+    function assignedAttendance(day) {
+      let teacher = get(/databases/$(database)/documents/teachers/$(day.teacherId)).data;
+      let linked = teacher.get('userId', '') == request.auth.uid
+        || (teacher.get('userId', '') in ['', null] && teacher.email != '' && teacher.email == myProfile().email);
+      let cohort = day.grade + '|' + day.stream;
+      return linked && teacher.schoolId == mySchoolId() && teacher.get('status', 'active') == 'active'
+        && (teacher.get('homeroom', '') != '' ? teacher.homeroom == cohort
+          : {'grade': day.grade, 'stream': day.stream, 'subjectCode': day.assignmentSubject}
+            in teacher.get('teachingAssignments', []));
+    }
+
     function canMarkAttendance() {
-      return inRoles(['admin', 'principal', 'class_teacher']);
+      return premiumModules() && (inRoles(['admin', 'principal'])
+        || (myRole() == 'class_teacher' && assignedAttendance(request.resource.data)));
     }
 
     // Fee structures + payments - admin, bursar only.
@@ -188,19 +205,19 @@ service cloud.firestore {
         request.auth.uid == uid ||
         (isFullyVerified() && (
           isSuperAdmin() ||
-          ((isAdmin() || isPrincipal()) && (resource == null || resource.data.schoolId == mySchoolId()))
+          ((isAdmin() || isPrincipal()) && operationalSchool() && (resource == null || resource.data.schoolId == mySchoolId()))
         ))
       );
       allow create: if !uid.matches('invite-.*')
-        && !request.resource.data.keys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && isFullyVerified() && (
+        && !request.resource.data.keys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'devicesRevokedAtMs', 'twoFactorEnabled']) && isFullyVerified() && (
         isSuperAdmin()
-        || (isAdmin() && request.resource.data.schoolId == mySchoolId() && request.resource.data.role != 'super_admin')
-        || (isPrincipal() && request.resource.data.schoolId == mySchoolId()
+        || (isAdmin() && operationalSchool() && request.resource.data.schoolId == mySchoolId() && request.resource.data.role != 'super_admin')
+        || (isPrincipal() && operationalSchool() && request.resource.data.schoolId == mySchoolId()
             && request.resource.data.role in ['class_teacher', 'subject_teacher'])
       );
-      allow update: if (isFullyVerified() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'twoFactorEnabled']) && (
+      allow update: if (isFullyVerified() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['twoFactorSecret', 'twoFactorBackupCodes', 'securityGeneration', 'devicesRevokedAtMs', 'twoFactorEnabled']) && (
             isSuperAdmin()
-            || (isAdmin() && resource.data.schoolId == mySchoolId()
+            || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId()
                 && resource.data.role != 'super_admin'
                 && request.resource.data.role != 'super_admin'
                 && request.resource.data.schoolId == mySchoolId())
@@ -219,7 +236,7 @@ service cloud.firestore {
             // touchesSubscriptionFields() below for schools/{id}.
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt']));
       allow delete: if isFullyVerified()
-        && (isSuperAdmin() || (isAdmin() && resource.data.schoolId == mySchoolId() && resource.data.role != 'super_admin'));
+        && (isSuperAdmin() || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId() && resource.data.role != 'super_admin'));
     }
 
     // Trusted devices for admin account protection. Each admin's browser
@@ -261,14 +278,8 @@ service cloud.firestore {
       // fingerprint, etc.) can be touched this way.
       allow update: if isSignedIn() && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt']);
-      allow delete: if isFullyVerified() && (
-        request.auth.uid == uid ||
-        (isFullyVerified() && (
-          isSuperAdmin() ||
-          (isAdmin() && exists(/databases/$(database)/documents/users/$(uid)) &&
-           get(/databases/$(database)/documents/users/$(uid)).data.schoolId == mySchoolId())
-        ))
-      );
+      allow delete: if false; // Server also invalidates issued sessions.
+
     }
 
     // Login approval requests for admin accounts. Created when an admin
@@ -327,7 +338,7 @@ service cloud.firestore {
       // desync `status` from the subscriptionActiveUntil claim, so it's
       // gone: every actor, super_admin included, goes through
       // touchesSubscriptionFields() here.
-      allow update: if (isSuperAdmin() || (isAdmin() && schoolId == mySchoolId()))
+      allow update: if (isSuperAdmin() || (isAdmin() && schoolId == mySchoolId() && operationalSchool()))
         && isFullyVerified() && safeSchoolFields() && !touchesSubscriptionFields()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['canComputeOrGenerate', 'amountOwed'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pendingTransfer'])
@@ -467,8 +478,11 @@ service cloud.firestore {
     // edit controls to.
     match /students/{docId} {
       allow read: if isStaff() && ownsExisting();
-      allow create: if canManageStudents() && ownsIncoming();
-      allow update: if canManageStudents() && ownsBoth();
+      allow create: if canManageStudents() && ownsIncoming()
+        && (request.resource.data.get('photoUrl', '') in [null, ''] || premiumModules());
+      allow update: if canManageStudents() && ownsBoth()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['photoUrl'])
+          || request.resource.data.get('photoUrl', '') in [null, ''] || premiumModules());
       allow delete: if false; // app never deletes students, only archives/transfers via update
     }
 
@@ -489,7 +503,7 @@ service cloud.firestore {
     // (linkStudentToParent/unlinkStudentFromParent) as part of that same
     // save. Read stays staff-wide (report cards, contact lookups, etc).
     match /parents/{docId} {
-      allow read: if isStaff() && ownsExisting();
+      allow read: if canManageStudents() && ownsExisting();
       allow create: if canManageStudents() && ownsIncoming();
       allow update: if canManageStudents() && ownsBoth();
       allow delete: if canManageStudents() && ownsExisting();
@@ -577,8 +591,8 @@ service cloud.firestore {
     }
     // Shared Timetables - unguessable shareId token allows direct single-doc get only; no public listing or scraping
     match /shared_timetables/{docId} {
-      allow get: if true;
-      allow list: if isStaff() && ownsExisting();
+      // Public viewing goes through the PIN-checked, field-filtered handler.
+      allow get, list: if false;
       allow create: if isStaff() && ownsIncoming();
       allow update: if canManageAcademicStructure() && ownsBoth();
       allow delete: if canManageAcademicStructure() && ownsExisting();
@@ -642,9 +656,9 @@ service cloud.firestore {
     // group as computing results in the first place, since releasing is
     // the natural next step after Save Results.
     match /result_releases/{docId} {
-      allow read: if isStaff() && ownsExisting();
-      allow create: if canComputeResults() && ownsIncoming();
-      allow update: if canComputeResults() && ownsBoth();
+      allow read: if premiumModules() && isStaff() && ownsExisting();
+      allow create: if premiumModules() && canComputeResults() && ownsIncoming();
+      allow update: if premiumModules() && canComputeResults() && ownsBoth();
       allow delete: if false;
     }
 
@@ -670,9 +684,10 @@ service cloud.firestore {
     // limited to class_teacher (their own class, enforced client-side by
     // which roster they're shown) and admin/principal (any class).
     match /attendance/{docId} {
-      allow read: if isStaff() && ownsExisting();
+      allow read: if premiumModules() && isStaff() && ownsExisting();
       allow create: if canMarkAttendance() && ownsIncoming();
-      allow update: if canMarkAttendance() && ownsBoth();
+      allow update: if canMarkAttendance() && ownsBoth()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['grade', 'stream', 'date']);
       allow delete: if false;
     }
 
@@ -701,7 +716,7 @@ service cloud.firestore {
     // (the app never edits or deletes a recorded payment - corrections go
     // in as a new entry), admin/bursar only.
     match /fee_payments/{docId} {
-      allow read: if isStaff() && ownsExisting();
+      allow read: if canManageFees() && ownsExisting();
       allow create: if canManageFees() && ownsIncoming();
       allow update, delete: if false;
     }

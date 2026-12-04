@@ -9,6 +9,12 @@ import "./services/install-prompt.js";
 // Installed first, before anything else - so a failure in auth, the router,
 // or Firebase itself still gets caught and shown nicely instead of leaving
 // a blank/frozen splash screen.
+// Remove timetable snapshots left on this browser by older releases.
+try {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith("eeskia_shared_tt_")) localStorage.removeItem(key);
+  }
+} catch {}
 initErrorHandling();
 initTheme();
 

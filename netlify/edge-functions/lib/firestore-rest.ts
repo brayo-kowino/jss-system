@@ -402,11 +402,16 @@ type CommitDocument = {
   path: string;
   fields: Record<string, any>;
   currentDocument: { updateTime: string } | { exists: boolean };
-};
+} | { path: string; delete: true; currentDocument?: { updateTime: string } };
 
 /** Returns false on a precondition conflict. Firestore applies all writes together. */
 export async function commitFsDocs(token: string, documents: CommitDocument[]): Promise<boolean> {
-  const writes = documents.map(({ path, fields, currentDocument }) => {
+  const writes = documents.map(document => {
+    if ("delete" in document) return {
+      delete: 'projects/' + PROJECT_ID + '/databases/(default)/documents/' + document.path,
+      currentDocument: document.currentDocument,
+    };
+    const { path, fields, currentDocument } = document;
     if ("updateTime" in currentDocument && !currentDocument.updateTime) throw new Error("Firestore document has no update time");
     return {
       update: {

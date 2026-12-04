@@ -1,3 +1,4 @@
+import { canReadReceipts } from "../js/services/school-permissions.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { collection, getCountFromServer, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "../js/firebase-config.js";
@@ -111,18 +112,19 @@ export async function render({ profile }) {
   const settings = await getSchoolSettings();
   currentSettings = settings;
   activeProfile = profile;
+  const showRevenue = canReadReceipts(profile.role);
   const roster = listStudents();
 
   const [teachersResult, attendanceStat, feesCollectedResult, assessments, allStudents, studentsWithBalancesResult, monthlyRevenueResult, classesList] = await Promise.all([
     safeCount("teachers"),
     getTodayAttendanceStat(),
-    getTermCollectionTotal(settings.currentAcademicYear, settings.currentTerm),
+    showRevenue ? getTermCollectionTotal(settings.currentAcademicYear, settings.currentTerm) : { value: null, stale: false },
     listAssessments(),
     roster,
     getStudentsWithBalancesCount(settings.currentAcademicYear, settings.currentTerm, roster),
     // 6 bounded server-side sum aggregates, one per month - no payment docs
     // are downloaded to build the revenue trend chart.
-    getMonthlyRevenueTrend(6),
+    showRevenue ? getMonthlyRevenueTrend(6) : { months: [], stale: false },
     listClasses().catch(() => []),
   ]);
 
@@ -455,6 +457,7 @@ export async function render({ profile }) {
   ];
 
   for (const kpi of kpis) {
+    if (kpi.currency && !showRevenue) continue;
     const valueSpan = el("span", { class: "md3-kpi-chip__value numeric" }, kpi.displayValue);
     if (kpi.rawNumber !== undefined) {
       animateNumber(valueSpan, kpi.rawNumber, { decimals: kpi.decimals || 0 });
@@ -877,7 +880,7 @@ export async function render({ profile }) {
     }
 
     const chartCard = el("div", { class: "md3-card" }, chartCardContent);
-    rightCol.append(chartCard);
+    if (showRevenue) rightCol.append(chartCard);
 
     mainGrid.append(leftCol, centerCol, rightCol);
     wrap.append(mainGrid);

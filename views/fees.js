@@ -1,3 +1,4 @@
+import { canReadReceipts } from "../js/services/school-permissions.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
@@ -943,6 +944,7 @@ function renderPaymentMethodBadge(method) {
 
 async function renderPaymentsHistory(container, profile, receiptMount, request) {
   container.innerHTML = "";
+  if (!canReadReceipts(profile.role)) return;
   const { grade, stream, academicYear, term } = selection;
   const payments = await listPaymentsForClassPeriod(grade, stream, academicYear, term);
   if (request !== feeRequest) return;

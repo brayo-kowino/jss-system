@@ -35,7 +35,7 @@ export default async function handler(req) {
     if (!token) throw failure(401, "Sign in again.");
     const body = await req.json().catch(() => { throw failure(400, "Malformed request."); });
     const action = id(body.action);
-    if (!["device-register", "login-approval-request", "login-approval-approve", "login-approval-redeem",
+    if (!["device-remove", "device-reset", "device-register", "login-approval-request", "login-approval-approve", "login-approval-redeem",
       "two-factor-enable", "two-factor-verify", "two-factor-disable"].includes(action)) throw failure(400, "Unknown security operation.");
     const uid = token.uid;
     const user = db.collection("users").doc(uid);
@@ -62,6 +62,22 @@ export default async function handler(req) {
       const audit = (action, entityId) => tx.create(db.collection("audit_logs").doc(), {
         action, entityId, entity: "account_security", userId: uid, schoolId: profile.schoolId || null, timestamp: FieldValue.serverTimestamp()
       });
+
+      if (action === "device-remove" || action === "device-reset") {
+        if (!protectedRole || !fullyVerified) throw failure(403, "Verify this session before removing devices.");
+        const roster = await tx.get(devices);
+        const target = action === "device-remove" ? id(body.deviceId) : null;
+        const removed = roster.docs.filter(ref => !target || ref.id === target);
+        if (!removed.length) return { removed: 0 };
+        for (const entry of removed) tx.delete(entry.ref);
+        tx.update(user, { securityGeneration: generation + 1, devicesRevokedAtMs: now });
+        audit(action, target || uid);
+        // Keep the current verified session only if its device remains registered.
+        const proof = digest(String(body.deviceProof || ""));
+        const retained = roster.docs.some(ref => target && ref.id !== target && ref.data().proofHash === proof);
+        return retained ? { removed: removed.length, claims: { ...claims, securityGeneration: generation + 1 } }
+          : { removed: removed.length };
+      }
 
       if (isFactorAction) {
         if (!deviceVerified) throw failure(403, "Verify this device first.");
@@ -93,6 +109,9 @@ export default async function handler(req) {
         return { valid: true, stepUpToken: claims.sessionId, claims: { ...claims, twoFactorVerifiedUntilMs: now + 12 * 60 * MINUTE, factorAt: now } };
       }
 
+      if (!prior && (profile.devicesRevokedAtMs || 0) >= token.auth_time * 1000) {
+        throw failure(403, "Devices changed. Sign in again to continue.");
+      }
       const fp = id(body.approverFingerprint || body.fingerprint);
       if (!/^[0-9a-f]{64}$/.test(body.deviceProof || "")) throw failure(400, "Device proof required.");
       const proofHash = digest(body.deviceProof);
@@ -103,8 +122,8 @@ export default async function handler(req) {
       if (action === "login-approval-request") {
         const ref = approvals.doc(digest(JSON.stringify([fp, proofHash, token.auth_time])));
         const pending = (await tx.get(ref)).data();
-        if (!pending || pending.expiresAt <= now || pending.status === "denied" || pending.redeemedAt) {
-          tx.set(ref, { ...metadata, deviceFingerprint: fp, proofHash, signInAt: token.auth_time, status: "pending", expiresAt: now + 15 * MINUTE,
+        if (!pending || pending.expiresAt <= now || pending.status === "denied" || (pending.securityGeneration || 0) !== generation || pending.redeemedAt) {
+          tx.set(ref, { ...metadata, deviceFingerprint: fp, proofHash, signInAt: token.auth_time, securityGeneration: generation, status: "pending", expiresAt: now + 15 * MINUTE,
             requestedAt: FieldValue.serverTimestamp(), resolvedAt: null, resolvedBy: null });
         }
         return { id: ref.id };
@@ -113,18 +132,18 @@ export default async function handler(req) {
         if (!fullyVerified || existing?.proofHash !== proofHash || (profile.twoFactorEnabled && claims.factorAt < now - 5 * MINUTE)) throw failure(403, "Verify the approving device and authenticator.");
         const ref = approvals.doc(id(body.approvalId));
         const pending = (await tx.get(ref)).data();
-        if (pending?.status !== "pending" || !(pending.expiresAt > now) || !["approved", "denied"].includes(body.decision)) throw failure(409, "Approval unavailable.");
+        if (pending?.status !== "pending" || (pending.securityGeneration || 0) !== generation || !(pending.expiresAt > now) || !["approved", "denied"].includes(body.decision)) throw failure(409, "Approval unavailable.");
         tx.update(ref, { status: body.decision, resolvedAt: FieldValue.serverTimestamp(), resolvedBy: uid });
         audit("login_" + body.decision, ref.id);
         return { status: body.decision };
       }
-      if (!["device-register", "login-approval-redeem"].includes(action)) throw failure(400, "Unknown security operation.");
+      if (!["device-remove", "device-reset", "device-register", "login-approval-redeem"].includes(action)) throw failure(400, "Unknown security operation.");
       const roster = await tx.get(devices.limit(6));
       if (!existing && roster.size >= 5) throw failure(403, "Trusted device limit reached.");
       if (action === "login-approval-redeem") {
         const ref = approvals.doc(id(body.approvalId));
         const approved = (await tx.get(ref)).data();
-        if (approved?.status !== "approved" || !(approved.expiresAt > now) || approved.signInAt !== token.auth_time || approved.proofHash !== proofHash || approved.deviceFingerprint !== fp || approved.redeemedAt) throw failure(403, "Approval expired or unavailable.");
+        if (approved?.status !== "approved" || (approved.securityGeneration || 0) !== generation || !(approved.expiresAt > now) || approved.signInAt !== token.auth_time || approved.proofHash !== proofHash || approved.deviceFingerprint !== fp || approved.redeemedAt) throw failure(403, "Approval expired or unavailable.");
         tx.update(ref, { redeemedAt: FieldValue.serverTimestamp() });
       } else if (existing?.proofHash !== proofHash) {
         const policyRef = profile.role === "super_admin" ? db.doc("platform_settings/security") : db.collection("schools").doc(id(profile.schoolId));

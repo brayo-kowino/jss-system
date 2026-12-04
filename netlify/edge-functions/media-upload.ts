@@ -128,7 +128,8 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Your account is suspended." }, 403);
   }
 
-  if (caller.role !== "super_admin" && (!caller.schoolId || !activeSubscription(await getFsDoc(accessToken, "schools/" + encodeURIComponent(caller.schoolId))))) {
+  const school = caller.schoolId ? await getFsDoc(accessToken, "schools/" + encodeURIComponent(caller.schoolId)) : null;
+  if (caller.role !== "super_admin" && !activeSubscription(school)) {
     return jsonResponse({ error: "Subscription unavailable." }, 403);
   }
   let incomingForm: FormData;
@@ -150,6 +151,23 @@ export default async (request: Request, context: Context) => {
   }
 
   const folder = sanitizeFolder(incomingForm.get("folder") as string | null);
+  const parts = folder.split("/");
+  if (parts[0] !== "schools" || !parts[1] || (caller.role !== "super_admin" && parts[1] !== caller.schoolId)) {
+    return jsonResponse({ error: "Invalid school upload destination." }, 403);
+  }
+  const isPhoto = parts[2] === "students" && parts.length === 4 && !!parts[3];
+  const roles = isPhoto ? ["admin", "principal", "deputy_principal", "class_teacher", "registrar"]
+    : parts[2] === "logo" && parts.length === 3 ? ["admin"]
+    : parts[2] === "newsletters" && parts.length === 3 ? ["admin", "principal", "deputy_principal", "academic_master", "class_teacher", "registrar", "bursar"] : [];
+  if (!roles.length || (caller.role !== "super_admin" && !roles.includes(caller.role))) {
+    return jsonResponse({ error: "Upload unavailable for this account." }, 403);
+  }
+  if (isPhoto) {
+    const targetSchool = caller.schoolId === parts[1] ? school : await getFsDoc(accessToken, "schools/" + parts[1]);
+    if (!activeSubscription(targetSchool) || !(targetSchool?.subscriptionStatus === "trial" || ["growth", "district"].includes(targetSchool?.subscriptionPlan))) {
+      return jsonResponse({ error: "This plan does not include student photos." }, 403);
+    }
+  }
   const timestamp = Math.floor(Date.now() / 1000).toString();
 
   // Cloudinary's signing rule: every param going to the API except file,
@@ -157,14 +175,15 @@ export default async (request: Request, context: Context) => {
   // joined as key=value&key=value, with the API secret appended - then
   // SHA-1 the whole string. folder and timestamp are the only such params
   // we send, and they happen to already be alphabetical.
-  const signature = await sha1Hex(`folder=${folder}&timestamp=${timestamp}${apiSecret}`);
-
+  const signed: Record<string, string> = isPhoto ? { folder, format: "jpg", timestamp: String(timestamp), type: "authenticated" }
+    : { folder, timestamp: String(timestamp) };
+  const params = Object.entries(signed).map(([key, value]) => key + "=" + value).join("&");
+  const signature = await sha1Hex(params + apiSecret);
   const outgoing = new FormData();
   outgoing.append("file", file, file.name);
   outgoing.append("api_key", apiKey);
-  outgoing.append("timestamp", timestamp);
   outgoing.append("signature", signature);
-  outgoing.append("folder", folder);
+  for (const [key, value] of Object.entries(signed)) outgoing.append(key, value);
 
   let cloudinaryRes: Response;
   try {
@@ -173,6 +192,14 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Couldn't reach the image upload service." }, 502);
   }
 
+  if (isPhoto && cloudinaryRes.ok) {
+    const uploaded = await cloudinaryRes.json();
+    if (uploaded.type !== "authenticated" || !uploaded.public_id?.startsWith(folder + "/") || uploaded.format !== "jpg") {
+      return jsonResponse({ error: "Private photo delivery could not be verified." }, 502);
+    }
+    return jsonResponse({ secure_url: "https://res.cloudinary.com/" + CLOUDINARY_CLOUD_NAME +
+      "/image/authenticated/v" + uploaded.version + "/" + uploaded.public_id + ".jpg" }, 200);
+  }
   const body = await cloudinaryRes.text();
   return new Response(body, {
     status: cloudinaryRes.status,

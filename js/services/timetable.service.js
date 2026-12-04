@@ -718,7 +718,7 @@ export function generateSecureShareToken() {
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
-  return "tt_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  throw new Error("Secure random numbers are unavailable. Open Eeskia over HTTPS.");
 }
 
 /**
@@ -734,7 +734,6 @@ export async function createSharedTimetable(userId, {
   periods = [],
   cohorts = [],
   schoolSettings = {},
-  teachers = [],
   pin = null,
 }) {
   const schoolId = getCurrentSchoolId();
@@ -783,13 +782,6 @@ export async function createSharedTimetable(userId, {
       ...(s.isFree ? { isFree: true } : {}),
       category: s.category || "",
     })),
-    teachers: (teachers || []).map((t) => ({
-      id: t.id,
-      fullName: t.fullName || t.name || "",
-      tscNumber: t.tscNumber || "",
-      homeroom: t.homeroom || "",
-      phone: t.phone || "",
-    })),
     pin: pin ? String(pin).trim() : null,
     createdAt: serverTimestamp(),
     createdBy: userId,
@@ -798,57 +790,19 @@ export async function createSharedTimetable(userId, {
   await setDoc(doc(db, "shared_timetables", shareId), payload);
   await logAction(userId, "create_shared_timetable", "shared_timetables", shareId);
 
-  // Cache locally on authoring device
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(`eeskia_shared_tt_${shareId}`, JSON.stringify({ ...payload, createdAt: Date.now() }));
-    } catch {}
-  }
-
   const shareUrl = buildDeepLink("/shared-timetable", { id: shareId });
 
   return { shareId, shareUrl, payload };
 }
 
-/**
- * Retrieves a shared timetable document by its secure unguessable share ID.
- * Falls back to local storage cache if offline.
- */
-export async function getSharedTimetable(shareId) {
-  if (!shareId) throw new Error("Missing timetable share ID.");
-
-  let cachedData = null;
-  if (typeof localStorage !== "undefined") {
-    try {
-      const raw = localStorage.getItem(`eeskia_shared_tt_${shareId}`);
-      if (raw) cachedData = JSON.parse(raw);
-    } catch {}
-  }
-
-  try {
-    const snap = await getDoc(doc(db, "shared_timetables", shareId));
-    if (snap.exists()) {
-      const data = { id: snap.id, ...snap.data(), isOnline: true };
-      if (typeof localStorage !== "undefined") {
-        try {
-          localStorage.setItem(`eeskia_shared_tt_${shareId}`, JSON.stringify(data));
-        } catch {}
-      }
-      return data;
-    }
-  } catch (err) {
-    console.warn("Could not fetch online shared timetable, falling back to local cache:", err);
-    if (cachedData) {
-      return { ...cachedData, isOffline: true };
-    }
-    throw err;
-  }
-
-  if (cachedData) {
-    return { ...cachedData, isOffline: true };
-  }
-
-  throw new Error("This timetable link was not found or has expired.");
+export async function getSharedTimetable(shareId, pin) {
+  const response = await fetch("/api/shared-timetable", {
+    method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shareId, pin }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Timetable unavailable.");
+  return data;
 }
 
 /**

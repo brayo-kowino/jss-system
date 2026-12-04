@@ -145,6 +145,47 @@ describe('Schools Collection Rules', () => {
     });
   });
 
+  it('enforces contact and receipt roles independently', async () => {
+    const roles = ['admin', 'principal', 'deputy_principal', 'registrar', 'class_teacher', 'academic_master', 'subject_teacher', 'bursar'];
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore();
+      for (const role of roles) await seedDoc(db, 'users', role, userFactory(role, SCHOOL_A_ID));
+      for (const collection of ['parents', 'fee_payments']) await seedDoc(db, collection, 'record', { schoolId: SCHOOL_A_ID });
+    });
+    for (const role of roles) {
+      const db = authedDb(env, role);
+      const contact = getDoc(doc(db, 'parents', 'record'));
+      await (roles.slice(0, 5).includes(role) ? assertSucceeds(contact) : assertFails(contact));
+      const receipt = getDoc(doc(db, 'fee_payments', 'record'));
+      await (['admin', 'bursar'].includes(role) ? assertSucceeds(receipt) : assertFails(receipt));
+    }
+  });
+
+  it('restricts Starter modules, attendance assignments, private shares and suspended administration', async () => {
+    const policy = async fields => env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), 'schools', SCHOOL_A_ID), fields));
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore();
+      await seedDoc(db, 'users', 'office', userFactory('admin', SCHOOL_A_ID));
+      await seedDoc(db, 'users', 'homeroom', userFactory('class_teacher', SCHOOL_A_ID));
+      await seedDoc(db, 'teachers', 'faculty', { schoolId: SCHOOL_A_ID, userId: 'homeroom', homeroom: 'G7|A' });
+      await seedDoc(db, 'shared_timetables', 'schedule', { schoolId: SCHOOL_A_ID });
+    });
+    const admin = authedDb(env, 'office');
+    const teacher = authedDb(env, 'homeroom');
+    const day = { schoolId: SCHOOL_A_ID, grade: 'G7', stream: 'A', teacherId: 'faculty', date: '2026-12-04' };
+    await assertSucceeds(setDoc(doc(teacher, 'attendance', 'day'), day));
+    await assertFails(setDoc(doc(teacher, 'attendance', 'other'), { ...day, stream: 'B' }));
+    await assertFails(getDoc(doc(unauthDb(env), 'shared_timetables', 'schedule')));
+    await policy({ subscriptionPlan: 'starter' });
+    await assertFails(setDoc(doc(admin, 'attendance', 'day'), day));
+    await assertFails(setDoc(doc(admin, 'result_releases', 'release'), { schoolId: SCHOOL_A_ID }));
+    await assertSucceeds(setDoc(doc(admin, 'students', 'learner'), studentFactory(SCHOOL_A_ID)));
+    await policy({ status: 'suspended' });
+    await assertSucceeds(getDoc(doc(admin, 'schools', SCHOOL_A_ID)));
+    await assertFails(updateDoc(doc(admin, 'users', 'homeroom'), { fullName: 'Updated' }));
+    await assertFails(updateDoc(doc(admin, 'schools', SCHOOL_A_ID), { schoolName: 'Updated' }));
+  });
+
   describe('Subscription enforcement on operational collections', () => {
     const adminId = 'admin-1';
 

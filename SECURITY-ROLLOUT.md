@@ -10,3 +10,7 @@ Pushing this branch runs review checks. Netlify and Firestore deploy separately.
 6. Verify a working administrator login, signup invitation delivered by Firebase email, school notification delivery, an active trial, subscription renewal, and rejection of expired-school writes. Confirm the production App Check enforcement, service-account roles and backup restore independently. Enable the **Security checks / verify** status as a required review check in the repository settings.
 
 Keep access restricted if migration or verification fails. Restoring only the old client or old rules would reintroduce the exposure. The git commit cannot rotate externally issued credentials or establish whether any previously readable data was accessed.
+
+## Production rules release
+
+After a rules change passes the emulator suite and the application commit is live, run `npm run release:rules` from that checkout with the signed-in Firebase CLI. This checks the production build, publishes only the default database rules, and compares the active rules source with Git. Use `npm run verify:production` for the read-only check.

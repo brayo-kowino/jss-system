@@ -73,7 +73,6 @@ const CORE_PRECACHE_ASSETS = [
 const CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([
   "www.gstatic.com",       // Firebase modular SDK (ESM, versioned URLs)
   "cdn.jsdelivr.net",      // Chart.js, plus html2canvas/jsPDF/JSZip for report card PDF export
-  "res.cloudinary.com",    // School logos and student/staff photos
   // fonts.googleapis.com / fonts.gstatic.com removed - Material Symbols is
   // self-hosted from /fonts/ now (see css/fonts.css), same as Manrope/Lora
   // already were. Nothing loads from Google Fonts anymore.
@@ -110,7 +109,7 @@ self.addEventListener("message", (event) => {
   if (event.data?.type === "PRECACHE_ASSETS" && Array.isArray(event.data?.urls)) {
     event.waitUntil(
       caches.open(STATIC_CACHE).then((cache) =>
-        Promise.allSettled(event.data.urls.map((u) => cache.add(u)))
+        Promise.allSettled(event.data.urls.filter(u => CORE_PRECACHE_ASSETS.includes(u) || u === "/assets/eeskia-hero-image.png").map(u => cache.add(u)))
       )
     );
   }
@@ -263,6 +262,10 @@ self.addEventListener("fetch", (event) => {
   // itself imports from; everything else (Firestore, Auth, App Check,
   // Cloudinary, subscription functions) goes straight to the network.
   if (url.origin !== self.location.origin) {
+    if (url.hostname === "res.cloudinary.com") {
+      event.respondWith(fetch(request, { cache: "no-store" }).catch(() => offlineAvatarFallbackResponse()));
+      return;
+    }
     if (CACHEABLE_CROSS_ORIGIN_HOSTS.has(url.hostname)) {
       event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
     }

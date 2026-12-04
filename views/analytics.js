@@ -1,3 +1,4 @@
+import { canReadGuardians } from "../js/services/school-permissions.js";
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
@@ -104,7 +105,7 @@ export async function render({ profile }) {
     getSchoolSettings(),
     listStudents(),
     listTeachers(),
-    listParents().catch(() => []),
+    canReadGuardians(profile.role) ? listParents() : [],
   ]);
 
   selection.academicYear = settings.currentAcademicYear || new Date().getFullYear();

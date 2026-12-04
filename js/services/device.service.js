@@ -17,11 +17,10 @@
 // see that file's header for why.
 // ==========================================================================
 import {
-  doc, getDoc, getDocs, deleteDoc, setDoc,
+  doc, getDoc, getDocs, setDoc,
   collection, query, where, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db, auth } from "../firebase-config.js";
-import { logAction } from "./audit.service.js";
 
 const DEVICE_SALT_KEY = 'jss_device_salt';
 
@@ -191,32 +190,21 @@ export async function listTrustedDevices(uid) {
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
 
-/**
- * Removes a trusted device. Still a direct client delete - firestore.rules
- * continues to allow this for the account owner/admin/super_admin, since
- * *removing* trust (forcing a future re-approval) isn't the sensitive
- * direction; only *granting* it is.
- */
 export async function removeTrustedDevice(uid, deviceId) {
-  await deleteDoc(doc(db, "users", uid, "trusted_devices", deviceId));
-  const key = `${uid}_${deviceId}`;
+  if (auth.currentUser?.uid !== uid) throw new Error("Use platform account recovery for another account.");
+  await callFunction("/device-remove", { deviceId });
+  const key = uid + "_" + deviceId;
   trustedCache.delete(key);
   localStorage.removeItem(TRUSTED_STORAGE_KEY + key);
-  await logAction(uid, "remove_device", "users", deviceId);
 }
 
-/**
- * Resets (removes) all trusted devices for a user. Admin action.
- */
 export async function resetAllTrustedDevices(uid) {
-  const devices = await listTrustedDevices(uid);
-  for (const device of devices) {
-    await deleteDoc(doc(db, "users", uid, "trusted_devices", device.id));
-    const key = `${uid}_${device.id}`;
-    trustedCache.delete(key);
-    localStorage.removeItem(TRUSTED_STORAGE_KEY + key);
+  if (auth.currentUser?.uid !== uid) throw new Error("Use platform account recovery for another account.");
+  await callFunction("/device-reset", {});
+  trustedCache.clear();
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(TRUSTED_STORAGE_KEY + uid + "_")) localStorage.removeItem(key);
   }
-  await logAction(uid, "reset_all_devices", "users", uid);
 }
 
 /**

@@ -102,3 +102,13 @@ it("migrates legacy credentials atomically per document and skips completed docu
   expect((await call("device-register")).status).toBe(200);
   expect((await call("two-factor-verify", { code: factor.generate() })).status).toBe(200);
 });
+
+it("retires an issued device session together with its roster entry", async () => {
+  expect((await call("device-register")).status).toBe(200);
+  const { uid: ignored, ...oldSession } = claims;
+  expect((await call("device-remove", { deviceId: "test-device" })).status).toBe(200);
+  expect((await db.doc("users/" + uid + "/trusted_devices/test-device").get()).exists).toBe(false);
+  expect((await db.doc("users/" + uid).get()).get("securityGeneration")).toBe(1);
+  expect((await call("device-remove", { deviceId: "test-device" })).status).toBe(403);
+  await assertFails(setDoc(doc(authedDb(env, uid, oldSession), "students", "example"), { schoolId: SCHOOL_A_ID }));
+});

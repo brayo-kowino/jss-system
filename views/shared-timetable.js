@@ -8,7 +8,6 @@ import { renderTimetablePdf } from "../js/services/timetable-pdf.js";
 /**
  * Public standalone shared timetable view.
  * Accessible with zero login via secure unguessable link: #/shared-timetable?id=sec_...
- * Automatically caches locally so teachers and staff can access it offline.
  */
 export async function render({ params = {} }) {
   const container = el("div", { class: "shared-timetable-view", style: "max-width:1240px; margin:0 auto; padding:16px 20px 48px;" });
@@ -62,7 +61,7 @@ export async function render({ params = {} }) {
   loadingWrap.remove();
 
   // If a PIN is required to unlock this timetable
-  if (data.pin) {
+  if (data.pinRequired) {
     const pinCard = el("div", { class: "card", style: "max-width:420px; margin:60px auto; padding:28px 24px; text-align:center;" }, [
       icon("lock", "text-lg", "style: font-size:40px; color:var(--color-primary-700); margin-bottom:10px;"),
       el("h3", { style: "margin:0 0 6px; color:var(--color-primary-900);" }, "Protected School Timetable"),
@@ -86,14 +85,17 @@ export async function render({ params = {} }) {
     pinForm.append(pinInput, pinBtn);
     pinCard.append(pinForm);
 
-    pinForm.addEventListener("submit", (e) => {
+    pinForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (pinInput.value.trim() !== String(data.pin).trim()) {
-        toast("Incorrect PIN. Please check and try again.", "error");
+      const restore = busyButton(pinBtn, "Checking…");
+      try {
+        data = await getSharedTimetable(shareId, pinInput.value.trim());
+      } catch (error) {
+        toast(error.message || "Could not verify PIN.", "error");
         pinInput.value = "";
         pinInput.focus();
         return;
-      }
+      } finally { restore(); }
       pinCard.remove();
       renderTimetableContent(container, data);
     });
@@ -110,40 +112,10 @@ function renderTimetableContent(container, data) {
   const { grid, letterhead } = sharedTimetableDisplay(data);
   const format = grid.kind === "master" ? "a3" : "a4";
 
-  // Actions & Offline Status Bar
-  const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-
-  const offlinePill = el("div", {
-    class: "badge",
-    style: "display:inline-flex; align-items:center; gap:6px; font-size:11.5px; padding:4px 10px; background:#dcfce7; color:#166534; border:1px solid #bbf7d0; font-weight:600;",
-  }, [
-    icon("offline_pin", "text-xs"),
-    "Saved on this device · Available Offline",
-  ]);
-
-  const liveOfflineWatcher = el("span", {}, [
-    isOffline ? el("span", { class: "badge badge--warning", style: "margin-left:6px;" }, "Offline Mode") : null,
-  ]);
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", () => {
-      liveOfflineWatcher.innerHTML = "";
-      toast("Back online.", "success");
-    });
-    window.addEventListener("offline", () => {
-      liveOfflineWatcher.innerHTML = `<span class="badge badge--warning" style="margin-left:6px;">Offline Mode</span>`;
-      toast("You are currently offline. Viewing locally cached timetable.", "info");
-    });
-  }
-
   const actionsBar = el("div", {
     class: "card no-print",
     style: "padding:12px 18px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;",
   }, [
-    el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
-      offlinePill,
-      liveOfflineWatcher,
-    ]),
     el("div", { style: "display:flex; gap:8px; flex-wrap:wrap;" }, [
       el("button", {
         type: "button",
@@ -195,9 +167,9 @@ function showAddToHomeScreenDialog() {
     ? "On your iPhone/iPad: Tap the Share button (square with arrow pointing up) at the bottom of Safari, then tap 'Add to Home Screen'."
     : isAndroid
     ? "On Android: Tap the 3 dots menu in Chrome (top right), then tap 'Add to Home screen' or 'Install App'."
-    : "You can bookmark this page (Ctrl+D or Cmd+D) or save it to your desktop for quick 1-tap offline access.";
+    : "You can bookmark this page (Ctrl+D or Cmd+D) or save it to your desktop to reopen the link.";
 
-  alert(`Save to Your Phone Screen:\n\n${msg}\n\nThe timetable will open instantly without needing a login!`);
+  alert(`Save to Your Phone Screen:\n\n${msg}\n\nOpen the link while online. Enter the PIN if your school provided one.`);
 }
 
 export function init() {}

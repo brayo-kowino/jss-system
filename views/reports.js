@@ -1,3 +1,4 @@
+import { loadStudentPhoto } from "../js/services/student-photo.js";
 import { auth } from "../js/firebase-config.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { getSchoolSettings, DEFAULT_GRADING_SCALE } from "../js/services/settings.service.js";
@@ -599,7 +600,7 @@ async function handleBulkDownload(button, results, profile) {
           .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
           .slice(0, 4);
         offscreen.innerHTML = "";
-        const card = buildCard(r, priorHistory, profile);
+        const card = await buildCard(r, priorHistory, profile);
         offscreen.appendChild(card);
         return card;
       },
@@ -647,7 +648,7 @@ async function openCard(bodyMount, result, profile) {
     cardMount.remove();
     existingChildren.forEach(c => c.style.display = "");
   }));
-  const card = buildCard(result, priorHistory, profile);
+  const card = await buildCard(result, priorHistory, profile);
   
   const wrapper = el("div", { class: "report-card-wrapper", style: "width: 100%; overflow-x: auto; overflow-y: hidden; display: flex; justify-content: center;" });
   wrapper.append(card);
@@ -732,7 +733,7 @@ async function handleDownload(btn, result) {
   }
 }
 
-function buildCard(result, priorHistory, profile) {
+async function buildCard(result, priorHistory, profile) {
   const card = el("div", { class: "report-card" });
 
   // Header: logo + school details + banner
@@ -757,12 +758,13 @@ function buildCard(result, priorHistory, profile) {
   // see a person-icon placeholder, which also avoids a Cloudinary network
   // fetch during PDF rendering.
   const starterPlan = isStarterPlan(getCurrentSchool());
+  const photo = !starterPlan && result.photoUrl ? await loadStudentPhoto(result.photoUrl) : "";
   card.append(
     el("div", { class: "report-card__student" }, [
       starterPlan
         ? el("div", { class: "report-card__photo report-card__photo--placeholder" }, [el("span", { class: "material-symbols-rounded" }, "person")])
-        : result.photoUrl
-          ? el("img", { class: "report-card__photo", src: result.photoUrl, crossorigin: "anonymous" })
+        : photo
+          ? el("img", { class: "report-card__photo", src: photo })
           : el("div", { class: "report-card__photo" }),
       infoTable([
         ["Name", result.fullName, "Adm No", result.admissionNumber || "N/A"],

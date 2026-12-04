@@ -1,3 +1,4 @@
+import { canReadGuardians } from "../js/services/school-permissions.js";
 import {
   CATEGORIES,
   CHANNELS,
@@ -68,7 +69,7 @@ export async function render({ profile }) {
     getSchoolSettings(),
     listClasses(),
     listStudents(),
-    listParents(),
+    canReadGuardians(profile.role) ? listParents() : [],
   ]);
 
   markNotificationsAsSeen(profile.uid);

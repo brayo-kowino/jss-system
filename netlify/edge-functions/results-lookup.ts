@@ -42,6 +42,7 @@ import { activeSubscription } from "../functions/lib/session-policy.mjs";
 // deploy time), same as every other edge function in this project.
 // ==========================================================================
 
+import { getFsDoc, commitFsDocs } from "./lib/firestore-rest.ts";
 import type { Context } from "https://edge.netlify.com";
 import { checkRateLimit, rateLimitedResponse, clientIp } from "./lib/rate-limit.ts";
 
@@ -209,24 +210,6 @@ async function getDoc(token: string, path: string) {
   return fsDocToObject(await res.json());
 }
 
-async function setDoc(token: string, path: string, fields: Record<string, any>) {
-  const body = { fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, fsEncode(v)])) };
-  await fetch(`${FIRESTORE_BASE}/${path}`, {
-    method: "PATCH",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-async function addDoc(token: string, collectionId: string, fields: Record<string, any>) {
-  const body = { fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, fsEncode(v)])) };
-  await fetch(`${FIRESTORE_BASE}/${collectionId}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
 // --------------------------------------------------------------------------
 // Turnstile captcha verification.
 // --------------------------------------------------------------------------
@@ -337,34 +320,36 @@ export default async (request: Request, context: Context) => {
   }
   const schoolId = schoolPublic.schoolId;
   const school = await getDoc(token, "schools/" + encodeURIComponent(schoolId));
-  if (!activeSubscription(school)) return jsonResponse({ error: "Results lookup is unavailable for this school." }, 403);
+  if (!activeSubscription(school) || !(school?.subscriptionStatus === "trial" || ["growth", "district"].includes(school?.subscriptionPlan))) return jsonResponse({ error: "Results lookup is unavailable for this school." }, 403);
 
   // 2. Lockout check, keyed per school+admission number (not per IP - an
   //    attacker rotating IPs shouldn't get more guesses at the same child's
   //    record; a legitimate family on a shared IP shouldn't get fewer).
   const lockKey = attemptDocId(schoolId, admissionNumber);
-  const lockDoc = await getDoc(token, `lookup_attempts/${lockKey}`);
+  const attemptPath = "lookup_attempts/" + lockKey;
+  const lockDoc = await getFsDoc(token, attemptPath);
   if (lockDoc?.lockedUntil && new Date(lockDoc.lockedUntil).getTime() > Date.now()) {
     return jsonResponse({ error: "Too many attempts. Please try again later." }, 429);
   }
 
   async function recordAttempt(success: boolean) {
-    await addDoc(token, "audit_logs", {
-      schoolId,
-      userId: "public_results_portal",
-      action: success ? "public_results_lookup_success" : "public_results_lookup_failed",
-      entity: "students",
-      entityId: admissionNumber,
-      timestamp: new Date(),
-    });
-    if (success) {
-      await setDoc(token, `lookup_attempts/${lockKey}`, { count: 0, lockedUntil: null, updatedAt: new Date() });
-    } else {
-      const nextCount = (lockDoc?.count || 0) + 1;
-      const lockedUntil =
-        nextCount >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000) : null;
-      await setDoc(token, `lookup_attempts/${lockKey}`, { count: nextCount, lockedUntil, updatedAt: new Date() });
+    let previous = lockDoc;
+    for (let retry = 0; retry < 5; retry++) {
+      const now = new Date();
+      if (Date.parse(previous?.lockedUntil) > now.getTime()) return false;
+      const count = success ? 0 : (previous?.lockedUntil ? 1 : (previous?.count || 0) + 1);
+      const lockedUntil = count >= MAX_FAILED_ATTEMPTS ? new Date(now.getTime() + LOCKOUT_MINUTES * 60000) : null;
+      if (await commitFsDocs(token, [
+        { path: attemptPath, currentDocument: previous ? { updateTime: previous._updateTime } : { exists: false },
+          fields: { count, lockedUntil, updatedAt: now } },
+        { path: "audit_logs/" + crypto.randomUUID(), currentDocument: { exists: false }, fields: {
+          schoolId, userId: "public_results_portal", action: success ? "public_results_lookup_success" : "public_results_lookup_failed",
+          entity: "students", entityId: admissionNumber, timestamp: now,
+        } },
+      ])) return true;
+      previous = await getFsDoc(token, attemptPath);
     }
+    return false;
   }
 
   // 3. Find the student and check both factors. Same generic error message
@@ -383,7 +368,7 @@ export default async (request: Request, context: Context) => {
 
   const student = students.find((s) => s.dob === dob && s.status !== "archived");
   if (!student) {
-    await recordAttempt(false);
+    if (!await recordAttempt(false)) return jsonResponse({ error: "Too many attempts. Try later." }, 429);
     return jsonResponse({ error: "No record found for that admission number and date of birth." }, 404);
   }
 
@@ -400,7 +385,7 @@ export default async (request: Request, context: Context) => {
     return jsonResponse({ error: "Results lookup is temporarily unavailable." }, 500);
   }
 
-  await recordAttempt(true);
+  if (!await recordAttempt(true)) return jsonResponse({ error: "Too many attempts. Try later." }, 429);
 
   if (!results.length) {
     return jsonResponse({

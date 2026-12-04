@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "verify:production": "node scripts/verify-production-release.cjs",
+    "release:rules": "node scripts/verify-production-release.cjs --app-only && firebase deploy --only firestore:rules --project jss-management-system --non-interactive && npm run verify:production",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

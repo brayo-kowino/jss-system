@@ -45,9 +45,11 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
     expect(content).toContain("viewBox");
   });
 
-  it("allows critical cross-origin hosts (Cloudinary, Firebase SDK, jsDelivr CDN)", () => {
+  it("keeps private media outside the CDN runtime cache", () => {
     const content = readFileSync(swPath, "utf8");
-    expect(content).toContain("res.cloudinary.com");
+    const hosts = content.split("CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([")[1].split("]);")[0];
+    expect(hosts).not.toContain("res.cloudinary.com");
+    expect(content).toContain('fetch(request, { cache: "no-store" })');
     expect(content).toContain("www.gstatic.com");
     expect(content).toContain("cdn.jsdelivr.net");
   });

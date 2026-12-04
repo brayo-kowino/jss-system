@@ -1,3 +1,5 @@
+import { loadStudentPhoto } from "../js/services/student-photo.js";
+import { canReadGuardians, canReadReceipts } from "../js/services/school-permissions.js";
 import {
   listStudents,
   registerStudent,
@@ -89,7 +91,7 @@ export async function render({ profile, params = {} }) {
   await seedDefaultsIfEmpty();
   const [studentsRes, parentsRes, classesRes, settingsRes, openIssuesRes] = await Promise.all([
     listStudents(),
-    listParents(),
+    canReadGuardians(profile.role) ? listParents() : [],
     listClasses(),
     getSchoolSettings(),
     listOpenIssues().catch(() => []),
@@ -679,11 +681,11 @@ function openStudentProfile(profile, student, initialTab = "overview") {
   const loaders = {
     overview: (content) => renderOverviewTab(content, student, graduation, readResults),
     academic: (content) => renderAcademicTab(content, readResults),
-    fees: (content) => renderFeesTab(content, profile, student, graduation, readResults),
+    fees: (content) => canReadReceipts(profile.role) && renderFeesTab(content, profile, student, graduation, readResults),
     attendance: (content) => renderAttendanceTab(content, student, graduation, readResults),
     activity: (content) => renderActivityTab(content, profile, student, refreshAll),
   };
-  let activeTab = (initialTab && loaders[initialTab]) ? initialTab : "overview";
+  let activeTab = (initialTab && loaders[initialTab] && (initialTab !== "fees" || canReadReceipts(profile.role))) ? initialTab : "overview";
 
   function rerenderHeader() {
     header.innerHTML = "";
@@ -693,6 +695,7 @@ function openStudentProfile(profile, student, initialTab = "overview") {
   function renderTabsNav() {
     tabsNav.innerHTML = "";
     for (const t of PROFILE_TABS) {
+      if (t.id === "fees" && !canReadReceipts(profile.role)) continue;
       const isActive = t.id === activeTab;
       const count = t.id === "activity" ? (openIssueCounts.get(student.id) || 0) : 0;
       tabsNav.append(
@@ -737,12 +740,14 @@ function loadingRow() {
 
 function buildProfileHeader(profile, student, refreshAll, closeProfile) {
   const wrap = el("div", { class: "profile-header" });
+  const photo = el("img", { class: "profile-photo", alt: "" });
   const starterPlan = isStarterPlan(getCurrentSchool());
   const graduated = student.status === "graduated";
+  if (!starterPlan && student.photoUrl) loadStudentPhoto(student.photoUrl).then(src => { if (src) photo.src = src; });
   wrap.append(
     starterPlan
       ? el("div", { class: "profile-photo profile-photo--placeholder" }, [el("span", { class: "material-symbols-rounded" }, "person")])
-      : student.photoUrl ? el("img", { class: "profile-photo", src: student.photoUrl }) : el("div", { class: "profile-photo" }),
+      : student.photoUrl ? photo : el("div", { class: "profile-photo" }),
     el("div", { class: "profile-identity" }, [
       el("h2", {}, student.fullName),
       el("p", { class: "meta" }, `${student.admissionNumber || "No adm. no."} · ${graduated ? "Final class " : ""}${student.grade || "N/A"} ${student.stream || ""} · ${student.gender || "N/A"}`),
