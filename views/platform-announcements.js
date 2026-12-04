@@ -17,117 +17,211 @@ import {
   isCurrentlyLive,
   SEVERITIES,
 } from "../js/services/platform-announcement.service.js";
-import { openModal } from "../js/components/modal.js";
-import { platformIntro } from "../js/components/platform-admin.js";
-import { recordEmpty } from "../js/components/records-workspace.js";
-import { el, icon, toast, formatDateTime, busyButton, toDate } from "../js/utils.js";
+   import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
+import { el, icon, toast, busyButton, toDate } from "../js/utils.js";
 import { auth } from "../js/firebase-config.js";
 
+const FILTERS = [["all", "All"], ["live", "Live"], ["past", "Past"]];
+const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const fullDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
 export async function render({ profile }) {
-  const announcements = await listAllAnnouncements();
-  const wrap = el("div", { class: "platform-admin" }, platformIntro("Send maintenance and service updates to school staff.", [
-    el("button", { type: "button", class: "btn btn--primary", onClick: () => openComposeModal(profile) }, [icon("campaign"), "New announcement"]),
-  ]));
-  const history = el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-broadcast-heading" },
-    el("div", { class: "platform-admin__section-head" }, el("h2", { id: "platform-broadcast-heading" }, "Broadcast history")));
-  wrap.append(history);
+  let announcements = await listAllAnnouncements();
+  let selectedId = announcements[0]?.id;
+  let filter = "all";
 
-  if (!announcements.length) {
-    history.append(recordEmpty("campaign", "No announcements yet", "Create an announcement when you have an update for schools."));
-    return wrap;
-  }
-
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" });
-  const table = el("table", {}, [
-    el("thead", {}, el("tr", {}, [
-      el("th", {}, "Announcement"), el("th", {}, "Severity"), el("th", {}, "Status"), el("th", {}, "Posted"), el("th", {}, ""),
-    ])),
+  const search = el("input", { type: "search", placeholder: "Search announcements", "aria-label": "Search announcements" });
+  const filterButtons = FILTERS.map(([value, label]) => el("button", { type: "button", onClick: () => {
+    filter = value;
+    update();
+  } }, label));
+  const count = el("p", { class: "broadcast-inbox__count", role: "status" });
+  const list = el("div", { class: "broadcast-inbox__list" });
+  const inbox = el("section", { class: "platform-admin__surface broadcast-inbox", "aria-labelledby": "broadcast-list-heading" }, [
+    el("div", { class: "broadcast-inbox__header" }, [
+      el("div", { class: "broadcast-inbox__heading" }, [el("h3", { id: "broadcast-list-heading" }, "Broadcasts"), count]),
+      el("div", { class: "broadcast-inbox__search" }, [icon("search", { "aria-hidden": "true" }), search]),
+      el("div", { class: "broadcast-inbox__filters", role: "group", "aria-label": "Filter announcements by status" }, filterButtons),
+    ]),
+    list,
   ]);
-  const tbody = el("tbody");
-  for (const a of announcements) {
-    const live = isCurrentlyLive(a);
-    const meta = severityMeta(a.severity);
-    tbody.append(
-      el("tr", {}, [
-        el("td", { "data-label": "Announcement" }, el("div", { class: "platform-admin__announcement" }, [
-          el("strong", {}, a.title),
-          el("div", { class: "text-sm text-muted" }, a.message),
-        ])),
-        el("td", { "data-label": "Severity" }, el("span", { class: `badge badge--${severityBadgeTone(a.severity)}` }, meta.label)),
-        el("td", { "data-label": "Status" }, statusCell(a, live)),
-        el("td", { "data-label": "Posted" }, a.createdAt ? formatDateTime(a.createdAt) : "N/A"),
-        el("td", { class: "row-actions", "data-label": "Actions" }, el("div", { class: "platform-admin__actions platform-admin__row-actions" }, [
-          el("button", { class: "btn btn--sm btn--ghost", onClick: () => openComposeModal(profile, a) }, [icon("edit"), "Edit"]),
-          el("button", {
-            class: "btn btn--sm btn--ghost",
-            onClick: (e) => toggleActive(profile, a, e.currentTarget),
-          }, [icon(a.active ? "pause_circle" : "play_circle"), a.active ? "End" : "Resume"]),
-          el("button", {
-            class: "btn btn--sm btn--danger",
-            onClick: (e) => confirmDelete(profile, a, e.currentTarget),
-          }, [icon("delete"), "Delete"]),
-        ])),
-      ])
-    );
+  const back = el("button", { type: "button", class: "btn btn--ghost broadcast-detail__back", onClick: () => {
+    delete workspace.dataset.detailOpen;
+    list.querySelector('[aria-pressed="true"]')?.focus();
+  } }, [icon("arrow_back", { "aria-hidden": "true" }), "Back to broadcasts"]);
+  const reader = el("div", {});
+  const detail = el("section", { id: "broadcast-detail", class: "platform-admin__surface broadcast-detail", "aria-label": "Selected announcement" }, [back, reader]);
+  const workspace = el("div", { class: "broadcast-workspace" }, [inbox, detail]);
+  const compose = el("button", { type: "button", class: "btn broadcast-hero__compose", "aria-haspopup": "dialog", onClick: () => openComposeModal(profile, null, refresh) }, [
+    icon("add", { "aria-hidden": "true" }), "New announcement",
+  ]);
+  const page = el("div", { class: "platform-admin broadcast-center" }, [
+    el("header", { class: "broadcast-hero" }, [
+      el("div", {}, [el("h2", {}, "School announcements"), el("p", {}, "Publish updates and service notices to school staff.")]),
+      compose,
+    ]),
+    workspace,
+  ]);
+
+  function update({ focusSelection = false } = {}) {
+    filterButtons.forEach((button, index) => button.setAttribute("aria-pressed", String(FILTERS[index][0] === filter)));
+    const query = search.value.trim().toLowerCase();
+    const visible = announcements.filter(announcement => {
+      const live = isCurrentlyLive(announcement);
+      return (filter === "all" || live === (filter === "live"))
+        && `${announcement.title || ""} ${announcement.message || ""}`.toLowerCase().includes(query);
+    });
+    const selected = visible.find(announcement => announcement.id === selectedId) || visible[0];
+    selectedId = selected?.id;
+    workspace.classList.toggle("broadcast-workspace--empty", announcements.length === 0);
+    count.textContent = String(visible.length);
+    const items = visible.map(announcement => announcementItem(announcement, announcement.id === selectedId, () => {
+      selectedId = announcement.id;
+      workspace.dataset.detailOpen = "true";
+      update({ focusSelection: true });
+    }));
+    list.replaceChildren(items.length ? el("ul", {}, items) : recordEmpty("campaign", announcements.length ? "No matching broadcasts" : "No broadcasts yet",
+      announcements.length ? "Try another filter or search." : "Create an announcement to reach school staff."));
+    reader.replaceChildren(selected ? announcementDetail(profile, selected, refresh) : recordEmpty("description", "No broadcast selected", "Select a broadcast to read the full message."));
+    if (!selected) delete workspace.dataset.detailOpen;
+    if (focusSelection && selected) {
+      if (back.getClientRects().length) back.focus();
+      else list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    }
   }
-  table.append(tbody);
-  tableWrap.append(table);
-  history.append(tableWrap);
 
-  return wrap;
-}
-
-function severityBadgeTone(severity) {
-  if (severity === "critical") return "danger";
-  if (severity === "warning") return "warning";
-  return "muted";
-}
-
-function statusCell(a, live) {
-  if (live) {
-    const expiry = a.expiresAt ? el("div", { class: "text-xs text-muted" }, `Expires ${formatDateTime(a.expiresAt)}`) : null;
-    return el("div", {}, [el("span", { class: "badge badge--success" }, "Live"), expiry]);
+  async function refresh(id, isNew = false) {
+    try {
+      announcements = await listAllAnnouncements();
+    } catch {
+      toast("Your changes were saved. Refresh the page to reload the broadcasts.", "warning");
+      return;
+    }
+    selectedId = id;
+    if (isNew) {
+      filter = "all";
+      search.value = "";
+      workspace.dataset.detailOpen = "true";
+    }
+    update({ focusSelection: true });
+    if (!selectedId) (announcements.length ? search : compose).focus();
   }
-  if (a.active && a.expiresAt) return el("span", { class: "badge badge--muted" }, "Expired");
-  return el("span", { class: "badge badge--muted" }, "Ended");
+
+  search.addEventListener("input", () => update());
+  update();
+  return page;
 }
 
-async function toggleActive(profile, a, button) {
-  const restore = busyButton(button, a.active ? "Ending…" : "Resuming…");
-  try {
-    await setAnnouncementActive(profile.uid, a.id, !a.active);
-    toast(a.active ? "Announcement ended - it will no longer show for anyone." : "Announcement resumed.", "success");
-    const { renderRoute } = await import("../js/router.js");
-    renderRoute();
-  } catch (err) {
-    toast(err.message || "Couldn't update that announcement.", "error");
-    restore();
-  }
+function statusLabel(announcement) {
+  if (isCurrentlyLive(announcement)) return "Live";
+  return announcement.active && announcement.expiresAt ? "Expired" : "Ended";
 }
 
-async function confirmDelete(profile, a, button) {
-  if (!confirm(`Delete "${a.title}" permanently? This can't be undone - if you just want to stop showing it, use End instead.`)) return;
-  const restore = busyButton(button, "Deleting…");
-  try {
-    await deleteAnnouncement(profile.uid, a.id);
-    toast("Announcement deleted.", "success");
-    const { renderRoute } = await import("../js/router.js");
-    renderRoute();
-  } catch (err) {
-    toast(err.message || "Couldn't delete that announcement.", "error");
-    restore();
-  }
+function broadcastStatus(announcement) {
+  const label = statusLabel(announcement);
+  return el("span", { class: `broadcast-status${label === "Live" ? " broadcast-status--live" : ""}` }, label);
 }
 
-function openComposeModal(profile, existing = null) {
-  const body = el("form", {});
+function broadcastDate(timestamp, formatter = fullDate) {
+  const date = toDate(timestamp);
+  return date ? el("time", { datetime: date.toISOString() }, formatter.format(date)) : null;
+}
+
+function announcementItem(announcement, selected, onSelect) {
+  const meta = severityMeta(announcement.severity);
+  return el("li", {}, el("button", {
+    type: "button", class: "broadcast-item", "aria-label": `${announcement.title}, ${statusLabel(announcement)}`,
+    "aria-pressed": String(selected), "aria-controls": "broadcast-detail", onClick: onSelect,
+  }, [
+    el("span", { class: `broadcast-mark broadcast-mark--${meta.value}`, "aria-hidden": "true" }, icon(meta.icon)),
+    el("span", { class: "broadcast-item__main" }, [
+      el("span", { class: "broadcast-item__meta" }, [broadcastStatus(announcement), broadcastDate(announcement.createdAt, shortDate)]),
+      el("strong", { class: "broadcast-item__title" }, announcement.title),
+      el("span", { class: "broadcast-item__excerpt" }, announcement.message),
+    ]),
+  ]));
+}
+
+function announcementDetail(profile, announcement, refresh) {
+  const meta = severityMeta(announcement.severity);
+  const expiry = broadcastDate(announcement.expiresAt);
+  const edit = el("button", { type: "button", class: "btn btn--sm btn--outline", "aria-haspopup": "dialog",
+    onClick: () => openComposeModal(profile, announcement, refresh) }, [icon("edit", { "aria-hidden": "true" }), "Edit"]);
+  const toggle = el("button", { type: "button", class: "btn btn--sm btn--ghost", onClick: async (event) => {
+    const active = !announcement.active;
+    const restore = busyButton(event.currentTarget, active ? "Resuming…" : "Ending…");
+    try {
+      await setAnnouncementActive(profile.uid, announcement.id, active);
+      const expiredOnResume = active && !isCurrentlyLive({ ...announcement, active });
+      toast(expiredOnResume ? "Update the expiry to make this announcement visible." : active ? "Announcement resumed." : "Announcement ended.",
+        expiredOnResume ? "warning" : "success");
+      await refresh(announcement.id);
+    } catch (err) {
+      toast(err.message || "Couldn't update that announcement.", "error");
+    } finally {
+      restore();
+    }
+  } }, [icon(announcement.active ? "pause_circle" : "play_circle", { "aria-hidden": "true" }), announcement.active ? "End" : "Resume"]);
+  const menuTrigger = el("summary", { class: "btn btn--sm btn--ghost", "aria-label": "More announcement actions" },
+    icon("more_horiz", { "aria-hidden": "true" }));
+  const more = el("details", { class: "broadcast-detail__more", onKeydown: event => {
+    if (event.key === "Escape" && more.open) {
+      more.open = false;
+      menuTrigger.focus();
+    }
+  } }, [menuTrigger, el("div", { class: "broadcast-detail__menu" }, el("button", { type: "button", class: "btn btn--ghost btn--sm",
+    onClick: () => {
+      more.open = false;
+      menuTrigger.focus();
+      confirmDelete(profile, announcement, refresh);
+    } }, [icon("delete", { "aria-hidden": "true" }), "Delete announcement"]))]);
+
+  return el("article", { class: "broadcast-reader" }, [
+    el("header", { class: "broadcast-reader__header" }, [
+      el("div", { class: "broadcast-reader__labels" }, [
+        broadcastStatus(announcement),
+        el("span", { class: `broadcast-severity broadcast-mark--${meta.value}` }, [icon(meta.icon, { "aria-hidden": "true" }), meta.label]),
+      ]),
+      el("div", { class: "broadcast-reader__actions" }, [edit, toggle, more]),
+      el("h3", {}, announcement.title),
+      el("div", { class: "broadcast-reader__metadata" }, [
+        el("span", {}, ["Posted ", broadcastDate(announcement.createdAt) || "—"]),
+        expiry ? el("span", {}, [statusLabel(announcement) === "Expired" ? "Expired " : "Auto-hide ", expiry]) : null,
+      ]),
+    ]),
+    el("div", { class: "broadcast-reader__body" }, el("p", {}, announcement.message)),
+  ]);
+}
+
+function confirmDelete(profile, announcement, refresh) {
+  const cancel = el("button", { type: "button", class: "btn btn--outline", onClick: () => close() }, "Cancel");
+  const body = el("div", { class: "broadcast-delete" }, [
+    el("p", {}, ["Permanently delete ", el("strong", {}, announcement.title), "?"]),
+    el("div", { class: "broadcast-compose__footer" }, [cancel, el("button", { type: "button", class: "btn btn--danger", onClick: async (event) => {
+      const restore = busyButton(event.currentTarget, "Deleting…");
+      try {
+        await deleteAnnouncement(profile.uid, announcement.id);
+        toast("Announcement deleted.", "success");
+        close();
+        await refresh();
+      } catch (err) {
+        toast(err.message || "Couldn't delete that announcement.", "error");
+        restore();
+      }
+    } }, "Delete announcement")]),
+  ]);
+  const close = openRecordModal("Delete announcement", body, cancel);
+}
+
+function openComposeModal(profile, existing, refresh) {
+  const body = el("form", { class: "broadcast-compose" });
 
   const severitySelect = el(
     "select",
-    { id: "a-severity" },
+    { id: "a-severity", "aria-describedby": "a-severity-hint" },
     SEVERITIES.map((s) => el("option", { value: s.value, ...(existing?.severity === s.value ? { selected: "true" } : {}) }, s.label))
   );
-  const severityHint = el("p", { class: "text-sm text-muted", style: "margin: 4px 0 0;" });
+  const severityHint = el("p", { id: "a-severity-hint", class: "broadcast-compose__hint" });
   function refreshHint() {
     severityHint.textContent = severityMeta(severitySelect.value).description;
   }
@@ -135,15 +229,17 @@ function openComposeModal(profile, existing = null) {
 
   const titleInput = el("input", {
     id: "a-title",
+    required: "",
     value: existing?.title || "",
-    placeholder: "e.g. End of Term Congratulations & Happy Holidays",
+    placeholder: "Give your announcement a title",
   });
   const messageTextarea = el(
     "textarea",
     {
       id: "a-message",
+      required: "",
       rows: "6",
-      placeholder: "Compose your announcement or letter to school administrators and staff...",
+      placeholder: "Write your message to school staff…",
     },
     existing?.message || ""
   );
@@ -156,75 +252,56 @@ function openComposeModal(profile, existing = null) {
   const emailCheckbox = el("input", {
     type: "checkbox",
     id: "a-email-broadcast",
-    style: "width:18px; height:18px; cursor:pointer;",
-    onChange: (e) => {
-      const optWrap = document.getElementById("a-email-style-wrap");
-      if (optWrap) optWrap.style.display = e.target.checked ? "block" : "none";
-    },
+    "aria-controls": "a-email-style-wrap",
   });
 
-  const emailStyleSelect = el("select", {
-    id: "a-email-style",
-    style: "font-size:12px; padding:6px 10px; border-radius:6px; width:100%;",
-  }, [
-    el("option", { value: "letter", selected: "true" }, "Clean Executive Letter (Editorial typography, no tables or pills)"),
-    el("option", { value: "status_report" }, "System Service Report (Includes status pill & server table)"),
+  const emailStyleSelect = el("select", { id: "a-email-style" }, [
+    el("option", { value: "letter" }, "Letter"),
+    el("option", { value: "status_report" }, "Service status report"),
   ]);
+  const emailOptions = el("div", { id: "a-email-style-wrap", hidden: "" }, recordField("Email format", emailStyleSelect));
+  emailCheckbox.addEventListener("change", () => { emailOptions.hidden = !emailCheckbox.checked; });
+  const severityField = recordField("Severity", severitySelect);
+  severityField.append(severityHint);
+  const cancel = el("button", { type: "button", class: "btn btn--outline", onClick: () => close() }, "Cancel");
 
   body.append(
-    el("div", { class: "field" }, [el("label", {}, "Severity"), severitySelect, severityHint]),
-    el("div", { class: "field" }, [el("label", {}, "Title"), titleInput]),
-    el("div", { class: "field" }, [el("label", {}, "Message"), messageTextarea]),
-    el("div", { class: "field" }, [
-      el("label", {}, "Auto-hide at (optional)"),
-      expiresInput,
-      el("p", { class: "text-sm text-muted", style: "margin: 4px 0 0;" }, "Leave blank to keep it up until you End it yourself."),
+    recordField("Title", titleInput),
+    recordField("Message", messageTextarea),
+    el("div", { class: "broadcast-compose__options" }, [
+      severityField, recordField("Auto-hide at (optional)", expiresInput),
     ]),
-    el("div", {
-      class: "field",
-      style: "margin: 12px 0 20px; padding: 14px; background: var(--color-surface-soft); border-radius: var(--radius-md); border: 1px solid var(--color-line); display:flex; flex-direction:column; gap:10px;",
-    }, [
-      el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
-        emailCheckbox,
-        el("label", { for: "a-email-broadcast", style: "margin:0; cursor:pointer; font-weight:600; font-size:var(--fs-sm); color:var(--color-ink);" }, [
-          icon("mail", "text-xs", "style: vertical-align:middle; margin-right:4px; color:var(--color-primary-700);"),
-          "Also email notification to all School Administrators",
-        ]),
-      ]),
-      el("div", { id: "a-email-style-wrap", style: "display:none; padding-left:26px;" }, [
-        el("label", { style: "display:block; font-size:12px; color:var(--color-ink-muted); margin-bottom:4px;" }, "Email Presentation Format:"),
-        emailStyleSelect,
-      ]),
+    el("div", { class: "broadcast-compose__delivery" }, [
+      el("label", { for: emailCheckbox.id }, [emailCheckbox, "Also email school administrators"]),
+      emailOptions,
     ]),
-    el("button", { type: "submit", class: "btn btn--primary btn--block" }, [
-      icon(existing ? "save" : "campaign"),
-      existing ? "Save Changes" : "Post Announcement",
-    ])
+    el("div", { class: "broadcast-compose__footer" }, [cancel, el("button", { type: "submit", class: "btn btn--primary" }, [
+      icon(existing ? "save" : "campaign", { "aria-hidden": "true" }), existing ? "Save changes" : "Post announcement",
+    ])]),
   );
   refreshHint();
 
-  const close = openModal(existing ? "Edit Announcement" : "New Announcement", body);
+  const close = openRecordModal(existing ? "Edit announcement" : "New announcement", body, titleInput);
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const restore = busyButton(e.submitter, "Saving…");
+    const restore = busyButton(e.submitter, existing ? "Saving…" : "Posting…");
     const payload = {
       title: titleInput.value.trim(),
       message: messageTextarea.value.trim(),
       severity: severitySelect.value,
       expiresAt: expiresInput.value || null,
     };
+    const emailStyle = emailCheckbox.checked ? emailStyleSelect.value : null;
+    let id = existing?.id;
     try {
       if (existing) {
         await updateAnnouncement(profile.uid, existing.id, payload);
-        toast("Announcement updated.", "success");
       } else {
-        await createAnnouncement(profile.uid, payload);
-        toast("Announcement posted - it'll show up for staff on their next page load.", "success");
+        id = await createAnnouncement(profile.uid, payload);
       }
-
-      if (document.getElementById("a-email-broadcast")?.checked) {
-        const style = document.getElementById("a-email-style")?.value || "letter";
+      toast(existing ? "Announcement updated." : "Announcement posted.", "success");
+      if (emailStyle) {
         try {
           const idToken = await auth.currentUser?.getIdToken();
           const res = await fetch("/.netlify/functions/broadcast-service-announcement", {
@@ -235,27 +312,24 @@ function openComposeModal(profile, existing = null) {
             },
             body: JSON.stringify({
               serviceName: "Eeskia Platform Operations",
-              emailStyle: style,
+              emailStyle,
               headline: payload.title,
               message: payload.message,
               summary: payload.message,
             }),
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.broadcastCount > 0) {
-              toast(`Email letter dispatched to ${data.broadcastCount} school administrator(s).`, "success");
-            } else if (data.error) {
-              toast(`Email notice: ${data.error}`, "warning");
-            }
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.broadcastCount > 0) {
+            toast(`Email sent to ${data.broadcastCount} school administrator${data.broadcastCount === 1 ? "" : "s"}.`, "success");
+          } else if (!res.ok || data?.error) {
+            toast(data?.error || "The announcement was saved, but the email could not be sent.", "warning");
           }
-        } catch (mailErr) {
-          console.warn("Email broadcast error:", mailErr);
+        } catch {
+          toast("The announcement was saved, but the email could not be sent.", "warning");
         }
       }
       close();
-      const { renderRoute } = await import("../js/router.js");
-      renderRoute();
+      await refresh(id, !existing);
     } catch (err) {
       toast(err.message || "Couldn't save that announcement.", "error");
       restore();
