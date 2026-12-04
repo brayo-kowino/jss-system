@@ -23,7 +23,8 @@ import {
 import { db } from "../firebase-config.js";
 import { slugify } from "./academic.service.js";
 import { logAction } from "./audit.service.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { canReadReceipts } from "./school-permissions.js";
+import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { scopedId } from "../utils.js";
 import { listStudents } from "./student.service.js";
 import { loadGraduationRecord } from "./alumni.service.js";
@@ -289,6 +290,12 @@ export async function listFeeStatusesForPeriod({ grade, academicYear, term }) {
 
 export async function getFeeSummary({ studentId, grade, academicYear, term }) {
   const schoolId = getCurrentSchoolId();
+  if (!canReadReceipts(getCurrentProfile()?.role)) {
+    const summary = await getDoc(doc(db, "student_fee_status", feeStatusId(schoolId, studentId, academicYear, term)));
+    if (!summary.exists()) throw new Error("The fee balance has not been confirmed for this term.");
+    const { expected, paid, balance } = summary.data();
+    return { expected, paid, balance };
+  }
   const structDocId = structureId(schoolId, grade, academicYear, term);
   const structureSnap = await getDoc(doc(db, "fees", structDocId));
   const expected = structureSnap.exists() ? Number(structureSnap.data().amount) || 0 : 0;

@@ -7,6 +7,7 @@ import {
   collection,
   doc,
   setDoc,
+  deleteDoc,
   getDoc,
   getDocFromServer,
   runTransaction,
@@ -793,6 +794,10 @@ export async function createSharedTimetable(userId, {
   const shareUrl = buildDeepLink("/shared-timetable", { id: shareId });
 
   return { shareId, shareUrl, payload };
+}
+
+export async function revokeSharedTimetable(shareId) {
+  await deleteDoc(doc(db, "shared_timetables", shareId));
 }
 
 export async function getSharedTimetable(shareId, pin) {

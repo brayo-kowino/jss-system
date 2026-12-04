@@ -153,7 +153,7 @@ function renderNotificationsTab(panel, profile) {
   }
 
   // 1. KPI Metrics Grid
-  panel.append(renderNotificationKpis());
+  panel.append(renderNotificationKpis(profile));
 
   // 2. Clean Quick Templates Toolbar
   if (canManage) {
@@ -204,7 +204,7 @@ function renderNotificationsTab(panel, profile) {
   panel.append(tableCard);
 }
 
-function renderNotificationKpis() {
+function renderNotificationKpis(profile) {
   const total = notifications.length;
   const delivered = notifications.filter((n) => n.status === "delivered").length;
   const queued = notifications.filter((n) => n.status === "queued").length;
@@ -214,7 +214,7 @@ function renderNotificationKpis() {
     { label: "Total Sent", value: total, icon: "send", color: "blue" },
     { label: "Delivered", value: delivered, icon: "mark_email_read", color: "green" },
     { label: "Queued", value: queued, icon: "schedule", color: "gold" },
-    { label: "Reachable Parents", value: `${contactable}/${parents.length}`, icon: "contacts", color: "blue" },
+    ...(canReadGuardians(profile.role) ? [{ label: "Reachable Parents", value: `${contactable}/${parents.length}`, icon: "contacts", color: "blue" }] : []),
   ];
 
   const grid = el("div", { class: "md3-kpi-grid module-metrics", style: "margin-bottom:var(--sp-4);" });
@@ -441,7 +441,7 @@ async function openComposeModal(profile, opts = {}) {
   function refreshPreview() {
     gradeField.style.display = audienceSelect.value === "grade" ? "" : "none";
     const recipients = resolveRecipients(currentAudience(), { students, parents });
-    recipientPreview.textContent = `${recipients.length} parent(s) will receive this.`;
+    recipientPreview.textContent = !canReadGuardians(profile.role) ? "The delivery service will match the selected audience." : `${recipients.length} parent(s) will receive this.`;
   }
 
   audienceSelect.addEventListener("change", refreshPreview);
@@ -473,7 +473,7 @@ async function openComposeModal(profile, opts = {}) {
     }
     const audience = currentAudience();
     const recipients = resolveRecipients(audience, { students, parents });
-    if (!recipients.length) {
+    if (canReadGuardians(profile.role) && !recipients.length) {
       toast("No parents match this audience yet.", "error");
       restore();
       return;

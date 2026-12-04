@@ -591,11 +591,12 @@ service cloud.firestore {
     }
     // Shared Timetables - unguessable shareId token allows direct single-doc get only; no public listing or scraping
     match /shared_timetables/{docId} {
-      // Public viewing goes through the PIN-checked, field-filtered handler.
       allow get, list: if false;
-      allow create: if isStaff() && ownsIncoming();
-      allow update: if canManageAcademicStructure() && ownsBoth();
-      allow delete: if canManageAcademicStructure() && ownsExisting();
+      allow create: if isStaff() && ownsIncoming()
+        && request.resource.data.createdAt == request.time && request.resource.data.createdBy == request.auth.uid
+        && !request.resource.data.keys().hasAny(['teachers']);
+      allow update: if false; // Issue a fresh link for a new snapshot.
+      allow delete: if ownsExisting() && (canManageAcademicStructure() || resource.data.createdBy == request.auth.uid);
     }
 
     // Assessments - read broadly (marks entry, grading, report cards, the
@@ -684,9 +685,16 @@ service cloud.firestore {
     // limited to class_teacher (their own class, enforced client-side by
     // which roster they're shown) and admin/principal (any class).
     match /attendance/{docId} {
+      function correctRegister() {
+        let day = request.resource.data;
+        let grade = day.grade.trim().replace('\\s+', '_').replace('[/\\\\]+', '-');
+        let stream = day.stream.trim().replace('\\s+', '_').replace('[/\\\\]+', '-');
+        return day.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && docId == mySchoolId() + '__' + grade + (stream == '' ? '' : '__' + stream) + '__' + day.date;
+      }
       allow read: if premiumModules() && isStaff() && ownsExisting();
-      allow create: if canMarkAttendance() && ownsIncoming();
-      allow update: if canMarkAttendance() && ownsBoth()
+      allow create: if canMarkAttendance() && ownsIncoming() && correctRegister();
+      allow update: if canMarkAttendance() && ownsBoth() && correctRegister()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['grade', 'stream', 'date']);
       allow delete: if false;
     }

@@ -33,6 +33,7 @@ import {
   clearSlot,
   clearDoubleSlot,
   createSharedTimetable,
+  revokeSharedTimetable,
   downloadStandaloneTimetableHtml,
   isDoubleEligibleSubject,
   isBreakPeriod,
@@ -439,6 +440,20 @@ export function openShareTimetableModal({
       ]),
     ]);
 
+    linkBox.append(el("button", {
+      type: "button", class: "btn btn--ghost btn--sm",
+      onClick: async event => {
+        if (!window.confirm("Revoke this timetable link?")) return;
+        const restore = busyButton(event.currentTarget, "Revoking…");
+        try {
+          await revokeSharedTimetable(currentShareResult.shareId);
+          currentShareResult = null;
+          linkOutputMount.replaceChildren();
+          toast("Timetable link revoked.", "success");
+        } catch (error) { toast(error.message || "Could not revoke the link.", "error"); }
+        finally { restore(); }
+      },
+    }, "Revoke link"));
     linkOutputMount.append(linkBox);
   }
 

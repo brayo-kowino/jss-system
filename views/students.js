@@ -679,7 +679,7 @@ function openStudentProfile(profile, student, initialTab = "overview") {
 
   // Reuse saved results across the profile's tabs until it is reopened.
   const loaders = {
-    overview: (content) => renderOverviewTab(content, student, graduation, readResults),
+    overview: (content) => renderOverviewTab(content, student, graduation, readResults, profile),
     academic: (content) => renderAcademicTab(content, readResults),
     fees: (content) => canReadReceipts(profile.role) && renderFeesTab(content, profile, student, graduation, readResults),
     attendance: (content) => renderAttendanceTab(content, student, graduation, readResults),
@@ -790,7 +790,7 @@ function detailItem(label, value) {
   return el("div", { class: "detail-item" }, [el("label", {}, label), el("div", {}, value || "N/A")]);
 }
 
-async function renderOverviewTab(panel, student, graduation, readResults) {
+async function renderOverviewTab(panel, student, graduation, readResults, profile) {
   panel.innerHTML = "";
   panel.append(loadingRow());
 
@@ -798,7 +798,7 @@ async function renderOverviewTab(panel, student, graduation, readResults) {
   const [feeSummary, results, exit] = await Promise.all([
     (graduation
       ? Promise.all([graduation, resultsRequest]).then(([record, reports]) =>
-        record && getGraduateFeeHistory(student.id, record, reports, settings.terms || []))
+        record && canReadReceipts(profile?.role) && getGraduateFeeHistory(student.id, record, reports, settings.terms || []))
       : settings.currentAcademicYear && settings.currentTerm
         ? getFeeSummary({ studentId: student.id, grade: student.grade, academicYear: settings.currentAcademicYear, term: settings.currentTerm })
         : Promise.resolve(null)).catch(() => null),

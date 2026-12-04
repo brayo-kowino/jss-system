@@ -173,11 +173,11 @@ describe('Schools Collection Rules', () => {
     const admin = authedDb(env, 'office');
     const teacher = authedDb(env, 'homeroom');
     const day = { schoolId: SCHOOL_A_ID, grade: 'G7', stream: 'A', teacherId: 'faculty', date: '2026-12-04' };
-    await assertSucceeds(setDoc(doc(teacher, 'attendance', 'day'), day));
-    await assertFails(setDoc(doc(teacher, 'attendance', 'other'), { ...day, stream: 'B' }));
+    await assertSucceeds(setDoc(doc(teacher, 'attendance', SCHOOL_A_ID + '__G7__A__2026-12-04'), day));
+    await assertFails(setDoc(doc(teacher, 'attendance', SCHOOL_A_ID + '__G7__B__2026-12-04'), { ...day, stream: 'B' }));
     await assertFails(getDoc(doc(unauthDb(env), 'shared_timetables', 'schedule')));
     await policy({ subscriptionPlan: 'starter' });
-    await assertFails(setDoc(doc(admin, 'attendance', 'day'), day));
+    await assertFails(setDoc(doc(admin, 'attendance', SCHOOL_A_ID + '__G7__A__2026-12-04'), day));
     await assertFails(setDoc(doc(admin, 'result_releases', 'release'), { schoolId: SCHOOL_A_ID }));
     await assertSucceeds(setDoc(doc(admin, 'students', 'learner'), studentFactory(SCHOOL_A_ID)));
     await policy({ status: 'suspended' });
