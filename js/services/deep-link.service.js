@@ -439,7 +439,6 @@ export function renderAlienNotFound(container, { badRoute = "", routes = {}, aut
 // ---------------------------------------------------- Post-Login Deep-Link Return --
 
 export const POST_LOGIN_REDIRECT_KEY = "eeskia_post_login_redirect";
-
 /**
  * Saves a target deep link destination to sessionStorage so an unauthenticated visitor
  * can be redirected back to their intended page and query parameters after logging in.

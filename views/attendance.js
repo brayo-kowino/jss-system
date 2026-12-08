@@ -2,13 +2,7 @@ import { listClasses } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
 import { getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
-import {
-  STATUSES,
-  todayStr,
-  getAttendanceForClassDate,
-  saveAttendance,
-  listAttendanceForClassPeriod,
-  summarizeForRoster,
+import {STATUSES, todayStr,getAttendanceForClassDate,saveAttendance,listAttendanceForClassPeriod,summarizeForRoster,
 } from "../js/services/attendance.service.js";
 import { el, icon, toast, formatDate, skeleton, busyButton } from "../js/utils.js";
 import { datePickerInput } from "../js/components/datepicker.js";

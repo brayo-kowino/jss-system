@@ -43,7 +43,7 @@ function getTeacherInitials(subjectCode, grade, stream) {
   });
   if (!teacher) {
     teacher = allTeachers.find((t) => (t.teachingAssignments || []).some(a => a.subjectCode === subjectCode));
-  }
+  }  
 
   if (!teacher || !teacher.fullName) return "—";
   
@@ -60,7 +60,7 @@ function getTeacherInitials(subjectCode, grade, stream) {
 
 function getClassTeacherName(grade, stream) {
   if (!allTeachers || !allTeachers.length) return "";
-  const target1 = stream ? `${grade}|${stream}` : `${grade}|`;
+  const target1 = stream ? `${grade}| ${stream}` : `${grade}|`;
   let teacher = allTeachers.find((t) => t.homeroom === target1);
   if (!teacher && stream) {
     teacher = allTeachers.find((t) => t.homeroom === `${grade}|`);

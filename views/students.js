@@ -1,47 +1,17 @@
 import { loadStudentPhoto } from "../js/services/student-photo.js";
 import { canReadGuardians, canReadReceipts } from "../js/services/school-permissions.js";
-import {
-  listStudents,
-  registerStudent,
-  updateStudent,
-  transferStudent,
-  setStudentStatus,
-} from "../js/services/student.service.js";
+import {listStudents,registerStudent,updateStudent,transferStudentsetStudentStatus,} from "../js/services/student.service.js";
 import { listParents } from "../js/services/parent.service.js";
 import { ALUMNI_ROLES, loadGraduationRecord } from "../js/services/alumni.service.js";
 import { listClasses, seedDefaultsIfEmpty } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
-import {
-  listFeeStructures,
-  listPaymentsForStudent,
-  recordPayment,
-  getFeeSummary,
-  getGraduateFeeHistory,
-  formatKES,
-  PAYMENT_METHODS,
-} from "../js/services/fee.service.js";
+import {listFeeStructures, listPaymentsForStudent, recordPayment, getFeeSummary, getGraduateFeeHistory, formatKES, PAYMENT_METHODS,} from "../js/services/fee.service.js";
 import { isGraduatePeriod } from "../js/services/graduate-fees.js";
 import { listResultsForStudent, reportModeLabel, positionScopeTag, pickHeadlineResult } from "../js/services/grading.service.js";
 import { listAttendanceForClassPeriod, summarizeForRoster } from "../js/services/attendance.service.js";
 import { listLogsForEntity } from "../js/services/audit.service.js";
-import {
-  ISSUE_CATEGORIES,
-  issueCategoryLabel,
-  raiseIssue,
-  listIssuesForStudent,
-  listOpenIssues,
-  resolveIssue,
-} from "../js/services/student-issue.service.js";
-import {
-  buildTemplateCsv,
-  downloadTemplateXlsx,
-  parseStudentsFile,
-  parseStudentsCsv,
-  validateStudentRows,
-  commitStudentRows,
-  buildErrorReportCsv,
-  downloadCsv,
-} from "../js/services/student-import.service.js";
+import {ISSUE_CATEGORIES,issueCategoryLabel,raiseIssuelistIssuesForStudent,listOpenIssues,resolveIssue,} from "../js/services/student-issue.service.js";
+import {buildTemplateCsv,downloadTemplateXlsx, parseStudentsFile, parseStudentsCsv, validateStudentRows, commitStudentRows, buildErrorReportCsv, downloadCsv,} from "../js/services/student-import.service.js";
 import { openModal } from "../js/components/modal.js";
 import { datePickerInput, datePickerField } from "../js/components/datepicker.js";
 import { el, icon, toast, formatDate, busyButton, spinner, attachSearchClear, makeCopyable, renderEmptyState, animateNumber } from "../js/utils.js";
