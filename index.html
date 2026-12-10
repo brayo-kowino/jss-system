@@ -459,6 +459,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .price-amount .price-value { font: 700 clamp(1.75rem, 2.7vw, 2.3rem)/1.15 var(--font-display); }
 .price-amount .price-note { margin: 0; }
 .price-note { font-size: 0.8rem; color: var(--ink-soft); margin-top: 2px; font-weight: 600; }
+.starter-rate { margin-top: 10px; padding: 9px 11px; border-radius: 8px; background: var(--blue-100); color: var(--navy-900); font-size: 0.8rem; }
+.starter-rate strong { font-weight: 800; white-space: nowrap; }
 .price-card ul { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
 .price-card ul li { display: flex; gap: 10px; font-size: 0.94rem; font-weight: 600; }
 .price-card ul li .chk { flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--blue-100); color: var(--navy-700); display: flex; align-items: center; justify-content: center; margin-top: 2px; font-size: 12px; }
@@ -923,8 +925,13 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="pricing-grid">
       <div class="price-card reveal">
         <h3>Starter</h3>
-        <p class="tier-desc">For schools getting started with digital CBC grading, fees, timetable, and records.</p>
-        <div class="price-amount"><span class="price-note">From</span><span class="price-value">KES 5,000</span><span class="price-note">per school year</span></div>
+        <p class="tier-desc">CBC grading, fees, timetables and student records for one school.</p>
+        <div class="price-amount">
+          <span class="price-note">From</span>
+          <span class="price-value">KES 5,000</span>
+          <span class="price-note">per school year for up to 150 learners</span>
+        </div>
+        <p class="starter-rate"><strong>KES 7,500</strong> per school year for 151–300 learners.</p>
         <ul>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Student records & admission</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> CBC grading & report cards</li>
@@ -970,7 +977,8 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="pricing-disclaimer reveal">
       <p>
         <span class="material-symbols-rounded" aria-hidden="true" style="vertical-align:-3px;font-size:1.2rem;color:var(--navy-700);margin-right:4px;">info</span>
-        Prices vary with school size, stream count and setup needs. <a href="#contact">Ask for a tailored quote.</a>
+        Custom setup and data migration are quoted separately from the annual subscription.
+        <a href="#contact">Ask for a tailored quote</a> for more than 300 learners or multiple campuses.
       </p>
       <p id="free-term" style="margin-top:8px;">Coming from Iskify360? <a href="#demo">Ask whether the free-term offer is available for your school.</a></p>
     </div>
