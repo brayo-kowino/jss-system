@@ -96,7 +96,7 @@
   --shadow-lg: 0 24px 60px rgba(11, 37, 69, 0.18);
 
   --ease: cubic-bezier(.4, 0, .2, 1);
-  --container: 1180px;
+  --container: 1240px;
 }
 
 * { box-sizing: border-box; }
@@ -144,7 +144,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .skip-link:focus { left: 0; }
 :focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
-.container { max-width: var(--container); margin: 0 auto; padding: 0 24px; }
+.container { max-width: var(--container); margin: 0 auto; padding-inline: clamp(18px, 2.5vw, 28px); }
 
 .eyebrow {
   display: inline-flex; align-items: center; gap: 8px;
@@ -153,14 +153,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 .eyebrow::before { content: ""; width: 22px; height: 1px; background: var(--gold); }
 
-.section { padding: 72px 0; scroll-margin-top: 84px; }
+.section { padding: clamp(34px, 4.3vw, 56px) 0; scroll-margin-top: 76px; }
 .section--dim { background: var(--cream-dim); }
 .section--navy { background: var(--navy-900); color: var(--blue-100); }
 .section--navy h2, .section--navy h3 { color: var(--white); }
 
-.section-head { max-width: 640px; margin: 0 0 40px; }
-.section-head h2 { font-size: clamp(1.8rem, 3vw, 2.4rem); margin-top: 10px; }
-.section-head p { color: var(--ink-soft); margin-top: 14px; font-size: 1.08rem; }
+.section-head { max-width: 640px; margin: 0 0 26px; }
+.section-head h2 { font-size: clamp(1.8rem, 3vw, 2.4rem); margin-top: 7px; }
+.section-head p { color: var(--ink-soft); margin-top: 9px; font-size: 1rem; }
 .section--navy .section-head p { color: #B9C9DC; }
 
 .reveal { opacity: 0; transform: translateY(24px); transition: opacity 600ms var(--ease), transform 600ms var(--ease); }
@@ -188,84 +188,122 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 .site-header {
   position: sticky; top: 0; z-index: 100;
-  background: rgba(250, 246, 240, 0.85); backdrop-filter: blur(10px);
-  border-bottom: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
   transition: box-shadow 220ms var(--ease), border-color 220ms var(--ease), background 220ms var(--ease);
 }
-.site-header.is-scrolled { background: rgba(250, 246, 240, 0.96); border-color: var(--line); box-shadow: var(--shadow-sm); }
-.nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 0; }
+.site-header.is-scrolled { background: rgba(255, 255, 255, 0.96); box-shadow: var(--shadow-sm); }
+.nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding-block: 7px; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand__mark { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); padding: 4px; background: var(--navy-900); }
 .brand__mark img { width: 100%; height: 100%; object-fit: contain; filter: invert(1) brightness(2); }
 .brand__word { font-family: var(--font-display); font-size: 1.4rem; font-weight: 700; color: var(--navy-900); }
+.nav > .brand { flex-shrink: 0; gap: 8px; }
+.nav .brand__mark { width: 36px; height: 36px; flex-shrink: 0; }
+.nav .brand__word { font-size: 1.3rem; }
 
-.nav__links { display: flex; align-items: center; gap: 32px; }
-.nav__links a { position: relative; font-size: 0.98rem; font-weight: 700; color: var(--ink); padding: 6px 0; }
-.nav__links a::after { content: ""; position: absolute; left: 0; right: 100%; bottom: 0; height: 2px; background: var(--gold); transition: right 220ms var(--ease); }
-.nav__links a:hover::after { right: 0; }
+.nav__links { display: flex; align-items: center; gap: 4px; }
+.nav__links a, .nav__action-link { padding: 10px 12px; border-radius: 8px; color: var(--ink); font-size: 0.84rem; font-weight: 800; line-height: 1.3; white-space: nowrap; transition: background 180ms var(--ease), color 180ms var(--ease); }
+.nav__links a:hover, .nav__action-link:hover { background: var(--blue-100); color: var(--navy-700); }
 
-.nav__actions { display: flex; align-items: center; gap: 14px; }
-.nav__toggle { display: none; background: none; border: none; padding: 8px; flex-direction: column; gap: 5px; }
-.nav__toggle span { width: 24px; height: 2px; background: var(--navy-900); border-radius: 2px; transition: transform 220ms var(--ease), opacity 220ms var(--ease); }
+.nav__actions { display: flex; align-items: center; gap: 5px; }
+.nav__action-link { display: inline-flex; align-items: center; gap: 5px; }
+.nav__action-link .material-symbols-rounded { font-size: 18px; color: var(--navy-700); }
+.nav__login { color: var(--navy-700); }
+.nav__actions .btn--gold { margin-left: 5px; padding: 10px 14px; border-radius: 9px; font-size: 0.84rem; }
+.nav__toggle, .nav__mobile, .nav__scrim { display: none; }
+.nav__toggle { align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--navy-900); font-size: 0.86rem; font-weight: 800; }
+.nav__toggle .material-symbols-rounded { font-size: 20px; }
 
-@media (max-width: 900px) {
-  .nav__links { position: fixed; top: 70px; left: 0; right: 0; background: var(--cream); flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 24px 24px; border-bottom: 1px solid var(--line); transform: translateY(-8px); opacity: 0; pointer-events: none; transition: transform 220ms var(--ease), opacity 220ms var(--ease); }
-  .nav__links a { width: 100%; padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .nav__links.is-open { transform: translateY(0); opacity: 1; pointer-events: auto; }
+@media (max-width: 1060px) {
+  .nav { padding-block: 8px; }
   .nav__toggle { display: inline-flex; }
-  .nav__actions .btn--outline-navy { display: none; }
+  .nav__actions { gap: 8px; }
+  .nav__actions .nav__action-link { display: none; }
+  .nav__links {
+    position: absolute; z-index: 2; inset: calc(100% + 8px) 18px auto;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+    padding: 12px; max-height: calc(100dvh - 88px); overflow: auto; overscroll-behavior: contain;
+    border: 1px solid var(--line); border-radius: 14px;
+    background: var(--white); box-shadow: var(--shadow-lg);
+    visibility: hidden; opacity: 0; transform: translateY(-6px);
+    transition: opacity 180ms var(--ease), transform 180ms var(--ease), visibility 180ms;
+  }
+  .nav__links a {
+    display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 11px;
+    border-radius: 8px; background: var(--cream); font-size: 0.85rem; line-height: 1.3;
+  }
+  .nav__links a:hover { background: var(--cream-dim); }
+  .nav__links a .material-symbols-rounded { flex-shrink: 0; color: var(--navy-700); font-size: 18px; }
+  .nav__links a.nav__utility { border: 1px solid var(--line); background: var(--white); }
+  .nav__links a.nav__demo { grid-column: 1 / -1; justify-content: center; background: var(--gold); color: var(--navy-900); }
+  .nav__links.is-open { visibility: visible; opacity: 1; transform: none; }
+  .nav__scrim:not([hidden]) { display: block; position: absolute; inset: 100% 0 auto; height: 100dvh; background: rgba(11, 37, 69, 0.35); }
+  html:has(#navToggle[aria-expanded="true"]) { overflow: hidden; scrollbar-gutter: stable; }
 }
 
-.hero { padding: 64px 0 48px; overflow: clip; position: relative; }
-.hero::before {
-  content: ""; position: absolute; inset: -20% -10% auto -10%; height: 620px;
-  background: radial-gradient(60% 60% at 30% 20%, rgba(30,111,181,0.14), transparent 70%),
-              radial-gradient(50% 50% at 85% 10%, rgba(201,162,39,0.16), transparent 70%);
-  z-index: -1;
+@media (max-width: 480px) {
+  .nav__actions .btn--gold { display: none; }
 }
-.hero__grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav__links { transition: none; }
+}
+
+.hero {
+  padding: clamp(30px, 4.2vw, 54px) 0 clamp(32px, 4.2vw, 56px);
+  overflow: clip;
+  background:
+    radial-gradient(ellipse at 82% 22%, rgba(30,111,181,0.12), transparent 48%),
+    linear-gradient(120deg, var(--cream), #f9f6ed 53%, #f3f6fa);
+}
+.hero__grid { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: clamp(26px, 4vw, 52px); align-items: center; }
 .hero-in-left { animation: fadeInLeft 800ms var(--ease) both; }
 .hero-in-right { animation: fadeInRight 800ms var(--ease) 150ms both; }
 @keyframes fadeInLeft { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes fadeInRight { from { opacity: 0; transform: translateX(40px) } to { opacity: 1; transform: translateX(0) } }
 @media (prefers-reduced-motion: reduce) { .hero-in-left, .hero-in-right { animation: none; } }
-.hero h1 { font-size: clamp(2.4rem, 4.4vw, 3.5rem); letter-spacing: -0.01em; }
+.hero .eyebrow { color: var(--navy-700); margin-bottom: 10px; }
+.hero h1 { font: 800 clamp(2.3rem, 4.4vw, 3.65rem)/1.07 var(--font-body); letter-spacing: -.055em; text-wrap: balance; }
 .hero h1 em { font-style: normal; color: var(--navy-700); }
-.hero p.lead { margin-top: 18px; font-size: 1.18rem; color: var(--ink-soft); max-width: 520px; }
-.hero__ctas { display: flex; gap: 14px; margin-top: 30px; flex-wrap: wrap; }
-.hero__trust { display: flex; gap: 34px; margin-top: 40px; flex-wrap: wrap; }
-.hero__trust .num { font-family: var(--font-display); font-size: 1.8rem; color: var(--navy-900); font-weight: 700; }
-.hero__trust .lbl { font-size: 0.85rem; color: var(--ink-soft); margin-top: 2px; font-weight: 600; }
+.hero p.lead { margin-top: 14px; font-size: clamp(1rem, 1.4vw, 1.12rem); color: var(--ink-soft); max-width: 43ch; }
+.hero__ctas { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.hero__ctas .btn { min-height: 46px; padding: 10px 15px; border-radius: 10px; font-size: 0.88rem; }
+.hero__ctas .material-symbols-rounded { font-size: 18px; }
+.hero__trust { display: flex; gap: 8px 24px; margin-top: 20px; flex-wrap: wrap; }
+.hero__trust .num { font-family: var(--font-display); font-size: 1.32rem; color: var(--navy-900); font-weight: 700; line-height: 1.2; }
+.hero__trust .lbl { font-size: 0.76rem; color: var(--ink-soft); margin-top: 2px; font-weight: 700; }
 
 .mock { position: relative; }
-.mock__chrome { background: var(--white); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--line); overflow: hidden; }
-.mock__bar { display: flex; align-items: center; gap: 6px; padding: 12px 14px; background: var(--cream-dim); border-bottom: 1px solid var(--line); }
-.mock__bar span { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
-.mock__bar span:nth-child(1) { background: #E8A0A0; }
-.mock__bar span:nth-child(2) { background: #EBD08A; }
-.mock__bar span:nth-child(3) { background: #9FCBA8; }
-.mock__img { display: block; width: 100%; }
+.mock__chrome { background: var(--white); border-radius: 16px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); overflow: hidden; }
+.mock__bar { display: flex; align-items: center; gap: 7px; padding: 9px 13px; background: var(--navy-900); color: var(--white); font-size: 0.78rem; font-weight: 800; }
+.mock__bar .material-symbols-rounded { color: var(--gold-soft); font-size: 17px; }
+.mock__img { display: block; width: 100%; height: auto; }
 
 .float-chip {
-  position: absolute; background: var(--white); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
-  padding: 12px 16px; display: flex; align-items: center; gap: 10px; font-size: 0.88rem;
+  position: absolute; inset: auto 14px -14px auto; background: var(--white); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-md);
+  padding: 8px 12px; display: flex; align-items: center; gap: 8px; animation: floaty 4s ease-in-out infinite;
 }
-.float-chip .ic { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 19px; }
-.float-chip strong { display: block; color: var(--navy-900); font-size: 0.98rem; }
-.float-chip span.lbl { color: var(--ink-soft); font-size: 0.78rem; font-weight: 600; }
-.float-chip--a { top: -26px; left: -30px; animation-delay: 0s; }
-.float-chip--b { bottom: -22px; right: -26px; animation-delay: 1.4s; }
-@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+.float-chip .ic { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 17px; background: var(--gold-soft); color: #614A11; }
+.float-chip strong { display: block; color: var(--navy-900); font-size: 0.85rem; line-height: 1.2; }
+.float-chip span.lbl { color: var(--ink-soft); font-size: 0.7rem; font-weight: 700; }
+@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 @media (prefers-reduced-motion: reduce) { .float-chip { animation: none; } }
 
-@media (max-width: 980px) {
-  .hero__grid { grid-template-columns: 1fr; }
-  .mock { transform: none; margin-top: 40px; }
+@media (max-width: 760px) {
+  .hero__grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .hero h1 { font-size: clamp(2rem, 8vw, 3rem); }
+  .hero__trust { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+  .hero .hero__ctas .btn { padding-inline: 12px; }
   .float-chip { display: none; }
 }
 
-.trust-strip { padding: 22px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--white); }
-.trust-strip__row { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; text-align: center; color: var(--ink-soft); font-size: 0.95rem; font-weight: 600; }
+@media (max-width: 350px) {
+  .hero .hero__ctas .btn { width: 100%; }
+}
+
+.trust-strip { padding: 11px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--white); }
+.trust-strip__row { text-align: center; color: var(--ink-soft); font-size: 0.85rem; font-weight: 600; }
 .trust-strip__row strong { color: var(--navy-700); }
 
 .features-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
@@ -286,8 +324,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .feature-card h3 { font-size: 1.12rem; }
 .feature-card p { margin-top: 8px; color: var(--ink-soft); font-size: 0.95rem; }
 
-.tour-row { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; padding: 36px 0; border-bottom: 1px solid var(--line); }
-.tour-row:last-child { border-bottom: none; }
+.tour-row { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(22px, 4vw, 44px); align-items: center; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.section-head + .tour-row { padding-top: 0; }
+.tour-row:last-child { border-bottom: none; padding-bottom: 0; }
 .tour-row:nth-child(even) .tour-row__art { order: 2; }
 .tour-row h3 { font-size: 1.55rem; margin-top: 8px; }
 .tour-row p { color: var(--ink-soft); margin-top: 12px; font-size: 1.02rem; }
@@ -341,7 +380,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   z-index: 3;
 }
 .hotspot .material-symbols-rounded { font-size: 16px; font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 20; }
-.hotspot:hover, .hotspot:focus-visible { background: var(--navy-900); color: var(--gold); transform: translate(-50%, -50%) scale(1.12); }
+.hotspot:is(:hover, :focus-visible, .is-active) { background: var(--navy-900); color: var(--gold); transform: translate(-50%, -50%) scale(1.12); z-index: 5; }
 @keyframes pulse {
   0% { box-shadow: 0 0 0 0 rgba(201,162,39,0.55), var(--shadow-sm); }
   70% { box-shadow: 0 0 0 14px rgba(201,162,39,0), var(--shadow-sm); }
@@ -358,28 +397,28 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 .hotspot .tip .tip__label { display: block; color: var(--gold); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 3px; }
 .hotspot .tip::after { content: ""; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); border: 6px solid transparent; border-top-color: var(--navy-900); }
-.hotspot:hover .tip, .hotspot:focus-visible .tip { opacity: 1; transform: translateX(-50%) translateY(0); }
+.hotspot:is(:hover, :focus-visible, .is-active) .tip { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 .hotspot--edge-r .tip { left: auto; right: -6px; transform: translateY(6px); }
 .hotspot--edge-r .tip::after { left: auto; right: 16px; transform: none; }
-.hotspot--edge-r:hover .tip, .hotspot--edge-r:focus-visible .tip { transform: translateY(0); }
+.hotspot--edge-r:is(:hover, :focus-visible, .is-active) .tip { transform: translateY(0); }
 
 .hotspot--edge-l .tip { left: -6px; transform: translateY(6px); }
 .hotspot--edge-l .tip::after { left: 16px; transform: none; }
-.hotspot--edge-l:hover .tip, .hotspot--edge-l:focus-visible .tip { transform: translateY(0); }
+.hotspot--edge-l:is(:hover, :focus-visible, .is-active) .tip { transform: translateY(0); }
 
 .hotspot--below .tip { bottom: auto; top: 130%; transform: translateX(-50%) translateY(-6px); }
 .hotspot--below .tip::after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: var(--navy-900); }
-.hotspot--below:hover .tip, .hotspot--below:focus-visible .tip { transform: translateX(-50%) translateY(0); }
+.hotspot--below:is(:hover, :focus-visible, .is-active) .tip { transform: translateX(-50%) translateY(0); }
 
 @media (max-width: 640px) {
-  .hotspot { width: 24px; height: 24px; }
+  .hotspot { width: 28px; height: 28px; }
   .hotspot .material-symbols-rounded { font-size: 14px; }
   .hotspot .tip { max-width: 140px; font-size: 0.74rem; }
 }
 
-.why-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
-@media (max-width: 900px) { .why-grid { grid-template-columns: 1fr; gap: 36px; } }
+.why-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; align-items: start; }
+@media (max-width: 900px) { .why-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
 
 .diff-list { display: flex; flex-direction: column; gap: 22px; }
 .diff-item { display: flex; gap: 16px; }
@@ -394,6 +433,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 .compare-table td:first-child { color: var(--ink-soft); }
 .compare-table .no { color: #B3261E; }
 .compare-table .yes { color: var(--green); font-weight: 800; }
+
+@media (max-width: 560px) {
+  .compare-table { table-layout: fixed; }
+  .compare-table th, .compare-table td { padding: 8px; font-size: 0.78rem; overflow-wrap: anywhere; }
+}
 
 .pricing-toggle { display: inline-flex; align-items: center; gap: 14px; background: var(--white); border: 1px solid var(--line); padding: 6px; border-radius: 999px; margin-bottom: 40px; }
 .pricing-toggle button { border: none; background: transparent; padding: 10px 20px; border-radius: 999px; font-weight: 800; font-size: 0.9rem; color: var(--ink-soft); transition: background 220ms var(--ease), color 220ms var(--ease); }
@@ -411,15 +455,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 .ribbon { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--navy-900); font-size: 0.74rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 7px 16px; border-radius: 999px; box-shadow: var(--shadow-sm); }
 .tier-desc { color: var(--ink-soft); font-size: 0.92rem; margin-top: 6px; min-height: 40px; font-weight: 600; }
-.price-amount { font-family: var(--font-display); font-size: 2.5rem; margin-top: 20px; font-weight: 700; }
-.price-amount span { font-size: 0.98rem; font-family: var(--font-body); font-weight: 700; }
+.price-amount { display: grid; gap: 3px; margin-top: 18px; font-weight: 700; }
+.price-amount .price-value { font: 700 clamp(1.75rem, 2.7vw, 2.3rem)/1.15 var(--font-display); }
+.price-amount .price-note { margin: 0; }
 .price-note { font-size: 0.8rem; color: var(--ink-soft); margin-top: 2px; font-weight: 600; }
 .price-card ul { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
 .price-card ul li { display: flex; gap: 10px; font-size: 0.94rem; font-weight: 600; }
 .price-card ul li .chk { flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--blue-100); color: var(--navy-700); display: flex; align-items: center; justify-content: center; margin-top: 2px; font-size: 12px; }
 .price-card--featured ul li .chk { background: rgba(255,255,255,0.14); color: var(--gold); }
 .price-card .btn { margin-top: 26px; }
-.pricing-disclaimer { margin-top: 36px; background: var(--cream); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 18px 24px; max-width: 820px; margin-left: auto; margin-right: auto; text-align: center; }
+.pricing-disclaimer { margin-top: 22px; background: var(--cream); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 20px; max-width: 820px; margin-left: auto; margin-right: auto; text-align: center; }
 .pricing-disclaimer p { margin: 0; font-size: 0.95rem; color: var(--ink-soft); line-height: 1.6; }
 .pricing-disclaimer a { color: var(--navy-700); font-weight: 700; text-decoration: underline; }
 .pricing-disclaimer a:hover { color: var(--navy-900); }
@@ -437,7 +482,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .faq-a { max-height: 0; overflow: hidden; transition: max-height 320ms var(--ease); }
 .faq-a p { padding: 0 4px 20px; color: var(--ink-soft); max-width: 620px; font-size: 1rem; }
 
-.contact-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; }
+.contact-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 24px; }
 @media (max-width: 900px) { .contact-grid { grid-template-columns: 1fr; } }
 
 .form-card { background: var(--white); border-radius: var(--radius-lg); border: 1px solid var(--line); box-shadow: var(--shadow-md); padding: 32px; }
@@ -453,35 +498,42 @@ ul { margin: 0; padding: 0; list-style: none; }
 .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--navy-700); box-shadow: 0 0 0 3px var(--blue-100); }
 .field textarea { resize: vertical; min-height: 90px; }
 .form-note { font-size: 0.8rem; color: var(--ink-soft); margin-top: 12px; }
-.form-success { display: none; align-items: center; gap: 12px; background: #DEF0E2; color: var(--green); border-radius: 8px; padding: 14px 16px; margin-top: 16px; font-size: 0.92rem; font-weight: 700; }
-.form-success.is-visible { display: flex; }
-.form-success .material-symbols-rounded { font-size: 22px; flex-shrink: 0; }
+.form-note a { color: var(--navy-700); text-decoration: underline; text-underline-offset: .15em; }
+.form-feedback:not(:empty) { border-radius: 8px; padding: 12px 15px; margin-top: 14px; font-size: 0.9rem; font-weight: 700; }
+.form-feedback--success { background: #DEF0E2; color: #205C33; }
+.form-feedback--error { background: #F7DEDC; color: #8F231D; }
+#demoForm button:disabled { cursor: wait; opacity: 0.75; }
 
 .contact-card { background: var(--navy-900); color: var(--white); border-radius: var(--radius-lg); padding: 32px; display: flex; flex-direction: column; gap: 22px; position: relative; overflow: hidden; }
 .contact-card::before { content: ""; position: absolute; width: 220px; height: 220px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.08); top: -60px; right: -60px; }
 .contact-line { display: flex; gap: 14px; align-items: flex-start; }
 .contact-line .ic { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,0.1); color: var(--gold); display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 20px; }
 .contact-line strong { display: block; font-size: 0.95rem; }
+.contact-line div { min-width: 0; overflow-wrap: anywhere; }
 .contact-line span, .contact-line a { color: #B9C9DC; font-size: 0.9rem; font-weight: 600; }
 .contact-line a:hover { color: var(--gold-soft); }
 
-.cta-band { background: linear-gradient(120deg, var(--navy-900), var(--navy-700)); color: var(--white); padding: 60px 0; text-align: center; position: relative; overflow: hidden; }
+.cta-band { background: linear-gradient(120deg, var(--navy-900), var(--navy-700)); color: var(--white); padding: clamp(30px, 4vw, 44px) 0; text-align: center; position: relative; overflow: hidden; }
 .cta-band::before { content: ""; position: absolute; inset: 0; background: radial-gradient(40% 60% at 85% 20%, rgba(201,162,39,0.25), transparent 70%); }
 .cta-band h2 { color: var(--white); font-size: clamp(1.7rem, 3vw, 2.3rem); position: relative; }
 .cta-band p { color: #B9C9DC; margin-top: 12px; position: relative; font-size: 1.05rem; }
-.cta-band .hero__ctas { justify-content: center; position: relative; margin-top: 26px; }
+.cta-band .hero__ctas { justify-content: center; position: relative; margin-top: 18px; }
 
-.site-footer { background: var(--navy-900); color: #B9C9DC; padding: 52px 0 24px; }
-.footer-grid { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 36px; }
-@media (max-width: 800px) { .footer-grid { grid-template-columns: 1fr 1fr; } }
+.site-footer { background: var(--navy-900); color: #B9C9DC; padding: 36px 0 18px; }
+.footer-grid { display: grid; grid-template-columns: 1.1fr .9fr 1.35fr 1fr; gap: 30px; }
+@media (max-width: 800px) { .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .footer-grid { gap: 22px 16px; } .footer-brand, .footer-col--contact { grid-column: 1 / -1; } .footer-col--contact { grid-row: 2; } }
 .footer-brand p { margin-top: 14px; font-size: 0.9rem; max-width: 260px; }
+.footer-brand a { color: var(--gold-soft); font-weight: 800; text-decoration: underline; text-underline-offset: .15em; }
 .footer-col h5 { color: var(--white); font-family: var(--font-body); font-size: 0.84rem; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 14px; font-weight: 800; }
 .footer-col ul { display: flex; flex-direction: column; gap: 9px; }
-.footer-col a { font-size: 0.92rem; font-weight: 600; transition: color 200ms var(--ease); }
+.footer-col a { font-size: 0.92rem; font-weight: 600; transition: color 200ms var(--ease); overflow-wrap: anywhere; }
 .footer-col a:hover { color: var(--gold-soft); }
-.footer-bottom { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 40px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,0.12); font-size: 0.82rem; }
+.footer-col--contact a { display: inline-flex; align-items: center; gap: 8px; }
+.footer-col--contact a .material-symbols-rounded { flex-shrink: 0; color: var(--gold-soft); font-size: 17px; }
+.footer-bottom { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 22px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.12); font-size: 0.82rem; }
 .footer-social { display: flex; gap: 10px; }
-.footer-social a { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; transition: background 200ms var(--ease), border-color 200ms var(--ease); }
+.footer-social a { min-height: 36px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; transition: background 200ms var(--ease), border-color 200ms var(--ease); }
 .footer-social a:hover { background: var(--gold); border-color: var(--gold); color: var(--navy-900); }
 
 .count { font-variant-numeric: tabular-nums; }
@@ -497,24 +549,29 @@ ul { margin: 0; padding: 0; list-style: none; }
       <span class="brand__word">Eeskia</span>
     </a>
 
-    <nav class="nav__links" id="navLinks">
+    <nav class="nav__links" id="navLinks" aria-label="Main navigation">
       <a href="#features">Features</a>
       <a href="#tour">Product tour</a>
-      <a href="#why">Why us</a>
+      <a href="#dashboard">Dashboard</a>
       <a href="#pricing">Pricing</a>
-      <a href="#contact">Contact</a>
-      <a href="#siteFooter">Legal</a>
-      <a href="results/">Check results</a>
+      <a href="#why" class="nav__mobile">Why us</a>
+      <a href="#contact" class="nav__mobile">Contact</a>
+      <a href="results/" class="nav__mobile nav__utility">Check results</a>
+      <a href="app/" class="nav__mobile nav__utility"><span class="material-symbols-rounded" aria-hidden="true">login</span> Log in</a>
+      <a href="#demo" class="nav__mobile nav__demo">Request a demo</a>
     </nav>
 
     <div class="nav__actions">
-      <a href="app/" class="btn btn--outline-navy btn--sm">Log in</a>
+      <a href="results/" class="nav__action-link"><span class="material-symbols-rounded" aria-hidden="true">fact_check</span> Check results</a>
+      <a href="app/" class="nav__action-link nav__login">Log in</a>
       <a href="#demo" class="btn btn--gold btn--sm">Request a demo</a>
-      <button class="nav__toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
-        <span></span><span></span><span></span>
+      <button class="nav__toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="navLinks">
+        <span class="material-symbols-rounded" aria-hidden="true">menu</span>
+        <span id="navToggleLabel">Menu</span>
       </button>
     </div>
   </div>
+  <div class="nav__scrim" id="navScrim" aria-hidden="true" hidden></div>
 </header>
 
 <main id="main">
@@ -522,40 +579,37 @@ ul { margin: 0; padding: 0; list-style: none; }
 <section class="hero" id="top">
   <div class="container hero__grid">
     <div class="hero-in-left">
-      <h1>CBC grading, done <em>the way KICD actually defines it</em></h1>
-      <p class="lead">Eeskia weight-averages every CAT, assignment and exam into CBC grades and points, ranks students by pathway - STEM, Social Sciences, Arts &amp; Sports Science - and turns it into a printable report card in one click. Fees, attendance and timetables come built in too, but the grading engine is why schools switch to Eeskia.</p>
+      <span class="eyebrow">School management for Kenya</span>
+      <h1>CBC grading and <em>report cards</em></h1>
+      <p class="lead">Turn marks into CBC grades, pathway rankings and printable report cards. Manage fees, attendance and timetables in one place.</p>
       <div class="hero__ctas">
-        <a href="#demo" class="btn btn--navy">Request a free demo</a>
-        <a href="#pricing" class="btn btn--outline-navy">See pricing</a>
+        <a href="#demo" class="btn btn--navy">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
+        <a href="#dashboard" class="btn btn--outline-navy">View dashboard</a>
       </div>
       <div class="hero__trust">
         <div>
           <div class="num"><span class="count" data-target="7">0</span>+</div>
-          <div class="lbl">Schools onboarded</div>
+          <div class="lbl">Schools</div>
         </div>
         <div>
           <div class="num"><span class="count" data-target="2000">0</span>+</div>
-          <div class="lbl">Students managed</div>
+          <div class="lbl">Students</div>
         </div>
         <div>
           <div class="num"><span class="count" data-target="99">0</span>%</div>
-          <div class="lbl">Uptime this term</div>
+          <div class="lbl">Term uptime</div>
         </div>
       </div>
     </div>
 
     <div class="mock hero-in-right">
       <div class="mock__chrome">
-        <div class="mock__bar"><span></span><span></span><span></span></div>
-        <img class="mock__img" src="assets/eeskia-hero-image.png" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
+        <div class="mock__bar"><span class="material-symbols-rounded" aria-hidden="true">space_dashboard</span> Eeskia dashboard</div>
+        <img class="mock__img" src="assets/eeskia-hero-image.png" width="1366" height="768" fetchpriority="high" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
       </div>
-      <div class="float-chip float-chip--a">
-        <span class="ic" style="background:#DEF0E2;color:#2E7D46;"><span class="material-symbols-rounded" aria-hidden="true">check</span></span>
-        <div><strong>18% attendance</strong><span class="lbl">Today, all classes</span></div>
-      </div>
-      <div class="float-chip float-chip--b">
-        <span class="ic" style="background:#E9D9A0;color:#7A5E12;"><span class="material-symbols-rounded" aria-hidden="true">military_tech</span></span>
-        <div><strong>EE1 &middot; 8 pts</strong><span class="lbl">Top of Grade 8, STEM pathway</span></div>
+      <div class="float-chip">
+        <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">military_tech</span></span>
+        <div><strong>EE1 &middot; 8 points</strong><span class="lbl">Sample CBC grade</span></div>
       </div>
     </div>
   </div>
@@ -571,14 +625,14 @@ ul { margin: 0; padding: 0; list-style: none; }
   <div class="container">
     <div class="section-head reveal">
       <span class="eyebrow">What's inside</span>
-      <h2>A CBC grading engine first - a full school office around it</h2>
+      <h2>CBC grading and school operations</h2>
     </div>
 
     <div class="features-grid">
       <div class="feature-card reveal">
         <div class="ic"><span class="material-symbols-rounded" aria-hidden="true">school</span></div>
         <h3>CBC grading and pathways</h3>
-        <p>Every CAT, assignment and exam weight-averaged into a CBC grade and points, ranked by class and by pathway - STEM, Social Sciences, Arts &amp; Sports Science - with a report card ready to print or share.</p>
+        <p>Weight CATs, assignments and exams, then rank results by class or pathway and generate report cards.</p>
       </div>
       <div class="feature-card reveal">
         <div class="ic"><span class="material-symbols-rounded" aria-hidden="true">badge</span></div>
@@ -750,6 +804,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="section-head reveal">
       <span class="eyebrow">The dashboard</span>
       <h2>See your whole school at a glance</h2>
+      <p>Select a marker to learn what each dashboard widget shows.</p>
     </div>
 
     <div class="dash-showcase reveal">
@@ -862,26 +917,18 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="section-head reveal" style="max-width:100%;text-align:center;margin-left:auto;margin-right:auto;">
       <span class="eyebrow" style="justify-content:center;">Pricing</span>
       <h2>Simple, predictable pricing for every school</h2>
-      <p style="margin-left:auto;margin-right:auto;">Flexible plans tailored to your institution. All pricing is subject to adjustment based on school size, student population, and specific needs.</p>
-    </div>
-
-    <div style="text-align:center;margin-bottom:36px;">
-      <span class="reveal" style="display:inline-flex;align-items:center;gap:8px;background:var(--white);border:1px solid var(--line);padding:8px 22px;border-radius:999px;font-size:0.92rem;font-weight:700;color:var(--navy-700);box-shadow:0 2px 8px rgba(16,37,66,0.04);">
-        <span class="material-symbols-rounded" aria-hidden="true" style="font-size:1.15rem;color:var(--gold-500);">event_repeat</span>
-        Billed per school year
-      </span>
+      <p style="margin-left:auto;margin-right:auto;">Annual plans for individual schools and school groups.</p>
     </div>
 
     <div class="pricing-grid">
       <div class="price-card reveal">
         <h3>Starter</h3>
         <p class="tier-desc">For schools getting started with digital CBC grading, fees, timetable, and records.</p>
-        <div class="price-amount"><span class="price-value">5,000</span><span> KES / school year</span></div>
-        <p class="price-note">Base price · Subject to adjustment</p>
+        <div class="price-amount"><span class="price-note">From</span><span class="price-value">KES 5,000</span><span class="price-note">per school year</span></div>
         <ul>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Student records & admission</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> CBC grading & report cards</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Fee management & receipts <span style="background:var(--gold-soft);color:#7A5E12;font-size:0.75rem;padding:2px 7px;border-radius:999px;margin-left:4px;font-weight:800;">Included Offer</span></li>
+          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Fee management & receipts</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> School communications via email</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Timetable & school analytics</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Learner mascot avatar</li>
@@ -894,8 +941,7 @@ ul { margin: 0; padding: 0; list-style: none; }
         <span class="ribbon">Most popular</span>
         <h3>Growth</h3>
         <p class="tier-desc">For schools that need attendance registers, student photos, and full parent portal access.</p>
-        <div class="price-amount"><span class="price-value">10,000</span><span> KES / school year</span></div>
-        <p class="price-note">Base price · Subject to adjustment</p>
+        <div class="price-amount"><span class="price-note">From</span><span class="price-value">KES 10,000</span><span class="price-note">per school year</span></div>
         <ul>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Everything in Starter</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Class attendance tracking</li>
@@ -910,8 +956,7 @@ ul { margin: 0; padding: 0; list-style: none; }
       <div class="price-card reveal">
         <h3>District</h3>
         <p class="tier-desc">For school groups, multi-campus institutions, and county networks.</p>
-        <div class="price-amount" style="font-size:1.7rem;">Custom pricing</div>
-        <p class="price-note">Billed by agreement & tailored terms</p>
+        <div class="price-amount"><span class="price-note">School groups</span><span class="price-value">Custom pricing</span><span class="price-note">Terms by agreement</span></div>
         <ul>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Everything in Growth</li>
           <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Multi-school central dashboard</li>
@@ -925,8 +970,9 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="pricing-disclaimer reveal">
       <p>
         <span class="material-symbols-rounded" aria-hidden="true" style="vertical-align:-3px;font-size:1.2rem;color:var(--navy-700);margin-right:4px;">info</span>
-        <strong>Pricing Notice:</strong> All pricing is subject to adjustment based on school size, student population, stream count, and customized institutional needs. <a href="#contact">Reach out to our team for more info</a> or to request a tailored quote.
+        Prices vary with school size, stream count and setup needs. <a href="#contact">Ask for a tailored quote.</a>
       </p>
+      <p id="free-term" style="margin-top:8px;">Coming from Iskify360? <a href="#demo">Ask whether the free-term offer is available for your school.</a></p>
     </div>
   </div>
 </section>
@@ -1028,8 +1074,9 @@ ul { margin: 0; padding: 0; list-style: none; }
           </div>
 
           <button type="submit" class="btn btn--navy btn--block" style="margin-top:22px;">Request a demo</button>
-          <p class="form-note">By submitting this form, you agree to be contacted about Eeskia. We do not share your details with anyone else.</p>
-          <div class="form-success" id="formSuccess"><span class="material-symbols-rounded" aria-hidden="true">check_circle</span> Thank you. We will reach out within one business day.</div>
+          <p class="form-note">We’ll use your details to respond to your request. See our <a href="data-protection.html">data protection page</a>.</p>
+          <p class="form-feedback form-feedback--success" id="formSuccess" role="status" aria-atomic="true"></p>
+          <p class="form-feedback form-feedback--error" id="formError" role="alert" aria-atomic="true"></p>
         </form>
       </div>
 
@@ -1040,19 +1087,23 @@ ul { margin: 0; padding: 0; list-style: none; }
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">mail</span></span>
-          <div><strong>Email</strong><br /><a href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a></div>
+          <div><strong>Email</strong><a href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a></div>
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">call</span></span>
-          <div><strong>Phone/WhatsApp</strong><br /><a href="tel:+254702495776">+254 702495776</a></div>
+          <div><strong>Phone</strong><a href="tel:+254702495776">+254 702 495 776</a></div>
+        </div>
+        <div class="contact-line">
+          <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">chat</span></span>
+          <div><strong>WhatsApp</strong><a href="https://wa.me/254702495776">Chat with our team</a></div>
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">location_on</span></span>
-          <div><strong>Office</strong><br /><span>Juja, Kenya</span></div>
+          <div><strong>Office</strong><span>Juja, Kenya</span></div>
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">schedule</span></span>
-          <div><strong>Hours</strong><br /><span>Monday to Friday, 8am to 5pm EAT</span></div>
+          <div><strong>Hours</strong><span>Monday to Friday, 8am to 5pm EAT</span></div>
         </div>
       </div>
     </div>
@@ -1081,27 +1132,33 @@ ul { margin: 0; padding: 0; list-style: none; }
           <span class="brand__word" style="color:var(--white);">Eeskia</span>
         </div>
         <p>See it All. Run it Well.</p>
+        <p><a href="https://iskify360.tech/">A product by Iskify360 <span class="material-symbols-rounded" aria-hidden="true" style="font-size:1em;">arrow_outward</span></a></p>
       </div>
       <div class="footer-col">
         <h5>Product</h5>
         <ul>
           <li><a href="#features">Features</a></li>
           <li><a href="#tour">Product tour</a></li>
+          <li><a href="#dashboard">Dashboard</a></li>
           <li><a href="#pricing">Pricing</a></li>
+          <li><a href="app/">Log in</a></li>
+        </ul>
+      </div>
+      <div class="footer-col footer-col--contact">
+        <h5>Contact</h5>
+        <ul>
+          <li><a href="mailto:iskify360.tech@gmail.com"><span class="material-symbols-rounded" aria-hidden="true">mail</span> iskify360.tech@gmail.com</a></li>
+          <li><a href="tel:+254702495776"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 702 495 776</a></li>
+          <li><a href="https://wa.me/254702495776"><span class="material-symbols-rounded" aria-hidden="true">chat</span> WhatsApp</a></li>
+          <li><a href="#contact"><span class="material-symbols-rounded" aria-hidden="true">location_on</span> Juja, Kenya</a></li>
         </ul>
       </div>
       <div class="footer-col">
-        <h5>Company</h5>
+        <h5>Company &amp; legal</h5>
         <ul>
+          <li><a href="https://iskify360.tech/">About Iskify360</a></li>
           <li><a href="#why">Why Eeskia</a></li>
           <li><a href="#faq">FAQ</a></li>
-          <li><a href="#contact">Contact</a></li>
-          <li><a href="#demo">Request a demo</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
-        <h5>Legal</h5>
-        <ul>
           <li><a href="terms-of-service.html">Terms of service</a></li>
           <li><a href="data-protection.html">Data protection</a></li>
         </ul>
@@ -1111,9 +1168,9 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="footer-bottom">
       <span>© <span id="year"></span> Eeskia. All rights reserved.</span>
       <div class="footer-social">
-        <a href="https://www.facebook.com/profile.php?id=61593633517864" aria-label="Facebook">f</a>
-        <a href="https://twitter.com/eeskia" aria-label="X (Twitter)">x</a>
-        <a href="https://www.linkedin.com/company/eeskia" aria-label="LinkedIn">in</a>
+        <a href="https://www.facebook.com/profile.php?id=61593633517864">Facebook</a>
+        <a href="https://twitter.com/eeskia">X</a>
+        <a href="https://www.linkedin.com/company/eeskia">LinkedIn</a>
       </div>
     </div>
   </div>
@@ -1128,14 +1185,57 @@ ul { margin: 0; padding: 0; list-style: none; }
 
   var toggle = document.getElementById("navToggle");
   var links = document.getElementById("navLinks");
+  var scrim = document.getElementById("navScrim");
+  var menuLabel = document.getElementById("navToggleLabel");
+  var menuIcon = toggle.querySelector(".material-symbols-rounded");
+
+  function setMenuOpen(open) {
+    links.classList.toggle("is-open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    menuLabel.textContent = open ? "Close" : "Menu";
+    menuIcon.textContent = open ? "close" : "menu";
+    scrim.hidden = !open;
+  }
+
+  function closeMenu() {
+    setMenuOpen(false);
+    toggle.focus();
+  }
+
   toggle.addEventListener("click", function () {
-    var open = links.classList.toggle("is-open");
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    var open = toggle.getAttribute("aria-expanded") === "false";
+    setMenuOpen(open);
+    if (open) links.querySelector("a").focus({ preventScroll: true });
   });
-  links.querySelectorAll("a").forEach(function (a) {
-    a.addEventListener("click", function () {
-      links.classList.remove("is-open");
-      toggle.setAttribute("aria-expanded", "false");
+  scrim.addEventListener("click", closeMenu);
+  header.addEventListener("click", function (event) {
+    if (event.target.closest("a") && !scrim.hidden) setMenuOpen(false);
+  });
+  header.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !scrim.hidden) closeMenu();
+  });
+  header.addEventListener("focusout", function (event) {
+    if (!scrim.hidden && event.relatedTarget && !header.contains(event.relatedTarget)) setMenuOpen(false);
+  });
+  window.matchMedia("(max-width: 1060px)").addEventListener("change", function () {
+    setMenuOpen(false);
+  });
+
+  var dashboard = document.querySelector(".dash-showcase");
+  var hotspots = dashboard.querySelectorAll(".hotspot");
+  hotspots.forEach(function (hotspot, index) {
+    var tip = hotspot.querySelector(".tip");
+    tip.id = "dashboard-tip-" + (index + 1);
+    hotspot.setAttribute("aria-describedby", tip.id);
+    hotspot.setAttribute("aria-pressed", "false");
+
+    hotspot.addEventListener("click", function () {
+      var show = !hotspot.classList.contains("is-active");
+      hotspots.forEach(function (marker) {
+        var selected = marker === hotspot && show;
+        marker.classList.toggle("is-active", selected);
+        marker.setAttribute("aria-pressed", String(selected));
+      });
     });
   });
 
@@ -1202,25 +1302,36 @@ ul { margin: 0; padding: 0; list-style: none; }
   });
 
   var form = document.getElementById("demoForm");
+  var submitButton = form.querySelector('button[type="submit"]');
   var success = document.getElementById("formSuccess");
-  if (form) {
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var data = new FormData(form);
-      fetch("/", {
+  var error = document.getElementById("formError");
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (submitButton.disabled) return;
+
+    var data = new URLSearchParams(new FormData(form));
+    submitButton.disabled = true;
+    submitButton.textContent = "Sending…";
+    success.textContent = "";
+    error.textContent = "";
+
+    try {
+      var response = await fetch("/", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(data).toString(),
-      })
-        .then(function () { form.reset(); success.classList.add("is-visible"); })
-        .catch(function () {
-          success.textContent = "Something went wrong. Please email iskify360.tech@gmail.com directly.";
-          success.style.background = "#F7DEDC";
-          success.style.color = "#B3261E";
-          success.classList.add("is-visible");
-        });
-    });
-  }
+        body: data,
+      });
+      if (!response.ok) throw new Error("Demo request failed: " + response.status);
+
+      form.reset();
+      success.textContent = "Request received. Our team will contact you to arrange your demo.";
+    } catch {
+      error.textContent = "We couldn’t send your request. Try again or use the contact details below.";
+    } finally {
+      submitButton.disabled = false;
+      submitButton.textContent = "Request a demo";
+    }
+  });
 
   document.getElementById("year").textContent = new Date().getFullYear();
 })();
