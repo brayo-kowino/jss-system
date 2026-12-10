@@ -1,304 +1,185 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en-KE">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Terms of Service - Eeskia</title>
-<meta name="description" content="The terms that govern a school's use of Eeskia, covering accounts, fees, data, availability, and what happens if either party wants to end the agreement." />
-<meta name="robots" content="index, follow" />
-<link rel="canonical" href="https://eeskia.iskify360.tech/terms-of-service.html" />
-<meta name="theme-color" content="#14538A" />
-<link rel="icon" type="image/png" href="assets/logo.png" />
-<link rel="apple-touch-icon" href="assets/logo.png" />
-<link rel="stylesheet" href="css/fonts.css" />
-
-<style>
-:root {
-  --navy-900: #0B2545;
-  --navy-700: #14538A;
-  --blue-100: #E4EDF7;
-  --cream: #FAF6F0;
-  --cream-dim: #F1EAE0;
-  --ink: #21262B;
-  --ink-soft: #5C6A73;
-  --gold: #C9A227;
-  --gold-soft: #E9D9A0;
-  --green: #2E7D46;
-  --line: #DCE3E8;
-  --white: #FFFFFF;
-  --font-display: 'Lora', Georgia, serif;
-  --font-body: 'Manrope', Arial, sans-serif;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --shadow-sm: 0 1px 2px rgba(11, 37, 69, 0.08);
-  --shadow-md: 0 8px 24px rgba(11, 37, 69, 0.10);
-  --ease: cubic-bezier(.4, 0, .2, 1);
-  --container: 860px;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; font-size: 17px; }
-body { margin: 0; font-family: var(--font-body); color: var(--ink); background: var(--cream); line-height: 1.65; -webkit-font-smoothing: antialiased; }
-a { color: var(--navy-700); text-decoration: underline; text-decoration-color: var(--gold-soft); text-underline-offset: 3px; }
-a:hover { color: var(--navy-900); }
-h1, h2, h3 { font-family: var(--font-display); color: var(--navy-900); margin: 0; line-height: 1.25; font-weight: 700; }
-p { margin: 0; }
-ul, ol { margin: 0; padding-left: 1.3em; }
-li { margin-top: 8px; }
-.container { max-width: var(--container); margin: 0 auto; padding: 0 24px; }
-:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
-
-.material-symbols-rounded {
-  font-family: 'Material Symbols Rounded'; font-weight: normal; font-style: normal; font-size: 24px;
-  line-height: 1; display: inline-block; white-space: nowrap; direction: ltr;
-  font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24;
-}
-
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 22px; border-radius: 999px; font-weight: 800; font-size: 0.92rem; border: 1px solid transparent; text-decoration: none; transition: transform 220ms var(--ease), background 220ms var(--ease); white-space: nowrap; }
-.btn:hover { transform: translateY(-2px); }
-.btn--gold { background: var(--gold); color: var(--navy-900); box-shadow: var(--shadow-sm); }
-.btn--outline-navy { background: transparent; border-color: var(--navy-700); color: var(--navy-700); text-decoration: none; }
-.btn--outline-navy:hover { background: var(--navy-700); color: var(--white); }
-.btn--sm { padding: 10px 18px; font-size: 0.86rem; }
-
-.site-header { position: sticky; top: 0; z-index: 100; background: rgba(250, 246, 240, 0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 0; max-width: 1180px; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand__mark { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); padding: 4px; background: var(--navy-900); }
-.brand__mark img { width: 100%; height: 100%; object-fit: contain; filter: invert(1) brightness(2); }
-.brand__word { font-family: var(--font-display); font-size: 1.4rem; font-weight: 700; color: var(--navy-900); }
-.nav__actions { display: flex; align-items: center; gap: 12px; }
-
-.hero { padding: 56px 0 8px; }
-.eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
-.eyebrow::before { content: ""; width: 22px; height: 1px; background: var(--gold); }
-.hero h1 { font-size: clamp(2rem, 4vw, 2.7rem); margin-top: 10px; }
-.hero .updated { margin-top: 14px; color: var(--ink-soft); font-size: 0.95rem; font-weight: 600; }
-.hero .lead { margin-top: 18px; font-size: 1.1rem; color: var(--ink-soft); }
-
-.toc { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 22px 26px; margin: 36px 0; box-shadow: var(--shadow-sm); }
-.toc h2 { font-size: 1rem; font-family: var(--font-body); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--navy-900); }
-.toc ol { margin-top: 14px; columns: 2; column-gap: 28px; }
-.toc li { margin-top: 6px; font-size: 0.94rem; font-weight: 600; break-inside: avoid; }
-.toc a { text-decoration: none; }
-.toc a:hover { text-decoration: underline; }
-@media (max-width: 620px) { .toc ol { columns: 1; } }
-
-.doc-section { padding: 34px 0; border-top: 1px solid var(--line); scroll-margin-top: 90px; }
-.doc-section h2 { font-size: 1.4rem; display: flex; align-items: center; gap: 12px; }
-.doc-section h2 .step-num { font-family: var(--font-body); font-size: 0.9rem; font-weight: 800; color: var(--white); background: var(--navy-700); width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.doc-section p { margin-top: 14px; font-size: 1rem; color: var(--ink); }
-.doc-section ul, .doc-section ol { margin-top: 14px; }
-.doc-section li { font-size: 0.98rem; }
-.doc-section li strong { color: var(--navy-900); }
-
-.callout { display: flex; gap: 14px; background: var(--blue-100); border-radius: var(--radius-md); padding: 18px 20px; margin-top: 18px; }
-.callout .material-symbols-rounded { color: var(--navy-700); flex-shrink: 0; }
-.callout p { font-size: 0.95rem; margin-top: 0; }
-
-.plan-table { width: 100%; border-collapse: collapse; margin-top: 16px; background: var(--white); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-sm); }
-.plan-table th, .plan-table td { padding: 12px 14px; text-align: left; font-size: 0.9rem; border-bottom: 1px solid var(--line); }
-.plan-table thead th { background: var(--navy-900); color: var(--white); font-weight: 700; }
-.plan-table tbody tr:last-child td { border-bottom: none; }
-.plan-table td:first-child { font-weight: 700; color: var(--navy-900); }
-
-.contact-box { background: var(--navy-900); color: var(--white); border-radius: var(--radius-lg); padding: 30px 28px; margin-top: 40px; }
-.contact-box h2 { color: var(--white); font-size: 1.3rem; }
-.contact-box p { color: #B9C9DC; margin-top: 10px; font-size: 0.98rem; }
-.contact-box .rows { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
-.contact-box .rows a { color: var(--gold-soft); font-weight: 700; text-decoration: none; }
-.contact-box .rows a:hover { text-decoration: underline; }
-
-.site-footer { background: var(--navy-900); color: #B9C9DC; padding: 40px 0; margin-top: 40px; }
-.site-footer .container { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.86rem; max-width: 1180px; }
-.site-footer a { color: #B9C9DC; text-decoration: none; }
-.site-footer a:hover { color: var(--gold-soft); }
-.footer-links { display: flex; gap: 20px; flex-wrap: wrap; }
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Terms of service | Eeskia</title>
+  <meta name="description" content="Eeskia’s terms for Kenyan schools, including accounts, annual subscriptions, trials, support, data exports and account closure." />
+  <link rel="canonical" href="https://eeskia.iskify360.tech/terms-of-service.html" />
+  <meta name="theme-color" content="#14538a" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="css/fonts.css" />
+  <link rel="stylesheet" href="css/legal.css" />
 </head>
 <body>
-
-<header class="site-header">
-  <div class="nav">
-    <a href="index.html" class="brand" aria-label="Eeskia home">
-      <span class="brand__mark"><img src="assets/logo.png" alt="" /></span>
-      <span class="brand__word">Eeskia</span>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="legal-header">
+  <div class="container header-row">
+    <a class="brand" href="index.html" aria-label="Eeskia home">
+      <span class="brand-mark"><img src="assets/logo.png" width="24" height="24" alt="" /></span>
+      <span class="brand-word">Eeskia</span>
     </a>
-    <div class="nav__actions">
-      <a href="index.html#faq" class="btn btn--outline-navy btn--sm">FAQ</a>
-      <a href="index.html#demo" class="btn btn--gold btn--sm">Request a demo</a>
-    </div>
+    <nav class="legal-nav" aria-label="Legal pages">
+      <a href="data-protection.html">Data protection</a>
+      <a href="terms-of-service.html" aria-current="page">Terms of service</a>
+    </nav>
+    <a class="login-link" href="app/"><span class="material-symbols-rounded" aria-hidden="true">login</span> Log in</a>
   </div>
 </header>
 
 <main id="main">
-  <section class="hero">
+  <header class="legal-hero">
     <div class="container">
-      <span class="eyebrow">Legal</span>
+      <p class="eyebrow">Eeskia legal</p>
       <h1>Terms of service</h1>
-      <p class="updated">Last updated: 15 August 2026</p>
-      <p class="lead">These terms govern a school's use of Eeskia. By creating an account, requesting a demo that leads to an account, or otherwise using the platform, a school agrees to the terms below. Please read them alongside our <a href="data-protection.html">data protection page</a>, which covers how records are handled.</p>
+      <p class="lead">The terms for schools using Eeskia, including subscriptions, account access, support and what happens when service ends.</p>
+      <p class="updated">Last updated <time datetime="2026-12-10">10 December 2026</time></p>
     </div>
-  </section>
+  </header>
 
-  <div class="container">
-    <nav class="toc" aria-label="Table of contents">
-      <h2>On this page</h2>
-      <ol>
-        <li><a href="#the-agreement">The agreement</a></li>
-        <li><a href="#accounts-and-roles">Accounts and roles</a></li>
-        <li><a href="#fees-and-billing">Fees and billing</a></li>
-        <li><a href="#acceptable-use">Acceptable use</a></li>
-        <li><a href="#your-data">Your data</a></li>
-        <li><a href="#availability">Availability and support</a></li>
-        <li><a href="#switching-and-export">Switching and export</a></li>
-        <li><a href="#suspension-and-termination">Suspension, subscription revocation, and termination</a></li>
-        <li><a href="#liability">Liability</a></li>
-        <li><a href="#changes-to-these-terms">Changes to these terms</a></li>
-        <li><a href="#governing-law">Governing law</a></li>
-        <li><a href="#contact-us">Contact us</a></li>
-      </ol>
-    </nav>
+  <div class="container legal-layout">
+    <details class="toc" open>
+      <summary>On this page <span class="material-symbols-rounded" aria-hidden="true">expand_more</span></summary>
+      <nav aria-label="On this page">
+        <ul>
+          <li><a href="#the-agreement">The agreement</a></li>
+          <li><a href="#accounts-and-roles">Accounts and roles</a></li>
+          <li><a href="#fees-and-billing">Fees, trials and billing</a></li>
+          <li><a href="#acceptable-use">Acceptable use</a></li>
+          <li><a href="#your-data">School records and privacy</a></li>
+          <li><a href="#availability">Availability and support</a></li>
+          <li><a href="#switching-and-export">Exports and switching systems</a></li>
+          <li><a href="#suspension-and-termination">Suspension, revocation and closure</a></li>
+          <li><a href="#liability">Liability</a></li>
+          <li><a href="#changes-to-these-terms">Changes to these terms</a></li>
+          <li><a href="#governing-law">Governing law</a></li>
+          <li><a href="#contact-us">Contact us</a></li>
+        </ul>
+      </nav>
+    </details>
+    <article class="legal-content">
+      <section class="doc-section" id="the-agreement">
+        <h2>The agreement</h2>
+        <p>Eeskia is a school management product by <a href="https://iskify360.tech/">Iskify360</a>. These terms apply to the school using the service and to the accounts it authorises, including staff, administrators and parents. The school acts through an authorised representative. A demo request is an enquiry. Your school’s subscription starts under the plan or written arrangement it agrees with Eeskia.</p>
+      </section>
 
-    <section class="doc-section" id="the-agreement">
-      <h2><span class="step-num">1</span>The agreement</h2>
-      <p>"Eeskia," "we," "us" refers to the operator of the Eeskia platform. "School," "you," "your" refers to the institution that holds the account, acting through its authorised administrators. These terms apply to every user a school creates; administrators, teachers, bursars and parents and the school is responsible for ensuring its staff and parent community follow them.</p>
-    </section>
+      <section class="doc-section" id="accounts-and-roles">
+        <h2>Accounts and roles</h2>
+        <ul>
+          <li>The school’s administrator manages accounts, assigns roles and updates access when staff or family relationships change.</li>
+          <li>Each user should keep their login credentials private and promptly report suspected unauthorised access. Sharing or impersonating accounts is prohibited.</li>
+          <li>School staff are responsible for checking the accuracy of information they enter and reviewing records before releasing results, issuing statements or sharing an export.</li>
+        </ul>
+        <p>The <a href="data-protection.html#who-can-see-it">data protection page</a> explains how permissions and school-managed sharing work.</p>
+      </section>
 
-    <section class="doc-section" id="accounts-and-roles">
-      <h2><span class="step-num">2</span>Accounts and roles</h2>
-      <ul>
-        <li>A school's primary administrator is responsible for creating and managing accounts for staff and parents within their institution</li>
-        <li>Each user is responsible for keeping their own login credentials confidential, and for activity that happens under their account</li>
-        <li>Role-based permissions (admin, teacher, bursar, parent) determine what each account can see and do, as described on our <a href="data-protection.html#who-can-see-it">data protection page</a></li>
-        <li>Accounts may not be shared between individuals, or used to impersonate someone else</li>
-      </ul>
-    </section>
+      <section class="doc-section" id="fees-and-billing">
+        <h2>Fees, trials and billing</h2>
+        <p>The public <a href="index.html#pricing">pricing section</a> shows annual subscription rates in Kenyan shillings. Starter pricing is per school, with bands for up to 150 learners and 151–300 learners. Custom setup and data migration are quoted separately. The subscription price, billing period and agreed extras for your school are confirmed in your quote or written agreement.</p>
+        <h3>Trials and renewal</h3>
+        <ul>
+          <li>Where a free trial is offered, its duration and any applicable conditions are confirmed when the school starts. Eeskia may modify or end a trial early.</li>
+          <li>Check your expiry date in Eeskia and arrange renewal before it passes. When a trial or paid subscription expires, app access can be restricted. Any grace period depends on the applicable subscription or trial settings.</li>
+          <li>An authorised school administrator can use a valid activation token to renew eligible access. Changes to learner counts and plan upgrades normally take effect at the next billing cycle unless agreed otherwise in writing.</li>
+          <li>When a school cancels renewal, access continues through the period already paid for, subject to the suspension and revocation terms below. Partial refunds apply where required by law or agreed in writing.</li>
+        </ul>
+      </section>
 
-    <section class="doc-section" id="fees-and-billing">
-      <h2><span class="step-num">3</span>Fees, trials and billing</h2>
-      <p>Pricing is per student, per term, at the rate shown on our pricing page for the plan a school selects, or as agreed separately for District-tier and custom arrangements. Fees are billed termly or annually, depending on the option chosen at signup.</p>
-      
-      <p style="margin-top: 14px; font-weight: 700;">Free trials and non-payment</p>
-      <ul>
-        <li><strong>Free trials:</strong> New schools may receive a time-limited free trial (e.g., 30 days) to evaluate the platform. The exact duration is communicated upon signup. We reserve the right to modify or terminate a trial early at our sole discretion.</li>
-        <li><strong>Grace periods:</strong> When a trial expires, or if a paid subscription lapses, the school enters a strict read-only grace period (typically 3 days). During this time, the school can view data but cannot create or modify any records.</li>
-        <li><strong>Complete lockout:</strong> Once the grace period expires, or if a subscription is formally revoked for non-payment, the school is fully locked out. You will not have any access to the platform or your data until all outstanding invoices are paid and a valid subscription token is activated.</li>
-      </ul>
+      <section class="doc-section" id="acceptable-use">
+        <h2>Acceptable use</h2>
+        <p>Use Eeskia for lawful school administration. Users must have authority to enter personal data, send communications, and share results, links or exports.</p>
+        <ul>
+          <li>Do not access another school’s records or another person’s account without authorisation.</li>
+          <li>Do not send unsolicited bulk communications unrelated to school operations.</li>
+          <li>Do not scrape, reverse-engineer or try to bypass security or access controls, or use the service in a way that disrupts it for other schools.</li>
+        </ul>
+      </section>
 
-      <table class="plan-table" style="margin-top: 24px;">
-        <thead>
-          <tr><th>Situation</th><th>What happens</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Student count changes mid-term</td><td>Adjusted at the start of the following billing cycle</td></tr>
-          <tr><td>Payment is missed</td><td>We'll reach out before any restriction; if it isn't resolved, that term's access may be <a href="#suspension-and-termination">revoked</a></td></tr>
-          <tr><td>A school upgrades plans</td><td>New pricing applies from the next billing cycle</td></tr>
-          <tr><td>A school cancels mid-term</td><td>Access continues through the paid term; no partial refunds unless required by law</td></tr>
-        </tbody>
-      </table>
-    </section>
+      <section class="doc-section" id="your-data">
+        <h2>School records and privacy</h2>
+        <p>The school retains responsibility for its learner, staff and parent records and acts as their data controller. Eeskia processes those records on the school’s behalf as explained in the <a href="data-protection.html">data protection notice</a>, which forms part of these terms. The school is responsible for providing privacy information to its community and deciding when records may be shared.</p>
+      </section>
 
-    <section class="doc-section" id="acceptable-use">
-      <h2><span class="step-num">4</span>Acceptable use</h2>
-      <p>Eeskia may only be used for legitimate school administration. A school agrees not to:</p>
-      <ul>
-        <li>Enter or store data it doesn't have a lawful basis to hold, including about individuals outside the school community</li>
-        <li>Attempt to access another school's data, or another user's account, without authorisation</li>
-        <li>Use the platform to send unsolicited bulk communications unrelated to school operations</li>
-        <li>Reverse-engineer, scrape, or attempt to circumvent the platform's security or access controls</li>
-        <li>Use the service in a way that disrupts its availability for other schools</li>
-      </ul>
-      <div class="callout">
-        <span class="material-symbols-rounded" aria-hidden="true">gavel</span>
-        <p>We may investigate and, where necessary, suspend accounts involved in a clear violation of acceptable use, following the process in the <a href="#suspension-and-termination">suspension, subscription revocation, and termination</a> section.</p>
-      </div>
-    </section>
+      <section class="doc-section" id="availability">
+        <h2>Availability and support</h2>
+        <p>Service can be interrupted by maintenance or other disruptions. Use the <a href="status.html">Eeskia system status page</a> to check whether the site is reachable. Support is available through the <a href="index.html#contact">published contact channels and hours</a>. Starter includes standard email support, Growth includes priority support, and any District service commitments are set out in the school’s agreement.</p>
+      </section>
 
-    <section class="doc-section" id="your-data">
-      <h2><span class="step-num">5</span>Your data</h2>
-      <p>The school remains the owner and data controller of all student, staff and parent records entered into Eeskia. We act as a processor, handling that data only to provide the service and only as instructed by the school. Full detail on collection, security, retention and rights is on our <a href="data-protection.html">data protection page</a>, which forms part of these terms.</p>
-    </section>
+      <section class="doc-section" id="switching-and-export">
+        <h2>Exports and switching systems</h2>
+        <p>Authorised users can export supported records and reports while the relevant features are accessible. If your school plans to switch systems or close its account, contact Eeskia to arrange any additional export and confirm its scope and format. If access is restricted, contact support to establish which options are available. Custom migration into Eeskia is quoted separately.</p>
+      </section>
 
-    <section class="doc-section" id="availability">
-      <h2><span class="step-num">6</span>Availability and support</h2>
-      <p>We aim for high uptime and typically maintain it, but the service is provided on an "as available" basis, meaning we don't guarantee uninterrupted access, and scheduled maintenance may occasionally cause brief downtime, usually outside school hours. Support is available by email and phone during the hours listed on our contact page, with priority support for Growth and District tier schools.</p>
-    </section>
+      <section class="doc-section" id="suspension-and-termination">
+        <h2>Suspension, revocation and closure</h2>
+        <dl class="definition-list">
+          <div><dt>Suspension</dt><dd>Eeskia may put access on hold for an acceptable-use violation, a security or safeguarding concern, an investigation, or a legal requirement. Eeskia can lift the suspension once the matter is resolved.</dd></div>
+          <div><dt>Subscription revocation</dt><dd>Eeskia may end an active subscription early for non-payment, a chargeback, fraud, payment default, or a token issued in error. When resolved, an authorised school administrator can activate a newly issued token.</dd></div>
+          <div><dt>Termination</dt><dd>A school can end its agreement by contacting Eeskia. Eeskia may end the agreement for a severe or repeated breach or where required by law.</dd></div>
+        </dl>
+        <p>We make reasonable efforts to notify the school in advance where possible. Immediate action may be needed for security, safeguarding or fraud. Revocation for cause does not create a right to a refund for the remaining period, subject to applicable law. We reissue a correct token at no additional charge if we issued it in error.</p>
+        <p>After closure, record retention and any remaining export options follow the <a href="data-protection.html#retention">data protection notice</a>.</p>
+      </section>
 
-    <section class="doc-section" id="switching-and-export">
-      <h2><span class="step-num">7</span>Switching and export</h2>
-      <p>A school can request an export of its data at any time, in a portable format, whether it's staying on Eeskia or moving elsewhere. We'll also assist with importing records from a school's previous system when they first join, as described on our features page.</p>
-    </section>
+      <section class="doc-section" id="liability">
+        <h2>Liability</h2>
+        <p>Schools remain responsible for checking their records and decisions made using Eeskia. To the extent permitted by Kenyan law, Eeskia is not liable for indirect or consequential loss arising from use of the service. These terms do not limit liability for fraud, or for death or personal injury caused by negligence.</p>
+      </section>
 
-    <section class="doc-section" id="suspension-and-termination">
-      <h2><span class="step-num">8</span>Suspension, subscription revocation, and termination</h2>
-      <p>These are three different actions, used for different reasons. Suspension is a hold on access, independent of billing. Revocation ends an already-paid term early. Termination ends the agreement itself.</p>
-      <table class="plan-table">
-        <thead>
-          <tr><th>Action</th><th>When we may use it</th><th>How it's lifted</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><strong>Suspension</strong></td>
-            <td>An immediate hold on a school's access, regardless of billing status; used for a clear breach of acceptable use, a security or safeguarding concern, an account under active investigation, or where required by law</td>
-            <td>Only by us, once the matter is resolved; a school's own administrator cannot lift a suspension</td>
-          </tr>
-          <tr>
-            <td><strong>Subscription revocation</strong></td>
-            <td>Ending an already-active, not-yet-expired term early; used for non-payment on that term, a payment reversal or chargeback, a fraudulent payment, default under a custom (District-tier) payment plan, or to correct a token issued in error</td>
-            <td>By the school's administrator activating a newly issued token once the matter is resolved (e.g. payment is settled); we do not automatically restore it</td>
-          </tr>
-          <tr>
-            <td><strong>Termination</strong></td>
-            <td>Ending the agreement itself; by the school, at any time, by contacting us; by us, for a severe or repeated breach, or where required by law</td>
-            <td>Not applicable; see "after closure" below</td>
-          </tr>
-        </tbody>
-      </table>
-      <ul>
-        <li><strong>By the school:</strong> a school may close its account at any time by contacting us; access continues through any period already paid for</li>
-        <li><strong>Notice:</strong> we'll make reasonable efforts to notify the school before suspending, revoking, or terminating, except where immediate action is needed to protect other users, address a security or safeguarding concern, or respond to fraud</li>
-        <li><strong>Revocation isn't automatic non-renewal:</strong> a subscription that simply reaches the end of its paid term lapses on its own and doesn't require this process; revocation is specifically for cutting short time that's still remaining</li>
-        <li><strong>Refunds:</strong> subscription revocation for cause (non-payment, chargeback, fraud, contract default) does not entitle the school to a refund for the remaining term; revocation to correct a token issued in error does not reflect on the school and is resolved by reissuing a correct token at no additional charge</li>
-        <li><strong>After closure:</strong> records are retained for a limited period to allow for export or reactivation, then deleted in line with our <a href="data-protection.html#retention">retention practices</a></li>
-      </ul>
-    </section>
+      <section class="doc-section" id="changes-to-these-terms">
+        <h2>Changes to these terms</h2>
+        <p>We update the date at the top of this page when these terms change. We notify school administrators by email in advance of material changes. Continued use after a change takes effect constitutes acceptance of the updated terms, subject to applicable law.</p>
+      </section>
 
-    <section class="doc-section" id="liability">
-      <h2><span class="step-num">9</span>Liability</h2>
-      <p>Eeskia is provided to support, not replace, a school's own record-keeping judgment. We work to keep the platform accurate and available, but we are not liable for indirect or consequential loss arising from use of the service, except where such liability cannot be excluded under Kenyan law. Nothing in these terms limits liability for fraud, or for death or personal injury caused by negligence.</p>
-    </section>
+      <section class="doc-section" id="governing-law">
+        <h2>Governing law</h2>
+        <p>Kenyan law governs these terms. Disputes arising under them are subject to the jurisdiction of the Kenyan courts.</p>
+      </section>
 
-    <section class="doc-section" id="changes-to-these-terms">
-      <h2><span class="step-num">10</span>Changes to these terms</h2>
-      <p>We may update these terms from time to time, most often to reflect new features or legal requirements. We'll update the date at the top of this page, and for material changes, notify school administrators by email in advance. Continued use of Eeskia after a change takes effect means the school accepts the updated terms.</p>
-    </section>
-
-    <section class="doc-section" id="governing-law">
-      <h2><span class="step-num">11</span>Governing law</h2>
-      <p>These terms are governed by the laws of Kenya, and any dispute arising from them will be subject to the jurisdiction of the Kenyan courts.</p>
-    </section>
-
-    <div class="contact-box" id="contact-us">
-      <h2>Questions about these terms</h2>
-      <p>Reach out and we'll respond within a few business days.</p>
-      <div class="rows">
-        <div><a href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a></div>
-        <div><a href="tel:+254702495776">+254 702495776</a></div>
-      </div>
-    </div>
+      <section class="contact-box" id="contact-us">
+        <h2>Questions about these terms</h2>
+        <p>Contact us about your school’s plan, a renewal, or an account or export request. Include your school name and the best way to reach an authorised administrator.</p>
+        <ul class="contact-links">
+          <li><a href="mailto:iskify360.tech@gmail.com"><span class="material-symbols-rounded" aria-hidden="true">mail</span> iskify360.tech@gmail.com</a></li>
+          <li><a href="tel:+254702495776"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 702 495 776</a></li>
+        </ul>
+      </section>
+    </article>
   </div>
 </main>
 
 <footer class="site-footer">
   <div class="container">
-    <span>© 2026 Eeskia. All rights reserved.</span>
-    <div class="footer-links">
-      <a href="index.html#top">Home</a>
-      <a href="data-protection.html">Data protection</a>
-      <a href="terms-of-service.html">Terms of service</a>
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="index.html" aria-label="Eeskia home">
+      <span class="brand-mark"><img src="assets/logo.png" width="24" height="24" alt="" /></span>
+      <span class="brand-word">Eeskia</span>
+    </a>
+        <p>CBC grading and school management for Kenya.</p>
+        <p class="footer-company"><a href="https://iskify360.tech/">A product by Iskify360</a></p>
+      </div>
+      <nav aria-label="Footer links">
+        <h2>Product and legal</h2>
+        <ul class="footer-links">
+          <li><a href="index.html#pricing">Pricing</a></li>
+          <li><a href="data-protection.html">Data protection</a></li>
+          <li><a href="terms-of-service.html">Terms of service</a></li>
+          <li><a href="status.html">System status</a></li>
+        </ul>
+      </nav>
+      <div class="footer-contact">
+        <h2>Contact</h2>
+        <ul class="footer-links">
+          <li><a href="mailto:iskify360.tech@gmail.com"><span class="material-symbols-rounded" aria-hidden="true">mail</span> iskify360.tech@gmail.com</a></li>
+          <li><a href="tel:+254702495776"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 702 495 776</a></li>
+          <li><a href="https://wa.me/254702495776"><span class="material-symbols-rounded" aria-hidden="true">chat</span> WhatsApp</a></li>
+        </ul>
+      </div>
     </div>
+    <p class="footer-end">© 2026 Eeskia</p>
   </div>
 </footer>
-
 </body>
 </html>
