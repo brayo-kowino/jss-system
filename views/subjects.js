@@ -118,7 +118,7 @@ export async function render({ profile }) {
   ]);
   if (profile.role === "admin") wrap.append(
     el("p", { class: "text-sm text-muted" }, [
-      CURRICULUM_MODES[mode].label, " · ", internalLink("/settings", { tab: "curriculum" }, "Curriculum settings"),
+      CURRICULUM_MODES[mode].label, " · ", internalLink("/settings", { tab: "curriculum" }, "Configure in curriculum settings"),
     ]),
   );
   wrap.append(toolbar);
