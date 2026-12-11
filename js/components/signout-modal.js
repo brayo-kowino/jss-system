@@ -1,4 +1,4 @@
-﻿import { el } from "../utils.js";
+﻿import { el, toast } from "../utils.js";
 import { logout } from "../services/auth.service.js";
 
 /**
@@ -61,11 +61,11 @@ export async function signOutWithFeedback() {
       logout(),
       new Promise((resolve) => setTimeout(resolve, 700)),
     ]);
+    location.hash = "/login";
   } catch (err) {
     console.error("Signout error:", err);
+    toast("Could not sign out. Please try again.", "error");
   } finally {
-    location.hash = "/login";
-    // Clean up overlay once navigation to /login begins
     setTimeout(() => removeOverlay(), 350);
   }
 }

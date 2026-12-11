@@ -21,6 +21,7 @@ vi.mock("../../views/login.js", () => ({}));
 vi.mock("../../views/support.js", () => ({ render: state.supportView }));
 
 import { renderRoute } from "../../js/router.js";
+import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -45,6 +46,14 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
+  it("shows the sign-in recovery gate before rendering a protected view", async () => {
+    const gate = { type: "registration_error", needsSignIn: true };
+    state.gate.mockResolvedValue(gate);
+    await renderRoute();
+    expect(renderRegistrationErrorGate).toHaveBeenCalledExactlyOnceWith(gate);
+    expect(state.mountShell).not.toHaveBeenCalled();
+  });
+
   it("mounts the shell with a loading state while the view renders", async () => {
     state.school.mockReturnValue({ id: "school" });
     let finishView;

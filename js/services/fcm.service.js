@@ -37,12 +37,11 @@ export async function registerFCMToken(uid, schoolId) {
   }
 }
 
-export async function unregisterFCMToken() {
-  const token = localStorage.getItem("eeskia_fcm_registration");
+export async function unregisterFCMToken(token = localStorage.getItem("eeskia_fcm_registration")) {
   if (!token) return;
   const cleanup = Promise.allSettled([deleteDoc(doc(db, "fcm_tokens", token)), deleteToken(getMessaging(firebaseApp))]);
   await Promise.race([cleanup, new Promise(resolve => setTimeout(resolve, 2000))]);
-  localStorage.removeItem("eeskia_fcm_registration");
+  if (localStorage.getItem("eeskia_fcm_registration") === token) localStorage.removeItem("eeskia_fcm_registration");
 }
 
 // Calls the backend Edge Function to broadcast a push notification to all

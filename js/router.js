@@ -322,7 +322,7 @@ export async function renderRoute() {
       } else if (gate.type === "device_limit") {
         renderDeviceLimitGate(gate);
       } else if (gate.type === "registration_error") {
-        renderRegistrationErrorGate();
+        renderRegistrationErrorGate(gate);
       }
       return;
     }

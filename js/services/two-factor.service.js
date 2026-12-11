@@ -101,6 +101,10 @@ export function is2FAVerifiedThisSession(uid) {
   }
 }
 
+export function clear2FAVerification(uid) {
+  try { sessionStorage.removeItem(TWOFA_SESSION_KEY_PREFIX + uid); } catch {}
+}
+
 /**
  * Reads user doc, returns boolean (twoFactorEnabled === true). Read-only,
  * so this is still a direct Firestore read - no privileged write involved.

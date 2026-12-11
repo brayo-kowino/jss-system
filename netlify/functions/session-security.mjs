@@ -6,7 +6,11 @@ import { verifiedSession } from "./lib/session-policy.mjs";
 
 const MINUTE = 60_000;
 const digest = (value) => createHash("sha256").update(value).digest("hex");
-const failure = (status, message) => Object.assign(new Error(message), { status });
+const failure = (status, message, code) => Object.assign(new Error(message), { status, code });
+const rejectedSessionCodes = new Set([
+  "auth/argument-error", "auth/invalid-id-token", "auth/id-token-revoked",
+  "auth/user-disabled", "auth/user-not-found",
+]);
 const id = (value) => {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw failure(400, "Invalid identifier.");
   return value;
@@ -31,8 +35,19 @@ export default async function handler(req) {
   try {
     const { db, auth } = supportStore();
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get("authorization") || "");
-    const token = bearer && await auth.verifyIdToken(bearer[1], true).catch(() => null);
-    if (!token) throw failure(401, "Sign in again.");
+    if (!bearer) throw failure(401, "Sign in again.", "REAUTH_REQUIRED");
+    let token;
+    try {
+      token = await auth.verifyIdToken(bearer[1], true);
+    } catch (error) {
+      const firebaseCode = /^(?:auth|app)\/[a-z-]+$/.test(error?.code) ? error.code : "unknown";
+      console.warn("Firebase session verification failed", firebaseCode);
+      if (firebaseCode === "auth/id-token-expired") {
+        throw failure(401, "Your sign-in session expired.", "SESSION_EXPIRED");
+      }
+      if (rejectedSessionCodes.has(firebaseCode)) throw failure(401, "Sign in again.", "REAUTH_REQUIRED");
+      throw failure(503, "Sign-in verification is temporarily unavailable.");
+    }
     const body = await req.json().catch(() => { throw failure(400, "Malformed request."); });
     const action = id(body.action);
     if (!["device-remove", "device-reset", "device-register", "login-approval-request", "login-approval-approve", "login-approval-redeem",
@@ -110,7 +125,7 @@ export default async function handler(req) {
       }
 
       if (!prior && (profile.devicesRevokedAtMs || 0) >= token.auth_time * 1000) {
-        throw failure(403, "Devices changed. Sign in again to continue.");
+        throw failure(403, "Devices changed. Sign in again to continue.", "REAUTH_REQUIRED");
       }
       const fp = id(body.approverFingerprint || body.fingerprint);
       if (!/^[0-9a-f]{64}$/.test(body.deviceProof || "")) throw failure(400, "Device proof required.");
@@ -160,6 +175,9 @@ export default async function handler(req) {
     return reply(data);
   } catch (err) {
     if (!err.status) console.error("Account security operation failed", err.code || err.name);
-    return reply({ error: err.status ? err.message : "Account security service unavailable." }, err.status || 503);
+    return reply({
+      error: err.status ? err.message : "Account security service unavailable.",
+      ...(err.status && err.code ? { code: err.code } : {}),
+    }, err.status || 503);
   }
 }

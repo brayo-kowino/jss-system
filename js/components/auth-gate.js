@@ -24,30 +24,17 @@ import { watchLoginApproval, redeemLoginApproval } from "../services/login-appro
 import { validate2FALogin, is2FAEnabled, mark2FAVerifiedThisSession } from "../services/two-factor.service.js";
 import { generateDeviceFingerprint, getDeviceInfo } from "../services/device.service.js";
 import { logout, refreshCurrentSchool } from "../services/auth.service.js";
+import { signOutWithFeedback } from "./signout-modal.js";
 import { el, icon, toast, busyButton } from "../utils.js";
 
 // ===========================================================================
-// Device-registration error gate.
-// Rendered when the /device-register edge function returns a 5xx (e.g. the
-// failed on the server side). The user IS authenticated with Firebase, but
-// GOOGLE_SERVICE_ACCOUNT_KEY env var is missing, or the Firestore transaction
-// no deviceApprovedUntil claim was minted — so opening the shell would just
-// give them a view where every Firestore call fails with permission-denied.
-// A clear retry screen is better than a broken shell, a silent data-fail
-// loop, or a full fatal crash.
-//
-// Security note: this is not a gate bypass. The claim absence means
-// firestore.rules' isFullyVerified() still denies all protected reads/writes
-// server-side. The only thing "letting them in past this screen" would do is
-// show them an empty, broken shell — the actual data boundary is enforced
-// independently by Google's infrastructure.
+// Device verification retry and sign-in recovery.
 // ===========================================================================
-export function renderRegistrationErrorGate() {
+export function renderRegistrationErrorGate({ needsSignIn = false } = {}) {
   const app = document.getElementById("app");
   if (!app) return;
 
   app.innerHTML = "";
-  document.body.style.overflow = "hidden";
 
   const backdrop = el("div", {
     class: "modal-backdrop",
@@ -55,30 +42,49 @@ export function renderRegistrationErrorGate() {
   });
   const modal = el("div", {
     class: "modal",
+    role: "alertdialog",
+    "aria-modal": "true",
+    "aria-labelledby": "device-registration-title",
+    "aria-describedby": "device-registration-detail",
     style: "max-width:460px;width:calc(100% - 32px);text-align:center;",
   });
   const iconWrap = el("div", {
     style: "width:64px;height:64px;margin:0 auto 16px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--color-warning-bg,#fef3c7);color:var(--color-warning,#d97706);",
   }, [icon("cloud_off", "")]);
 
-  const reloadBtn = el("button", { class: "btn btn--primary", style: "margin-top:20px;" }, [
+  const reloadBtn = el("button", { type: "button", class: "btn btn--primary" }, [
     icon("refresh"), " Reload & Retry",
   ]);
   reloadBtn.addEventListener("click", () => location.reload());
+  const signOutBtn = el("button", { type: "button", class: needsSignIn ? "btn btn--primary" : "btn btn--outline" }, [
+    icon("logout"), " Sign out",
+  ]);
+  signOutBtn.addEventListener("click", async () => {
+    const restore = busyButton(signOutBtn, "Signing out…");
+    reloadBtn.disabled = true;
+    try {
+      await signOutWithFeedback();
+    } finally {
+      restore();
+      reloadBtn.disabled = false;
+    }
+  });
 
   modal.append(
     iconWrap,
-    el("h2", { style: "margin:0 0 10px;font-size:20px;" }, "Device Registration Failed"),
-    el("p", { style: "margin:0 0 8px;color:var(--color-text-muted,#64748b);line-height:1.6;" },
-      "We couldn't register this device with the server right now. This is a temporary server-side issue — your account and data are untouched."
+    el("h2", { id: "device-registration-title", style: "margin:0 0 10px;font-size:20px;" }, needsSignIn ? "Sign in again" : "Device verification unavailable"),
+    el("p", { id: "device-registration-detail", style: "margin:0 0 8px;color:var(--color-text-muted,#64748b);line-height:1.6;" },
+      needsSignIn
+        ? "Your current sign-in could not be verified. Sign out to clear this browser’s session and return to login."
+        : "We couldn’t verify this device right now. Reload to try again, or sign out and return to login."
     ),
-    el("p", { style: "margin:0;color:var(--color-text-muted,#64748b);line-height:1.6;font-size:0.875rem;" },
-      "If this keeps happening, ask your platform administrator to check the Netlify function logs for a 500 error on /device-register."
-    ),
-    reloadBtn,
+    el("div", { style: "display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px;" }, [
+      needsSignIn ? null : reloadBtn, signOutBtn,
+    ]),
   );
   backdrop.append(modal);
   app.append(backdrop);
+  (needsSignIn ? signOutBtn : reloadBtn).focus();
 }
 
 export function renderDeviceLimitGate(gate) {
@@ -210,7 +216,6 @@ export function renderApprovalGate(gate, onDone) {
 
   cancelBtn.addEventListener("click", async () => {
     unsubscribe();
-    const { signOutWithFeedback } = await import("./signout-modal.js");
     await signOutWithFeedback();
   });
 }
@@ -295,7 +300,6 @@ export function renderTwoFactorGate(gate, onDone) {
   });
 
   cancelBtn.addEventListener("click", async () => {
-    const { signOutWithFeedback } = await import("./signout-modal.js");
     await signOutWithFeedback();
   });
 

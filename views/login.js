@@ -594,7 +594,7 @@ export function init() {
       }
       if (result.needsRegistrationError) {
         restore();
-        renderRegistrationErrorGate();
+        renderRegistrationErrorGate(result);
         return;
       }
 

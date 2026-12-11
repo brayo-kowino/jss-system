@@ -46,6 +46,8 @@ import { TRUSTED_DEVICE_LIMIT } from "./trusted-device-limit.js";
 import { findOrCreatePendingApproval } from "./login-approval.service.js";
 import { clearPostLoginRedirect } from "./deep-link.service.js";
 import { requestOwnershipInvitation } from "./ownership-invitation.service.js";
+import { requiresSessionSignIn, signOutSecuritySession } from "./session-security.js";
+import { clear2FAVerification } from "./two-factor.service.js";
 
 // ==========================================================================
 // School-id cookie
@@ -238,6 +240,7 @@ export function onAuthChange(callback) {
     }
     try {
       const liveProfile = await fetchSignInProfile(fbUser);
+      if (auth.currentUser !== fbUser) return;
       if (["suspended", "inactive"].includes(liveProfile?.status)) {
         currentProfile = null;
         currentSchool = null;
@@ -249,8 +252,11 @@ export function onAuthChange(callback) {
         return;
       }
       currentProfile = liveProfile;
-      currentSchool = liveProfile?.schoolId ? await fetchSchool(liveProfile.schoolId) : null;
+      const school = liveProfile?.schoolId ? await fetchSchool(liveProfile.schoolId) : null;
+      if (auth.currentUser !== fbUser) return;
+      currentSchool = school;
     } catch (err) {
+      if (auth.currentUser !== fbUser) return;
       if (!currentProfile || currentProfile.uid !== fbUser.uid || err.code === "permission-denied") {
         currentProfile = null;
         currentSchool = null;
@@ -421,17 +427,26 @@ let gateRequest = null;
 
 export function getAuthGateStatus(profile) {
   if (!profile || profile.mustChangePassword) return null;
-  if (gateRequest?.uid === profile.uid) return gateRequest.promise;
+  const user = auth.currentUser;
+  if (gateRequest?.uid === profile.uid && gateRequest.user === user) return gateRequest.promise;
   const promise = checkSession(profile).finally(() => {
     if (gateRequest?.promise === promise) gateRequest = null;
   });
-  gateRequest = { uid: profile.uid, promise };
+  gateRequest = { uid: profile.uid, user, promise };
   return promise;
 }
 
 async function checkSession(profile) {
+  try {
+    return await verifySessionGate(profile);
+  } catch (error) {
+    return { type: "registration_error", uid: profile.uid, needsSignIn: requiresSessionSignIn(error) };
+  }
+}
+
+async function verifySessionGate(profile) {
   const user = auth.currentUser;
-  if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid };
+  if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
   const { claims } = await user.getIdTokenResult();
   const verified = claims.firebase?.sign_in_provider === "custom" && claims.sessionVersion === 2
     && claims.securityGeneration === (profile.securityGeneration || 0);
@@ -441,7 +456,7 @@ async function checkSession(profile) {
     try {
       await registerTrustedDevice(profile.uid, fingerprint, deviceInfo);
     } catch (err) {
-      if (err.status === 403) {
+      if (err.status === 403 && !requiresSessionSignIn(err)) {
         const devices = await listTrustedDevices(profile.uid);
         if (devices.length >= TRUSTED_DEVICE_LIMIT && !devices.some(device => device.id === fingerprint)) {
           return { type: "device_limit", uid: profile.uid, count: devices.length, limit: TRUSTED_DEVICE_LIMIT };
@@ -449,7 +464,7 @@ async function checkSession(profile) {
         const approvalId = await findOrCreatePendingApproval(profile.uid, fingerprint, deviceInfo);
         return { type: "approval", uid: profile.uid, approvalId, fingerprint, deviceInfo };
       }
-      return { type: "registration_error", uid: profile.uid };
+      throw err;
     }
   }
   if (profile.twoFactorEnabled && !(verified && claims.twoFactorVerifiedUntilMs > Date.now())) {
@@ -459,14 +474,26 @@ async function checkSession(profile) {
 }
 
 export async function logout() {
-  if (localStorage.getItem("eeskia_fcm_registration")) {
-    const { unregisterFCMToken } = await import("./fcm.service.js");
-    await unregisterFCMToken().catch(() => {});
+  const uid = auth.currentUser?.uid || currentProfile?.uid;
+  const cleanup = currentProfile ? [logAction(currentProfile.uid, "logout", "auth", null)] : [];
+  try {
+    const token = localStorage.getItem("eeskia_fcm_registration");
+    if (token) {
+      localStorage.removeItem("eeskia_fcm_registration");
+      cleanup.push(import("./fcm.service.js").then(({ unregisterFCMToken }) => unregisterFCMToken(token)));
+    }
+  } catch {
+    // Local storage can be unavailable. Firebase still needs to sign out.
   }
-  if (currentProfile) await logAction(currentProfile.uid, "logout", "auth", null);
+  // Audit and push cleanup must not block local sign-out if the session is already unusable.
+  const finishCleanup = cleanup.length && Promise.race([
+    Promise.allSettled(cleanup),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]);
+  await signOutSecuritySession(finishCleanup);
   currentProfile = null;
   currentSchool = null;
-  await signOut(auth);
+  if (uid) clear2FAVerification(uid);
   syncSchoolIdCookie(null);
   clearPostLoginRedirect();
   clearReadCache();
