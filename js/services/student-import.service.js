@@ -44,7 +44,7 @@ export const LEGACY_COLUMNS = [
 
 export const ALL_ACCEPTED_COLUMNS = [...IMPORT_COLUMNS, ...LEGACY_COLUMNS];
 
-import { buildXlsxTemplateWithWorker, parseXlsxWithWorker } from "./export-worker.client.js";
+import { parseXlsxWithWorker } from "./export-worker.client.js";
 
 const FIELD_MAX_LENGTH = 300;
 
@@ -65,7 +65,7 @@ export async function loadXlsxLib() {
 // A starter CSV with the exact streamlined headers we parse, plus a sample row.
 export function buildTemplateCsv(classes = []) {
   const header = IMPORT_COLUMNS.map((c) => c.label);
-  const sampleGrade = classes[0]?.grade || "Grade 7";
+  const sampleGrade = classes[0]?.grade || "";
   const sampleStream = classes[0]?.streams?.[0] || "";
   const rows = [
     header,
@@ -87,7 +87,7 @@ export async function buildTemplateXlsx(classes = []) {
   const wb = XLSX.utils.book_new();
 
   const header = IMPORT_COLUMNS.map((c) => c.label);
-  const sampleGrade = classes[0]?.grade || "Grade 7";
+  const sampleGrade = classes[0]?.grade || "";
   const sampleStream = classes[0]?.streams?.[0] || "";
   const rows = [
     header,

@@ -10,6 +10,7 @@ import {
   CONTRIBUTION_MODES,
 } from "../js/services/assessment.service.js";
 import { listClasses, listSubjects, seedDefaultsIfEmpty } from "../js/services/academic.service.js";
+import { assessmentAppliesToGrade, assessmentSubjectsForGrades } from "../js/services/curriculum.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
 import { listMarksByAssessment } from "../js/services/marks.service.js";
@@ -134,7 +135,8 @@ function buildExpectedIndex() {
   const map = new Map();
   const activeStudents = students.filter((s) => s.status === "active");
   for (const a of assessments) {
-    const eligible = activeStudents.filter((s) => !a.grades?.length || a.grades.includes(s.grade));
+    const eligibleGrades = new Set(classes.map(({ grade }) => grade).filter((grade) => assessmentAppliesToGrade(a, grade, subjects)));
+    const eligible = activeStudents.filter((s) => eligibleGrades.has(s.grade));
     map.set(a.id, eligible.length);
   }
   return map;
@@ -185,8 +187,11 @@ function getFilteredSorted() {
     if (filters.term !== "all" && a.term !== filters.term) return false;
     if (filters.year !== "all" && a.academicYear !== filters.year) return false;
     if (filters.status !== "all" && (a.status || "open") !== filters.status) return false;
-    if (filters.grade !== "all" && a.grades?.length && !a.grades.includes(filters.grade)) return false;
-    if (filters.subject !== "all" && a.subjects?.length && !a.subjects.includes(filters.subject)) return false;
+    if (filters.grade !== "all" || filters.subject !== "all") {
+      const scope = filters.subject === "all" ? subjects : subjects.filter(({ code }) => code === filters.subject);
+      const grades = filters.grade === "all" ? classes.map(({ grade }) => grade) : [filters.grade];
+      if (!(grades.length ? grades : [""]).some((grade) => assessmentAppliesToGrade(a, grade, scope))) return false;
+    }
     return true;
   });
 
@@ -732,7 +737,11 @@ function renderResultsBody(body, s, a, close) {
   const kpis = [
     { label: "Students Sat", value: s.expected ? `${s.sat} / ${s.expected}` : String(s.sat), icon: "groups", color: "blue" },
     { label: "Completion", value: `${completionPct}%`, icon: "done_all", color: completionPct >= 80 ? "green" : "gold" },
-    { label: "Subjects Entered", value: `${s.subjectsCovered} / ${subjects.length}`, icon: "menu_book", color: "blue" },
+    {
+      label: "Subjects Entered",
+      value: `${s.subjectsCovered} / ${assessmentSubjectsForGrades(subjects, a.grades?.length ? a.grades : classes.map(({ grade }) => grade), a.subjects || []).length}`,
+      icon: "menu_book", color: "blue",
+    },
     { label: "Mean Score", value: s.meanPercent != null ? `${s.meanPercent.toFixed(1)}%` : "N/A", icon: "analytics", color: "green" },
     { label: "Mean Grade", value: meanGrade?.grade || "N/A", icon: "school", color: "gold" },
   ];
@@ -861,9 +870,26 @@ function openAssessmentForm(profile, existing = null) {
   // then only expect it for the subjects checked here.
   const subjectChecklist = el("div", { class: "checklist" });
   const selectedSubjects = new Set(existing?.subjects || []);
-  for (const s of subjects) {
-    const checkbox = el("input", { type: "checkbox", value: s.code, ...(selectedSubjects.has(s.code) ? { checked: "true" } : {}) });
-    subjectChecklist.append(el("label", { class: "checklist-item" }, [checkbox, s.name]));
+  const checkedGrades = () => [...gradeChecklist.querySelectorAll("input:checked")].map(({ value }) => value);
+  const availableSubjects = () => {
+    const checked = checkedGrades();
+    return assessmentSubjectsForGrades(subjects, checked.length ? checked : classes.map(({ grade }) => grade));
+  };
+
+  function refreshSubjectChoices() {
+    const applicable = availableSubjects();
+    const codes = new Set(applicable.map(({ code }) => code));
+    const unavailable = [...selectedSubjects].filter((code) => !codes.has(code));
+    subjectChecklist.replaceChildren(
+      ...applicable.map(({ code, name }) => subjectOption(code, name)),
+      ...unavailable.map((code) => subjectOption(code, `${subjectName(code)} (unavailable for these grades)`)),
+    );
+  }
+
+  function subjectOption(code, label) {
+    return el("label", { class: "checklist-item" }, [
+      el("input", { type: "checkbox", value: code, checked: selectedSubjects.has(code) ? "" : null }), label,
+    ]);
   }
 
   // Same occasion (name/date), different Marks Out Of per subject - e.g.
@@ -873,7 +899,7 @@ function openAssessmentForm(profile, existing = null) {
   // Rows can be bulk-set: check a group of subjects (or use a department
   // quick-select chip) then type one value and apply it to all of them at
   // once, instead of typing the same number into every subject separately.
-  const existingOverrides = existing?.subjectMaxScores || {};
+  const draftOverrides = new Map(Object.entries(existing?.subjectMaxScores || {}));
   const overrideRows = el("div", { class: "field-list" });
   const bulkToolbar = el("div", { style: "margin-bottom:10px;" });
   const bulkValueInput = el("input", { type: "number", min: "1", step: "0.5", placeholder: "value", style: "width:90px;" });
@@ -883,8 +909,10 @@ function openAssessmentForm(profile, existing = null) {
   }
 
   function refreshOverrideRows() {
-    const checkedSubjectAssessment = Array.from(subjectChecklist.querySelectorAll("input:checked")).map((c) => c.value);
-    const applicable = checkedSubjectAssessment.length ? subjects.filter((s) => checkedSubjectAssessment.includes(s.code)) : subjects;
+    for (const input of overrideRows.querySelectorAll("input[type=number][data-subject-code]")) {
+      draftOverrides.set(input.dataset.subjectCode, input.value);
+    }
+    const applicable = availableSubjects().filter(({ code }) => !selectedSubjects.size || selectedSubjects.has(code));
 
     // Department quick-select chips - only shown for departments that
     // actually appear among the applicable subjects, and only when more
@@ -947,7 +975,7 @@ function openAssessmentForm(profile, existing = null) {
       const input = el("input", {
         type: "number", min: "1", step: "0.5", "data-subject-code": s.code,
         placeholder: "default",
-        value: existingOverrides[s.code] != null ? existingOverrides[s.code] : "",
+        value: draftOverrides.get(s.code) ?? "",
         style: "width:100px;",
       });
       overrideRows.append(
@@ -959,8 +987,17 @@ function openAssessmentForm(profile, existing = null) {
       );
     }
   }
+  refreshSubjectChoices();
   refreshOverrideRows();
-  subjectChecklist.addEventListener("change", refreshOverrideRows);
+  gradeChecklist.addEventListener("change", () => {
+    refreshSubjectChoices();
+    refreshOverrideRows();
+  });
+  subjectChecklist.addEventListener("change", (event) => {
+    if (event.target.checked) selectedSubjects.add(event.target.value);
+    else selectedSubjects.delete(event.target.value);
+    refreshOverrideRows();
+  });
   const overridesDetails = el("details", {}, [
     el("summary", { style: "cursor:pointer; color:var(--color-primary-700); font-weight:600; font-size:var(--fs-sm); margin-bottom:8px;" },
       "Different Marks Out Of for some subjects? (optional)"),
@@ -1005,7 +1042,7 @@ function openAssessmentForm(profile, existing = null) {
     ]),
     el("div", { class: "field" }, [el("label", {}, "Term"), termSelect]),
     el("div", { class: "field" }, [el("label", {}, "Classes (leave all unchecked to apply to every grade)"), gradeChecklist]),
-    el("div", { class: "field" }, [el("label", {}, "Subjects (leave all unchecked to apply to every subject)"), subjectChecklist]),
+    el("div", { class: "field" }, [el("label", {}, "Subjects (leave all unchecked to use the learning areas for each grade)"), subjectChecklist]),
     overridesDetails,
     el("button", { type: "submit", class: "btn btn--primary btn--block", style: "margin-top:14px;" }, [icon(isEdit ? "save" : "add"), isEdit ? "Save changes" : "Add assessment"])
   );
@@ -1016,8 +1053,12 @@ function openAssessmentForm(profile, existing = null) {
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const grades = Array.from(gradeChecklist.querySelectorAll("input:checked")).map((c) => c.value);
-    const subjectCodes = Array.from(subjectChecklist.querySelectorAll("input:checked")).map((c) => c.value);
+    const grades = checkedGrades();
+    const subjectCodes = [...selectedSubjects];
+    const available = new Set(availableSubjects().map(({ code }) => code));
+    if (subjectCodes.some((code) => !available.has(code))) {
+      return toast("Clear the subjects that are unavailable for the selected grades.", "error");
+    }
     const subjectMaxScores = {};
     for (const input of overrideRows.querySelectorAll("input[type=number][data-subject-code]")) {
       const v = input.value.trim();

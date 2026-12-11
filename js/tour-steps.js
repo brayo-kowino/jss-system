@@ -163,7 +163,7 @@ export const TOUR_STEPS = [
     category: "Academics",
     shortcut: "Ctrl+O",
     icon: "meeting_room",
-    body: "Configure grades (e.g. Grade 7, 8, 9), stream divisions (East, West, Alpha), classroom numbers, and assigned class teachers.",
+    body: "Configure grades for your school’s CBC levels, create streams, and assign class teachers.",
   },
   {
     target: '[data-tour="nav-subjects"]',

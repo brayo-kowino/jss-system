@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const services = vi.hoisted(() => ({ save: vi.fn(), twoFactor: vi.fn() }));
 
+vi.mock("../../js/services/academic.service.js", () => ({
+  listClasses: async () => [{ grade: "Grade 3" }, { grade: "Grade 7" }],
+  saveCurriculumMode: services.save,
+}));
+
 vi.mock("../../js/services/settings.service.js", () => ({
   getSchoolSettings: async () => ({
     schoolName: "Example Academy", currentTerm: "Term 2", currentAcademicYear: "2026",
@@ -61,7 +66,7 @@ describe("School Settings", () => {
     await openSettings("#/settings?tab=branding&source=dashboard");
     expect(activeSection()).toBe("panel-branding");
     expect([...document.querySelectorAll(".settings-section-picker option")].map((option) => option.value))
-      .toEqual(["profile", "branding", "leadership", "calendar", "grading", "notifications", "security", "subscription"]);
+      .toEqual(["profile", "branding", "leadership", "curriculum", "calendar", "grading", "notifications", "security", "subscription"]);
 
     find('[data-tab="profile"]').click();
     edit("#motto", "A draft motto");
@@ -83,6 +88,15 @@ describe("School Settings", () => {
     edit("#motto", "");
     expect(find("#preview-school-motto").hidden).toBe(true);
     expect(services.save).not.toHaveBeenCalled();
+  });
+
+  it("infers both levels for an existing mixed school and saves an explicit choice", async () => {
+    await openSettings("#/settings?tab=curriculum");
+    await vi.waitFor(() => expect(find("#curriculum-mode").value).toBe("both"));
+    expect(find("#panel-curriculum a[href='#/subjects']")).toBeTruthy();
+    find("#curriculum-form").requestSubmit(find('#curriculum-form button[type="submit"]'));
+    await vi.waitFor(() => expect(services.save).toHaveBeenCalledExactlyOnceWith("admin", "both"));
+    expect(find("#curriculum-form [role=status]").textContent).toBe("Curriculum saved.");
   });
 
   it("previews the academic period and keeps the existing explicit calendar save", async () => {

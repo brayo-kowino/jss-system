@@ -505,7 +505,7 @@ export async function render({ profile }) {
       {
         step: "Step 2",
         title: "Academic Classes & Streams",
-        desc: "Configure grade cohorts (Grade 7, 8, 9), stream divisions, and core CBC learning areas.",
+        desc: "Configure grade cohorts, streams, and learning areas for your school’s CBC levels.",
         icon: "account_tree",
         color: "blue",
         route: "/academics",

@@ -4,15 +4,24 @@ import {
   updateSubject,
   deleteSubject,
   seedDefaultsIfEmpty,
-  PATHWAYS,
+  addStarterLearningAreas,
+  listClasses,
   DEPARTMENTS,
 } from "../js/services/academic.service.js";
+import { getSchoolSettings } from "../js/services/settings.service.js";
+import {
+  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, starterLearningAreas,
+  subjectAppliesToGrade, subjectPathwayForStage, subjectStages,
+} from "../js/services/curriculum.js";
+import { internalLink } from "../js/services/deep-link.service.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
 let subjects = [];
 let searchQuery = "";
 let selectedDept = "All";
+let selectedStage = "";
+let mode = "junior";
 
 const DEPT_CONFIG = {
   Sciences: { icon: "science", bg: "color-mix(in srgb, var(--color-green) 12%, transparent)", color: "var(--color-green)" },
@@ -22,31 +31,17 @@ const DEPT_CONFIG = {
   "Creative Arts": { icon: "palette", bg: "color-mix(in srgb, var(--color-primary-900) 8%, transparent)", color: "var(--color-primary-900)" },
 };
 
-const PATHWAY_CONFIG = {
-  STEM: { icon: "biotech", bg: "var(--color-primary-100)", color: "var(--color-primary-700)" },
-  "Social Sciences": { icon: "diversity_3", bg: "color-mix(in srgb, var(--color-green) 12%, transparent)", color: "var(--color-green)" },
-  "Arts & Sports Science": { icon: "palette", bg: "color-mix(in srgb, var(--color-gold) 15%, transparent)", color: "var(--color-gold)" },
-};
-
-const CBC_PRESETS = [
-  { code: "MATH", name: "Mathematics", department: "Sciences", pathway: "STEM" },
-  { code: "ENG", name: "English", department: "Languages", pathway: "Social Sciences" },
-  { code: "KIS", name: "Kiswahili", department: "Languages", pathway: "Social Sciences" },
-  { code: "SCI", name: "Integrated Science", department: "Sciences", pathway: "STEM" },
-  { code: "AGR", name: "Agriculture", department: "Sciences", pathway: "STEM" },
-  { code: "SST", name: "Social Studies", department: "Humanities", pathway: "Social Sciences" },
-  { code: "CRA", name: "Creative Arts", department: "Creative Arts", pathway: "Arts & Sports Science" },
-  { code: "CRE", name: "CRE", department: "Humanities", pathway: "Social Sciences" },
-  { code: "PTS", name: "Pre-Technical Studies", department: "Technical & Applied", pathway: "STEM" },
-];
-
 export { buildSubjectsMascotSvg } from "../js/components/mascot.js";
 
 // ------------------------------------------------------------------ Render --
 
 export async function render({ profile }) {
   await seedDefaultsIfEmpty();
-  subjects = await listSubjects();
+  const [settings, classes, schoolSubjects] = await Promise.all([getSchoolSettings(), listClasses(), listSubjects()]);
+  mode = curriculumModeFor(settings, classes);
+  subjects = schoolSubjects;
+  if (!CURRICULUM_MODES[mode].stages.includes(selectedStage)) selectedStage = "";
+  const editable = canEditSubjects(profile);
 
   const wrap = el("div", { class: "subjects-view-wrap" });
 
@@ -79,19 +74,52 @@ export async function render({ profile }) {
   }
   renderDeptFilters();
 
+  const stageFilter = el("select", {
+    "aria-label": "Curriculum level",
+    onChange: (event) => {
+      selectedStage = event.currentTarget.value;
+      renderTable(tableWrap, profile);
+    },
+  }, [
+    el("option", { value: "" }, "All levels"),
+    ...CURRICULUM_MODES[mode].stages.map((stage) => el("option", { value: stage }, CURRICULUM_STAGES[stage].label)),
+  ]);
+  stageFilter.value = selectedStage;
+
   const toolbar = el("div", { class: "subjects-toolbar" }, [
     el("div", { class: "subjects-search-wrap" }, [
       icon("search"),
       searchInput,
     ]),
     deptFiltersContainer,
-    el("button", {
+    stageFilter,
+    editable ? el("button", {
+      type: "button", class: "btn btn--outline btn--sm",
+      onClick: async (event) => {
+        const restore = busyButton(event.currentTarget, "Adding…");
+        try {
+          const count = await addStarterLearningAreas();
+          await refresh(profile);
+          toast(count ? `Added ${count} starter learning areas.` : "All starter learning areas are already available.", "success");
+        } catch (error) {
+          toast(error.message || "Could not add starter learning areas.", "error");
+        } finally {
+          restore();
+        }
+      },
+    }, [icon("library_add"), "Add starter learning areas"]) : null,
+    editable ? el("button", {
       type: "button",
       class: "btn btn--primary btn--sm",
       id: "new-subject-btn",
       onClick: () => openSubjectForm(profile),
-    }, [icon("add"), "Add Subject"]),
+    }, [icon("add"), "Add Subject"]) : null,
   ]);
+  if (profile.role === "admin") wrap.append(
+    el("p", { class: "text-sm text-muted" }, [
+      CURRICULUM_MODES[mode].label, " · ", internalLink("/settings", { tab: "curriculum" }, "Curriculum settings"),
+    ]),
+  );
   wrap.append(toolbar);
 
   // Table Card Container
@@ -107,6 +135,10 @@ export async function render({ profile }) {
   return wrap;
 }
 
+function canEditSubjects(profile) {
+  return ["admin", "academic_master"].includes(profile.role);
+}
+
 // ------------------------------------------------------------------ Table --
 
 function renderTable(container, profile) {
@@ -117,12 +149,12 @@ function renderTable(container, profile) {
       el("div", { class: "empty-state", style: "padding:var(--sp-6);" }, [
         icon("menu_book", "text-muted", "style: font-size:44px;"),
         el("h4", { style: "margin:8px 0 4px; color:var(--color-primary-900);" }, "No subjects configured"),
-        el("button", {
+        canEditSubjects(profile) ? el("button", {
           type: "button",
           class: "btn btn--primary btn--sm",
           style: "margin-top:var(--sp-3);",
           onClick: () => openSubjectForm(profile),
-        }, [icon("add"), "Add First Subject"]),
+        }, [icon("add"), "Add First Subject"]) : null,
       ])
     );
     return;
@@ -133,7 +165,8 @@ function renderTable(container, profile) {
       (s.code || "").toLowerCase().includes(searchQuery) ||
       (s.name || "").toLowerCase().includes(searchQuery);
     const matchesDept = selectedDept === "All" || s.department === selectedDept;
-    return matchesSearch && matchesDept;
+    const matchesStage = !selectedStage || subjectAppliesToGrade(s, CURRICULUM_STAGES[selectedStage].grades[0]);
+    return matchesSearch && matchesDept && matchesStage;
   });
 
   if (!filtered.length) {
@@ -151,15 +184,20 @@ function renderTable(container, profile) {
       el("th", { style: "width:110px;" }, "Code"),
       el("th", { style: "min-width:180px;" }, "Name"),
       el("th", { style: "width:180px;" }, "Department"),
-      el("th", { style: "width:180px;" }, "Pathway"),
-      el("th", { class: "col-right", style: "width:140px;" }, "Actions"),
+      el("th", {}, "Levels"),
+      el("th", {}, "Pathway groups"),
+      canEditSubjects(profile) ? el("th", { class: "col-right", style: "width:140px;" }, "Actions") : null,
     ])),
   ]);
 
   const tbody = el("tbody", {});
   for (const s of filtered) {
     const deptConf = DEPT_CONFIG[s.department] || { icon: "corporate_fare", bg: "var(--color-cream-dim)", color: "var(--color-ink-soft)" };
-    const pathwayConf = PATHWAY_CONFIG[s.pathway] || { icon: "alt_route" };
+    const stages = subjectStages(s);
+    const groups = (selectedStage ? [selectedStage] : stages.length ? stages : Object.keys(CURRICULUM_STAGES))
+      .map((stage) => ({ stage, pathway: subjectPathwayForStage(s, stage) }))
+      .filter(({ pathway }) => pathway);
+    const groupNames = [...new Set(groups.map(({ pathway }) => pathway))];
 
     tbody.append(el("tr", {}, [
       el("td", { "data-label": "Code" }, [
@@ -179,18 +217,9 @@ function renderTable(container, profile) {
             ])
           : el("span", { class: "text-muted text-xs" }, "—"),
       ]),
-            el("td", { "data-label": "Pathway" }, [
-        s.pathway
-          ? el("span", { 
-              class: "subjects-pathway-chip",
-              style: pathwayConf.bg ? `background:${pathwayConf.bg}; color:${pathwayConf.color}; border-color:color-mix(in srgb, ${pathwayConf.color} 30%, transparent);` : ""
-            }, [
-              icon(pathwayConf.icon, "text-xs", pathwayConf.color ? `style: font-size:14px; color:currentColor;` : "style: font-size:14px; color:var(--color-primary-600);"),
-              s.pathway,
-            ])
-          : el("span", { class: "text-muted text-xs" }, "—"),
-      ]),
-      el("td", { class: "col-right", "data-label": "Actions" }, [
+      el("td", { "data-label": "Levels" }, stages.map((stage) => CURRICULUM_STAGES[stage]?.label).join(", ") || "All levels"),
+      el("td", { "data-label": "Pathway groups" }, groupNames.join(", ") || "—"),
+      canEditSubjects(profile) ? el("td", { class: "col-right", "data-label": "Actions" }, [
         el("div", { style: "display:inline-flex; gap:6px; justify-content:flex-end;" }, [
           el("button", {
             type: "button",
@@ -206,7 +235,7 @@ function renderTable(container, profile) {
             onClick: () => confirmDelete(profile, s),
           }, [icon("delete", "text-xs"), "Delete"]),
         ]),
-      ]),
+      ]) : null,
     ]));
   }
 
@@ -250,15 +279,36 @@ function openSubjectForm(profile, existing = null) {
     ...DEPARTMENTS.map((d) => el("option", { value: d, ...(d === existing?.department ? { selected: "true" } : {}) }, d)),
   ]);
 
-  const pathwaySelect = el("select", { id: "sub-pathway" }, [
-    el("option", { value: "" }, "Select Pathway"),
-    ...PATHWAYS.map((p) => el("option", { value: p, ...(p === existing?.pathway ? { selected: "true" } : {}) }, p)),
-  ]);
+  const stageEntries = Object.entries(CURRICULUM_STAGES);
+  const initialStages = existing ? subjectStages(existing) : selectedStage ? [selectedStage] : CURRICULUM_MODES[mode].stages;
+  const levelControls = new Map(stageEntries.map(([stage, { label }]) => {
+    const input = el("input", { type: "checkbox", value: stage, checked: initialStages.includes(stage) ? "" : null });
+    return [stage, { input, row: el("label", { class: "checklist-item" }, [input, label]) }];
+  }));
+  const pathwayControls = new Map(stageEntries.map(([stage, { label }]) => {
+    const id = `sub-pathway-${stage}`;
+    const values = [...new Set(subjects.map((subject) => subjectPathwayForStage(subject, stage)).filter(Boolean))];
+    const input = el("input", {
+      id, list: `${id}-choices`, maxlength: "80",
+      value: existing ? subjectPathwayForStage(existing, stage) : "",
+    });
+    return [stage, { input, row: el("div", { class: "field" }, [
+      el("label", { for: id }, label), input,
+      el("datalist", { id: `${id}-choices` }, values.map((value) => el("option", { value }))),
+    ]) }];
+  }));
+  const selectedLevels = () => [...levelControls].filter(([, { input }]) => input.checked).map(([stage]) => stage);
+  function updatePathways() {
+    const levels = selectedLevels();
+    for (const [stage, { row }] of pathwayControls) row.hidden = levels.length > 0 && !levels.includes(stage);
+  }
+  for (const { input } of levelControls.values()) input.addEventListener("change", updatePathways);
+  updatePathways();
 
   // Quick CBC Presets (only for new subjects)
   let presetsContainer = null;
   if (!isEdit) {
-    const unusedPresets = CBC_PRESETS.filter((cp) => !subjects.some((s) => s.code.toUpperCase() === cp.code.toUpperCase()));
+    const unusedPresets = starterLearningAreas(mode).filter((cp) => !subjects.some((s) => s.code.toUpperCase() === cp.code));
     if (unusedPresets.length) {
       presetsContainer = el("div", { class: "preset-tag-picker" }, [
         el("span", { class: "text-muted text-xs", style: "align-self:center; margin-right:4px;" }, "Quick CBC Presets:"),
@@ -270,7 +320,8 @@ function openSubjectForm(profile, existing = null) {
               codeInput.value = cp.code;
               nameInput.value = cp.name;
               deptSelect.value = cp.department;
-              pathwaySelect.value = cp.pathway;
+              for (const [stage, { input }] of levelControls) input.checked = cp.curriculumStages.includes(stage);
+              updatePathways();
             },
           }, `${cp.code} - ${cp.name}`)
         ),
@@ -283,7 +334,16 @@ function openSubjectForm(profile, existing = null) {
     el("div", { class: "field" }, [el("label", { for: "sub-code" }, "Subject Code"), codeInput]),
     el("div", { class: "field" }, [el("label", { for: "sub-name" }, "Subject Name"), nameInput]),
     el("div", { class: "field" }, [el("label", { for: "sub-department" }, "Department"), deptSelect]),
-    el("div", { class: "field" }, [el("label", { for: "sub-pathway" }, "Pathway"), pathwaySelect]),
+    el("fieldset", { class: "field" }, [
+      el("legend", {}, "Curriculum levels"),
+      el("p", { class: "text-muted text-sm" }, "Clear every level to make this subject available to all grades."),
+      el("div", { class: "checklist" }, [...levelControls.values()].map(({ row }) => row)),
+    ]),
+    el("details", { open: [...pathwayControls.values()].some(({ input }) => input.value) ? "" : null }, [
+      el("summary", {}, "Pathway groups (optional)"),
+      el("p", { class: "text-muted text-sm" }, "Use the same group name on subjects you want to summarize together in reports for each level."),
+      ...[...pathwayControls.values()].map(({ row }) => row),
+    ]),
     el("button", {
       type: "submit",
       class: "btn btn--primary btn--block",
@@ -299,7 +359,8 @@ function openSubjectForm(profile, existing = null) {
       code: codeInput.value.trim().toUpperCase(),
       name: nameInput.value.trim(),
       department: deptSelect.value,
-      pathway: pathwaySelect.value,
+      curriculumStages: selectedLevels(),
+      pathwaysByStage: Object.fromEntries([...pathwayControls].map(([stage, { input }]) => [stage, input.value])),
     };
     if (!data.code || !data.name) return toast("Code and name are required.", "error");
 

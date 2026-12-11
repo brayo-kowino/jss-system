@@ -23,6 +23,8 @@ import { getTeacherByUserId } from "./teacher.service.js";
 import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
 import { getAssessment, getAssessmentMaxScore } from "./assessment.service.js";
 import { cached, invalidate } from "./query-cache.js";
+import { listSubjects } from "./academic.service.js";
+import { subjectAppliesToGrade } from "./curriculum.js";
 
 function markId(assessmentId, subjectCode, studentId) {
   return `${assessmentId}_${subjectCode}_${studentId}`;
@@ -88,17 +90,29 @@ async function teacherReference(userId) {
   return { teacherId: teacher.id };
 }
 
-async function getMarkEntryMaximum(assessmentId, subjectCode) {
-  const assessment = await getAssessment(assessmentId);
+async function getMarkEntryScope(assessmentId, subjectCode) {
+  const [assessment, subjects] = await Promise.all([getAssessment(assessmentId), listSubjects()]);
   if (!assessment) throw new Error("This assessment is no longer available.");
   if (assessment.status === "locked") {
     throw new Error("This assessment is locked. Ask an admin to reopen it before entering marks.");
   }
-  return getAssessmentMaxScore(assessment, subjectCode);
+  const subject = subjects.find(({ code }) => code === subjectCode);
+  if (!subject || (assessment.subjects?.length && !assessment.subjects.includes(subjectCode))) {
+    throw new Error("This learning area is unavailable for the assessment.");
+  }
+  return {
+    maxScore: getAssessmentMaxScore(assessment, subjectCode),
+    validateGrade(grade) {
+      if ((assessment.grades?.length && !assessment.grades.includes(grade)) || !subjectAppliesToGrade(subject, grade)) {
+        throw new Error(`This assessment and learning area do not apply to ${grade}.`);
+      }
+    },
+  };
 }
 
 export async function upsertMark(userId, { assessmentId, subjectCode, studentId, grade, stream, score }) {
-  const maxScore = await getMarkEntryMaximum(assessmentId, subjectCode);
+  const { maxScore, validateGrade } = await getMarkEntryScope(assessmentId, subjectCode);
+  validateGrade(grade);
   const teacher = await teacherReference(userId);
   const n = validateScore(score, maxScore);
   await setDoc(
@@ -123,7 +137,7 @@ export async function upsertMark(userId, { assessmentId, subjectCode, studentId,
 }
 
 export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries) {
-  const maxScore = await getMarkEntryMaximum(assessmentId, subjectCode);
+  const { maxScore, validateGrade } = await getMarkEntryScope(assessmentId, subjectCode);
   const schoolId = getCurrentSchoolId();
   const results = { saved: 0, failed: [] };
 
@@ -138,6 +152,7 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
   const valid = [];
   for (const entry of entries) {
     try {
+      validateGrade(entry.grade);
       const n = validateScore(entry.score, maxScore);
       valid.push({ ...entry, score: n });
     } catch (err) {

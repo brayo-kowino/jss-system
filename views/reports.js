@@ -789,17 +789,18 @@ async function buildCard(result, priorHistory, profile) {
     [positionScopeLabel(isStreamView), `${cardPos}/${cardSize}`],
   ]));
 
-  // Pathway breakdown
-  card.append(el("h4", { class: "report-card__section-title" }, "Pathway Performance"));
-  card.append(
-    el("div", { class: "report-card__pathways" }, result.pathwayBreakdown.map((p) =>
-      el("div", { class: "report-card__pathway" }, [
-        el("div", { class: "report-card__pathway-name" }, p.pathway),
-        el("div", { class: "report-card__pathway-value" }, `${p.percentage.toFixed(1)}%`),
-        el("div", { class: "text-sm text-muted" }, `${p.points} pts`),
-      ])
-    ))
-  );
+  if (result.pathwayBreakdown?.length) {
+    card.append(
+      el("h4", { class: "report-card__section-title" }, "Pathway Performance"),
+      el("div", { class: "report-card__pathways" }, result.pathwayBreakdown.map((p) =>
+        el("div", { class: "report-card__pathway" }, [
+          el("div", { class: "report-card__pathway-name" }, p.pathway),
+          el("div", { class: "report-card__pathway-value" }, `${p.percentage.toFixed(1)}%`),
+          el("div", { class: "text-sm text-muted" }, `${p.points} pts`),
+        ])
+      )),
+    );
+  }
 
   card.append(el("h4", { class: "report-card__section-title" }, "Subject Performance"));
   // Subject table - only show the Midt/End reference columns when the

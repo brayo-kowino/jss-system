@@ -8,12 +8,16 @@ import {
   seedDefaultsIfEmpty,
 } from "../js/services/academic.service.js";
 import { listStudents } from "../js/services/student.service.js";
+import { getSchoolSettings } from "../js/services/settings.service.js";
+import { CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade } from "../js/services/curriculum.js";
+import { internalLink } from "../js/services/deep-link.service.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
 let classes = [];
 let students = [];
 let searchQuery = "";
+let settings = null;
 
 /**
  * Contextual help tooltip using dark-slate bubble styling.
@@ -43,32 +47,19 @@ export { buildAcademicsMascotSvg } from "../js/components/mascot.js";
  * Determine curriculum cohort badge for Kenya CBC framework.
  */
 function getCbcLevel(grade) {
-  const g = (grade || "").toLowerCase();
-  if (g.includes("7") || g.includes("8") || g.includes("9")) {
-    return { name: "Junior School", badge: "badge--primary" };
-  }
-  if (g.includes("4") || g.includes("5") || g.includes("6")) {
-    return { name: "Upper Primary", badge: "badge--neutral" };
-  }
-  if (g.includes("1") || g.includes("2") || g.includes("3")) {
-    return { name: "Lower Primary", badge: "badge--neutral" };
-  }
-  if (g.includes("pp") || g.includes("pre")) {
-    return { name: "Pre-Primary", badge: "badge--neutral" };
-  }
-  if (g.includes("10") || g.includes("11") || g.includes("12")) {
-    return { name: "Senior School", badge: "badge--warning" };
-  }
-  return { name: "Basic Education", badge: "badge--neutral" };
+  const stage = stageForGrade(grade);
+  if (/^grade\s*(10|11|12)$/i.test(grade)) return { name: "Senior School", badge: "badge--warning" };
+  return { name: CURRICULUM_STAGES[stage].label, badge: stage === "junior" ? "badge--primary" : "badge--neutral" };
 }
 
 // ------------------------------------------------------------------ Render --
 
 export async function render({ profile }) {
   await seedDefaultsIfEmpty();
-  [classes, students] = await Promise.all([
+  [classes, students, settings] = await Promise.all([
     listClasses(),
     listStudents().catch(() => []),
+    getSchoolSettings(),
   ]);
 
   const wrap = el("div", { class: "academics-view-wrap" });
@@ -351,17 +342,14 @@ function openGradeForm(profile) {
   }
   redrawPreview();
 
-  const gradePresets = [
-    "Grade 1", "Grade 2", "Grade 3",
-    "Grade 4", "Grade 5", "Grade 6",
-    "Grade 7", "Grade 8", "Grade 9",
-    "PP1", "PP2",
-  ];
+  const mode = curriculumModeFor(settings, classes);
+  const stages = settings.curriculumMode ? CURRICULUM_MODES[mode].stages : CURRICULUM_MODES.both.stages;
+  const gradePresets = stages.flatMap((stage) => CURRICULUM_STAGES[stage].grades);
   const streamPresets = ["Blue", "Green", "Red", "Yellow", "East", "West", "North", "South"];
 
   const gradeInput = el("input", {
     id: "g-grade",
-    placeholder: "e.g. Grade 9, Grade 7, PP2",
+    placeholder: `e.g. ${gradePresets[0]}`,
     autocomplete: "off",
   });
 
@@ -403,6 +391,7 @@ function openGradeForm(profile) {
       el("label", {}, "Grade Name"),
       gradeInput,
       gradePresetPicker,
+      profile.role === "admin" ? internalLink("/settings", { tab: "curriculum" }, "School curriculum settings") : null,
     ]),
     el("div", { class: "field" }, [
       el("label", { for: "g-stream-input" }, "Streams & Sections (optional)"),

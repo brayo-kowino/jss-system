@@ -1,5 +1,6 @@
 import { listTeachers, createTeacher, updateTeacher, setTeacherStatus } from "../js/services/teacher.service.js";
 import { listSubjects, listClasses, seedDefaultsIfEmpty } from "../js/services/academic.service.js";
+import { subjectsForGrade } from "../js/services/curriculum.js";
 import { createUserAccount, listSchoolUsers, setUserStatus, ROLES } from "../js/services/auth.service.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton, attachSearchClear, createPasswordField, makeCopyable, renderEmptyState } from "../js/utils.js";
@@ -612,10 +613,17 @@ function openAssignmentModal(profile, teacher) {
       return c.streams.map(s => el("option", { value: `${c.grade}|${s}` }, `${c.grade} ${s}`));
     })
   ]);
-  const subjectSelect = el("select", { style: "flex:1; padding:8px; border:1px solid var(--color-line); border-radius:var(--radius-md);" }, [
-    el("option", { value: "" }, "Select Subject"),
-    ...subjects.map(s => el("option", { value: s.code }, s.name))
-  ]);
+  const subjectSelect = el("select", { "aria-label": "Teaching subject", style: "flex:1; padding:8px; border:1px solid var(--color-line); border-radius:var(--radius-md);" });
+  function updateSubjectChoices() {
+    const [grade] = classSelect.value.split("|");
+    subjectSelect.disabled = !grade;
+    subjectSelect.replaceChildren(
+      el("option", { value: "" }, grade ? "Select Subject" : "Select a class first"),
+      ...(grade ? subjectsForGrade(subjects, grade).map((s) => el("option", { value: s.code }, s.name)) : []),
+    );
+  }
+  classSelect.addEventListener("change", updateSubjectChoices);
+  updateSubjectChoices();
   const addBtn = el("button", { type: "button", class: "btn btn--secondary", style: "padding:8px 16px;", onClick: () => {
     if (!classSelect.value || !subjectSelect.value) return;
     const [grade, stream] = classSelect.value.split("|");

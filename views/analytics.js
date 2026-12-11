@@ -1,5 +1,6 @@
 import { canReadGuardians } from "../js/services/school-permissions.js";
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
+import { assessmentSubjectsForGrades, CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor } from "../js/services/curriculum.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
 import { listTeachers } from "../js/services/teacher.service.js";
@@ -110,6 +111,11 @@ export async function render({ profile }) {
 
   selection.academicYear = settings.currentAcademicYear || new Date().getFullYear();
   selection.term = settings.currentTerm || (settings.terms || [])[0] || "Term 1";
+  const mode = curriculumModeFor(settings, classes);
+  const grades = classes.length
+    ? classes.map(({ grade }) => grade)
+    : CURRICULUM_MODES[mode].stages.flatMap((stage) => CURRICULUM_STAGES[stage].grades);
+  const learningAreaCount = assessmentSubjectsForGrades(subjects, grades).length;
 
   const wrap = el("div", { class: "analytics-page" });
 
@@ -132,7 +138,7 @@ export async function render({ profile }) {
     el("div", { class: "md3-kpi-chip md3-kpi-chip--green" }, [
       el("div", { class: "md3-kpi-chip__icon" }, [icon("menu_book")]),
       el("div", { class: "md3-kpi-chip__content" }, [
-        el("div", { class: "md3-kpi-chip__value" }, String(subjects.length)),
+        el("div", { class: "md3-kpi-chip__value" }, String(learningAreaCount)),
         el("div", { class: "md3-kpi-chip__label" }, "Curriculum Subjects"),
       ]),
     ]),

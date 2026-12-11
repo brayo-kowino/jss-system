@@ -7,8 +7,7 @@
 //     student's rank in that subject within the class
 //   - per student: total marks, mean marks, mean grade, total points, and
 //     overall class position
-//   - per pathway (STEM / Social Sciences / Arts & Sports Science, as
-//     assigned per-subject in Subject Management): average % and points
+//   - per pathway group configured for the grade's stage: average % and points
 //
 // Nothing here is persisted until `saveResults` is called - Compute is a
 // read-only preview; Save writes one doc per student to `results/` so the
@@ -34,6 +33,7 @@ import { DEFAULT_GRADING_SCALE } from "./settings.service.js";
 import { getCurrentSchoolId, getCurrentSchool } from "./auth.service.js";
 import { isStarterPlan } from "./subscription.service.js";
 import { scopedId, toDate } from "../utils.js";
+import { assessmentAppliesToGrade, stageForGrade, subjectPathwayForStage, subjectsForGrade } from "./curriculum.js";
 
 // ---------------------------------------------------------------- Grading --
 
@@ -175,34 +175,14 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
     listStudents(),
   ]);
 
-  let relevantAssessments = allAssessments.filter(
-    (a) => a.academicYear === academicYear && a.term === term && (!a.grades?.length || a.grades.includes(grade))
+  const curriculumSubjects = subjectsForGrade(allSubjects, grade);
+  const stage = stageForGrade(grade);
+  const allTermAssessments = allAssessments.filter(
+    (a) => a.academicYear === academicYear && a.term === term && assessmentAppliesToGrade(a, grade, curriculumSubjects)
   );
-  // Kept pristine (pre reportMode filtering/weight-mutation) so Midterm and
-  // Endterm raw scores can still be shown on the report card as reference
-  // columns even when the selected Report Mode only counts one of them (or
-  // averages across everything) toward the final Score.
-  const allTermAssessments = relevantAssessments.slice();
-
-  // Dynamic weighting: teachers mark every exam out of 100 and never touch
-  // weights - how those exams combine into the term's final mark depends on
-  // which report is being generated, so the weighting is derived here in
-  // memory rather than requiring manual weight edits per assessment. This
-  // only mutates the assessment objects held in this function's scope
-  // (fetched fresh from listAssessments above); nothing is written back to
-  // the database, so the underlying assessment records stay untouched.
-  if (reportMode === "midterm") {
-    relevantAssessments = relevantAssessments.filter((a) => a.type === "Midterm");
-    for (const a of relevantAssessments) a.weight = 100;
-  } else if (reportMode === "endterm") {
-    relevantAssessments = relevantAssessments.filter((a) => a.type === "Endterm");
-    for (const a of relevantAssessments) a.weight = 100;
-  } else if (reportMode === "average") {
-    const count = relevantAssessments.length;
-    if (count > 0) {
-      for (const a of relevantAssessments) a.weight = 100 / count;
-    }
-  }
+  // Keep both exam types available for the report's reference columns.
+  const modeType = reportMode === "midterm" ? "Midterm" : reportMode === "endterm" ? "Endterm" : "";
+  const relevantAssessments = modeType ? allTermAssessments.filter((a) => a.type === modeType) : allTermAssessments;
 
   const roster = allStudents
     .filter((s) => s.grade === grade && s.status === "active")
@@ -225,20 +205,21 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
   // assessment×subject pair: a class with 5 assessments and 10 subjects
   // used to fire 50 queries here, now it fires 5. Marks are grouped by
   // subjectCode client-side from that single per-assessment fetch.
-  const marksIndex = {};
+  const rosterIds = new Set(roster.map(({ id }) => id));
+  const marksIndex = Object.create(null);
   const marksByAssessment = await Promise.all(
     allTermAssessments.map((a) => listMarksByAssessment(a.id))
   );
   allTermAssessments.forEach((a, i) => {
     for (const mark of marksByAssessment[i]) {
-      if (!mark.subjectCode) continue;
-      marksIndex[a.id] = marksIndex[a.id] || {};
+      if (!mark.subjectCode || !rosterIds.has(mark.studentId) || (mark.grade && mark.grade !== grade)) continue;
+      marksIndex[a.id] = marksIndex[a.id] || Object.create(null);
       (marksIndex[a.id][mark.subjectCode] = marksIndex[a.id][mark.subjectCode] || []).push(mark);
     }
   });
 
-  const subjectsUsed = allSubjects.filter((subj) =>
-    relevantAssessments.some((a) => marksIndex[a.id]?.[subj.code]?.length)
+  const subjectsUsed = curriculumSubjects.filter((subj) =>
+    relevantAssessments.some((a) => (!a.subjects?.length || a.subjects.includes(subj.code)) && marksIndex[a.id]?.[subj.code]?.length)
   );
 
   // Per student per subject: weighted average across assessments that have
@@ -261,9 +242,13 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
   const assessmentsBySubject = {};
   function assessmentsForSubject(code) {
     if (assessmentsBySubject[code]) return assessmentsBySubject[code];
-    const subjRelevant = relevantAssessments.filter((a) => !a.subjects?.length || a.subjects.includes(code));
-    const weightedAssessments = subjRelevant.filter((a) => (a.contributionMode || "weighted") !== "direct");
-    const directAssessments = subjRelevant.filter((a) => (a.contributionMode || "weighted") === "direct");
+    const applicable = relevantAssessments.filter((a) => !a.subjects?.length || a.subjects.includes(code));
+    const weightedAssessments = applicable
+      .filter((a) => (a.contributionMode || "weighted") !== "direct")
+      .map((a) => ({
+        ...a, weight: modeType ? 100 : reportMode === "average" ? 100 / applicable.length : a.weight,
+      }));
+    const directAssessments = applicable.filter((a) => (a.contributionMode || "weighted") === "direct");
     const expectedWeightTotal = weightedAssessments.reduce((sum, a) => sum + (Number(a.weight) || 0), 0);
     const directMaxScoreTotal = directAssessments.reduce((sum, a) => sum + getAssessmentMaxScore(a, code), 0);
     const expectedCapacityTotal = expectedWeightTotal + directMaxScoreTotal;
@@ -383,7 +368,10 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
   for (const student of roster) {
     const subjectResults = subjectsUsed
       .filter((subj) => perStudentSubjects[student.id][subj.code])
-      .map((subj) => ({ code: subj.code, name: subj.name, pathway: subj.pathway, ...perStudentSubjects[student.id][subj.code] }));
+      .map((subj) => ({
+        code: subj.code, name: subj.name, pathway: subjectPathwayForStage(subj, stage),
+        ...perStudentSubjects[student.id][subj.code],
+      }));
 
     const totalMarks = subjectResults.reduce((sum, s) => sum + s.average, 0);
     const totalOutOf = subjectResults.length * 100;
@@ -392,19 +380,20 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
     const meanPoints = subjectResults.length ? totalPoints / subjectResults.length : 0;
     const meanGradeInfo = subjectResults.length ? gradeFor(meanMarks, gradingScale) : null;
 
-    const pathwayMap = {};
+    const pathwayMap = new Map();
     for (const s of subjectResults) {
-      const key = s.pathway || "Unassigned";
-      pathwayMap[key] = pathwayMap[key] || { pathway: key, subjects: [], points: 0, percentageSum: 0 };
-      pathwayMap[key].subjects.push(s.code);
-      pathwayMap[key].points += s.points;
-      pathwayMap[key].percentageSum += s.average;
+      if (!s.pathway) continue;
+      const group = pathwayMap.get(s.pathway) || { pathway: s.pathway, subjectCount: 0, points: 0, percentageSum: 0 };
+      group.subjectCount += 1;
+      group.points += s.points;
+      group.percentageSum += s.average;
+      pathwayMap.set(s.pathway, group);
     }
-    const pathwayBreakdown = Object.values(pathwayMap).map((p) => ({
+    const pathwayBreakdown = [...pathwayMap.values()].map((p) => ({
       pathway: p.pathway,
       points: p.points,
-      percentage: p.percentageSum / p.subjects.length,
-      subjectCount: p.subjects.length,
+      percentage: p.percentageSum / p.subjectCount,
+      subjectCount: p.subjectCount,
     }));
 
     const hasIncompleteSubject = subjectResults.some((s) => s.incomplete);
@@ -483,7 +472,7 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
       reportMode,
       assessmentsUsed: relevantAssessments.length,
       relevantAssessments: relevantAssessments.map((a) => ({
-        name: a.name, type: a.type, weight: Number(a.weight) || 0,
+        name: a.name, type: a.type,
         maxScore: Number(a.maxScore) || 100,
         contributionMode: a.contributionMode || "weighted",
       })),

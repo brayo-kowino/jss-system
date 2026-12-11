@@ -1,4 +1,5 @@
 import { listClasses, listSubjects, seedDefaultsIfEmpty } from "../js/services/academic.service.js";
+import { assessmentAppliesToGrade, assessmentSubjectsForGrades, subjectsForGrade } from "../js/services/curriculum.js";
 import { listAssessments, setAssessmentStatus, getAssessmentMaxScore } from "../js/services/assessment.service.js";
 import { getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
 import { listStudents } from "../js/services/student.service.js";
@@ -324,11 +325,12 @@ function classOptions() {
 }
 
 function subjectsForClass(classKey) {
-  if (!teachingAssignments) return allSubjects;
+  const applicable = subjectsForGrade(allSubjects, classKey.split("|")[0]);
+  if (!teachingAssignments) return applicable;
   const codes = classKey
     ? new Set(teachingAssignments.filter((a) => `${a.grade}|${a.stream || ""}` === classKey).map((a) => a.subjectCode))
     : allowedSubjectCodes;
-  return allSubjects.filter((subject) => codes.has(subject.code));
+  return applicable.filter((subject) => codes.has(subject.code));
 }
 
 function renderPicker(container, profile, bodyMount, { load = true } = {}) {
@@ -1340,9 +1342,7 @@ function renderReviewPanel(container, profile, params = {}) {
     const grade = reviewClassSelect.value.split("|")[0] || "";
     reviewAssessmentSelect.innerHTML = "";
     reviewAssessmentSelect.append(el("option", { value: "" }, "Select assessment"));
-    const relevant = allAssessments.filter(
-      (a) => (!grade || !a.grades?.length || a.grades.includes(grade))
-    );
+    const relevant = allAssessments.filter((a) => assessmentAppliesToGrade(a, grade, subjectsForClass(reviewClassSelect.value)));
     for (const a of relevant) {
       reviewAssessmentSelect.append(
         el("option", { value: a.id },
@@ -1404,9 +1404,7 @@ function renderReviewPanel(container, profile, params = {}) {
         .sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
 
       // Determine which subjects this assessment applies to
-      const applicableSubjects = allSubjects.filter((s) =>
-        !assessment?.subjects?.length || assessment.subjects.includes(s.code)
-      );
+      const applicableSubjects = assessmentSubjectsForGrades(subjectsForClass(classKey), [grade], assessment?.subjects || []);
 
       // Build marks index: studentId -> subjectCode -> mark
       const marksMap = {};

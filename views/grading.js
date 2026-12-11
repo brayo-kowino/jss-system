@@ -668,27 +668,24 @@ async function showDetail(student, profile, isStreamPreview) {
   subjTableWrap.append(subjTable);
   body.append(subjTableWrap);
 
-  // Pathway performance
-  body.append(el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, "Pathway Performance"));
-  const pathWrap = el("div", { class: "table-wrap table-wrap--responsive", style: "margin-bottom:var(--sp-4);" });
-  const pathTable = el("table", { class: "grading-table" }, [
-    el("thead", {}, el("tr", {}, [
-      el("th", {}, "Pathway"),
-      el("th", { class: "col-num" }, "Points"),
-      el("th", { class: "col-num" }, "Percentage"),
-    ])),
-  ]);
-  const pathBody = el("tbody", {});
-  for (const p of student.pathwayBreakdown) {
-    pathBody.append(el("tr", {}, [
-      el("td", { "data-label": "Pathway", style: "font-weight:600;" }, p.pathway),
-      el("td", { class: "col-num", "data-label": "Points", style: "font-family:var(--font-mono, monospace);" }, String(p.points)),
-      el("td", { class: "col-num", "data-label": "Percentage", style: "font-family:var(--font-mono, monospace); font-weight:700;" }, `${p.percentage.toFixed(1)}%`),
-    ]));
+  if (student.pathwayBreakdown?.length) {
+    const pathTable = el("table", { class: "grading-table" }, [
+      el("thead", {}, el("tr", {}, [
+        el("th", {}, "Pathway"),
+        el("th", { class: "col-num" }, "Points"),
+        el("th", { class: "col-num" }, "Percentage"),
+      ])),
+      el("tbody", {}, student.pathwayBreakdown.map((p) => el("tr", {}, [
+        el("td", { "data-label": "Pathway", style: "font-weight:600;" }, p.pathway),
+        el("td", { class: "col-num", "data-label": "Points", style: "font-family:var(--font-mono, monospace);" }, String(p.points)),
+        el("td", { class: "col-num", "data-label": "Percentage", style: "font-family:var(--font-mono, monospace); font-weight:700;" }, `${p.percentage.toFixed(1)}%`),
+      ]))),
+    ]);
+    body.append(
+      el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, "Pathway Performance"),
+      el("div", { class: "table-wrap table-wrap--responsive", style: "margin-bottom:var(--sp-4);" }, pathTable),
+    );
   }
-  pathTable.append(pathBody);
-  pathWrap.append(pathTable);
-  body.append(pathWrap);
 
   // Comparison to previous term
   const devMount = el("div", {

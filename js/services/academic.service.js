@@ -10,7 +10,6 @@
 import {
   collection,
   doc,
-  addDoc,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -18,7 +17,7 @@ import {
   getDocs,
   query,
   where,
-  writeBatch,
+  runTransaction,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
@@ -28,8 +27,11 @@ import { scopedId } from "../utils.js";
 import { cached, invalidate } from "./query-cache.js";
 import { listStudents } from "./student.service.js";
 import { listTeachers } from "./teacher.service.js";
-
-export const PATHWAYS = ["STEM", "Social Sciences", "Arts & Sports Science"];
+import { getSchoolSettings, saveSchoolSettings } from "./settings.service.js";
+import {
+  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageAllowed, stageForGrade,
+  starterLearningAreas, subjectAppliesToGrade,
+} from "./curriculum.js";
 
 export const DEPARTMENTS = [
   "Sciences",
@@ -37,24 +39,6 @@ export const DEPARTMENTS = [
   "Humanities",
   "Technical & Applied",
   "Creative Arts",
-];
-
-const DEFAULT_CLASSES = [
-  { grade: "Grade 7", streams: ["Blue", "Green", "Red"] },
-  { grade: "Grade 8", streams: ["Blue", "Green"] },
-  { grade: "Grade 9", streams: ["Blue", "Green"] },
-];
-
-const DEFAULT_SUBJECTS = [
-  { code: "MATH", name: "Mathematics", department: "Sciences", pathway: "STEM" },
-  { code: "ENG", name: "English", department: "Languages", pathway: "Social Sciences" },
-  { code: "KIS", name: "Kiswahili", department: "Languages", pathway: "Social Sciences" },
-  { code: "SCI", name: "Integrated Science", department: "Sciences", pathway: "STEM" },
-  { code: "AGR", name: "Agriculture", department: "Sciences", pathway: "STEM" },
-  { code: "SST", name: "Social Studies", department: "Humanities", pathway: "Social Sciences" },
-  { code: "CRA", name: "Creative Arts", department: "Creative Arts", pathway: "Arts & Sports Science" },
-  { code: "CRE", name: "CRE", department: "Humanities", pathway: "Social Sciences" },
-  { code: "PTS", name: "Pre-Technical Studies", department: "Technical & Applied", pathway: "STEM" },
 ];
 
 export function slugify(text) {
@@ -87,18 +71,37 @@ export async function getClass(id) {
 
 export async function addClass(userId, grade, streams = []) {
   const schoolId = getCurrentSchoolId();
-  const id = scopedId(schoolId, slugify(grade));
-  const existing = await getDoc(doc(db, "classes", id));
-  if (existing.exists()) throw new Error(`"${grade}" already exists.`);
-  await setDoc(doc(db, "classes", id), {
-    schoolId,
-    grade: grade.trim(),
-    streams: streams.map((s) => s.trim()).filter(Boolean),
-    createdAt: serverTimestamp(),
+  const name = grade.trim();
+  const id = scopedId(schoolId, slugify(name));
+  const ref = doc(db, "classes", id);
+  const school = doc(db, "schools", schoolId);
+  await runTransaction(db, async (transaction) => {
+    const settings = (await transaction.get(school)).data();
+    if (Object.hasOwn(CURRICULUM_MODES, settings?.curriculumMode) &&
+        !stageAllowed(settings.curriculumMode, stageForGrade(name))) {
+      throw new Error("Enable this level in School Settings → Curriculum before adding its grades.");
+    }
+    if ((await transaction.get(ref)).exists()) throw new Error(`"${name}" already exists.`);
+    transaction.set(ref, {
+      schoolId,
+      grade: name,
+      streams: streams.map((s) => s.trim()).filter(Boolean),
+      createdAt: serverTimestamp(),
+    });
   });
   invalidate(classesCacheKey());
   await logAction(userId, "create_class", "classes", id);
   return id;
+}
+
+export async function saveCurriculumMode(userId, mode) {
+  if (!Object.hasOwn(CURRICULUM_MODES, mode)) throw new Error("Choose a school curriculum.");
+  const classes = await listClasses(true);
+  const outside = classes.filter(({ grade }) => !stageAllowed(mode, stageForGrade(grade)));
+  if (outside.length) {
+    throw new Error(`Choose a curriculum that includes your configured grades: ${outside.map(({ grade }) => grade).join(", ")}.`);
+  }
+  await saveSchoolSettings(userId, { curriculumMode: mode });
 }
 
 export async function addStreamToClass(userId, classId, streamName) {
@@ -195,18 +198,33 @@ export async function getSubject(id) {
   return snap.exists() ? { id, ...snap.data() } : null;
 }
 
-export async function addSubject(userId, { code, name, department, pathway }) {
+function subjectFields({ name, department, curriculumStages, pathwaysByStage }) {
+  const stages = [...new Set(curriculumStages || [])];
+  if (stages.some((stage) => !Object.hasOwn(CURRICULUM_STAGES, stage))) {
+    throw new Error("Choose valid curriculum stages.");
+  }
+  const acceptedStages = stages.length ? stages : Object.keys(CURRICULUM_STAGES);
+  const pathways = acceptedStages
+    .map((stage) => [stage, pathwaysByStage?.[stage]?.trim()])
+    .filter(([, name]) => name);
+  return {
+    name: name.trim(),
+    department: department || "",
+    curriculumStages: stages,
+    pathwaysByStage: Object.fromEntries(pathways),
+  };
+}
+
+export async function addSubject(userId, data) {
   const schoolId = getCurrentSchoolId();
-  const cleanCode = code.trim().toUpperCase();
+  const cleanCode = data.code.trim().toUpperCase();
   const id = scopedId(schoolId, cleanCode);
   const existing = await getDoc(doc(db, "subjects", id));
   if (existing.exists()) throw new Error(`Subject code "${cleanCode}" already exists.`);
   await setDoc(doc(db, "subjects", id), {
     schoolId,
     code: cleanCode,
-    name: name.trim(),
-    department: department || "",
-    pathway: pathway || "",
+    ...subjectFields(data),
     createdAt: serverTimestamp(),
   });
   invalidate(subjectsCacheKey());
@@ -214,11 +232,18 @@ export async function addSubject(userId, { code, name, department, pathway }) {
   return id;
 }
 
-export async function updateSubject(userId, id, { name, department, pathway }) {
+export async function updateSubject(userId, id, data) {
+  const fields = subjectFields(data);
+  const existing = await getSubject(id);
+  if (!existing) throw new Error("Subject not found.");
+  const teachers = await listTeachers();
+  const incompatible = teachers.some((teacher) => (teacher.teachingAssignments || []).some((assignment) =>
+    assignment.subjectCode === existing.code && subjectAppliesToGrade(existing, assignment.grade) &&
+    !subjectAppliesToGrade(fields, assignment.grade)
+  ));
+  if (incompatible) throw new Error("Remove teaching assignments in the excluded grades before changing this subject's levels.");
   await updateDoc(doc(db, "subjects", id), {
-    name: name.trim(),
-    department: department || "",
-    pathway: pathway || "",
+    ...fields,
     updatedAt: serverTimestamp(),
   });
   invalidate(subjectsCacheKey());
@@ -243,7 +268,6 @@ export async function deleteSubject(userId, id) {
 export async function seedDefaultsIfEmpty() {
   const profile = getCurrentProfile();
   if (!profile || !["admin", "academic_master"].includes(profile.role)) return;
-  const schoolId = getCurrentSchoolId();
   // Skip seeding when offline - writes would queue locally but the freshly
   // written docs wouldn't show up in the *existing* Firestore persistence
   // cache that the rest of this session's reads are pulling from (they're
@@ -251,14 +275,24 @@ export async function seedDefaultsIfEmpty() {
   // mismatch where the seed "succeeded" but pickers still look empty. The
   // defaults will be written on the next online session instead.
   const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-  // NOTE: Grades are NOT auto-seeded. Admins create them manually.
-  const subjects = await listSubjects();
-  if (subjects.length === 0 && !isOffline) {
-    const batch = writeBatch(db);
-    for (const s of DEFAULT_SUBJECTS) {
-      batch.set(doc(db, "subjects", scopedId(schoolId, s.code)), { ...s, schoolId, createdAt: serverTimestamp() });
-    }
-    await batch.commit();
-    invalidate(subjectsCacheKey());
-  }
+  if (!isOffline && !(await listSubjects()).length) await addStarterLearningAreas();
+}
+
+export async function addStarterLearningAreas() {
+  const schoolId = getCurrentSchoolId();
+  const [settings, classes] = await Promise.all([getSchoolSettings(), listClasses()]);
+  const starters = starterLearningAreas(curriculumModeFor(settings, classes));
+  const refs = starters.map(({ code }) => doc(db, "subjects", scopedId(schoolId, code)));
+  const count = await runTransaction(db, async (transaction) => {
+    const existing = await Promise.all(refs.map((ref) => transaction.get(ref)));
+    let added = 0;
+    starters.forEach((subject, index) => {
+      if (existing[index].exists()) return;
+      transaction.set(refs[index], { ...subject, schoolId, pathwaysByStage: {}, createdAt: serverTimestamp() });
+      added += 1;
+    });
+    return added;
+  });
+  invalidate(subjectsCacheKey());
+  return count;
 }

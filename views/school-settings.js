@@ -12,6 +12,9 @@ import { listRecentApprovals } from "../js/services/login-approval.service.js";
 import { generate2FASetup, enable2FA, disable2FA, is2FAEnabled } from "../js/services/two-factor.service.js";
 import { extractLogoPalette } from "../js/services/logo-palette.js";
 import { openSignaturePadModal } from "../js/components/signature-pad-modal.js";
+import { listClasses, saveCurriculumMode } from "../js/services/academic.service.js";
+import { CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor } from "../js/services/curriculum.js";
+import { internalLink } from "../js/services/deep-link.service.js";
 
 let settings = null;
 let activeThemeId = "custom";
@@ -22,6 +25,7 @@ const SETTINGS_GROUPS = [
     { id: "leadership", label: "Leadership & signatures", icon: "badge", description: "Manage leadership details and signatures for school documents.", terms: "principal head teacher deputy designations signatories report cards signature upload" },
   ] },
   { label: "Academics", sections: [
+    { id: "curriculum", label: "Curriculum", icon: "school", description: "Choose the CBC levels your school offers.", terms: "primary junior JSS pre-primary grades learning areas pathways school type" },
     { id: "calendar", label: "Academic calendar", icon: "event", description: "Set the active academic period and term dates.", terms: "year term opening closing reopening school dates schedule" },
     { id: "grading", label: "Grading scale", icon: "grading", description: "Set percentage bands, points and remarks used in saved results.", terms: "CBC grade range minimum maximum levels competency marks assessment points remarks" },
   ] },
@@ -120,6 +124,7 @@ export async function render({ profile, params = {} }) {
     profile: buildProfileTab,
     branding: buildBrandingTab,
     leadership: () => buildLeadershipTab(profile),
+    curriculum: () => buildCurriculumTab(profile),
     calendar: buildCalendarTab,
     grading: buildGradingTab,
     notifications: buildNotificationsTab,
@@ -149,9 +154,9 @@ export async function render({ profile, params = {} }) {
       const heading = el("h2", { id: `settings-heading-${id}`, tabindex: "-1" }, label);
       const panel = el("section", { class: "settings-tab-panel", id: `panel-${id}`, "aria-labelledby": heading.id }, [
         el("header", { class: "settings-section-header" }, [heading, el("p", {}, description)]),
-        builders[id](),
+        id === "curriculum" ? null : builders[id](),
       ]);
-      panels.set(id, { button, panel, heading, keywords: `${group.label} ${label} ${description} ${terms}`.toLowerCase() });
+      panels.set(id, { button, panel, heading, built: id !== "curriculum", keywords: `${group.label} ${label} ${description} ${terms}`.toLowerCase() });
       groupNode.append(button);
       content.append(panel);
     }
@@ -173,6 +178,11 @@ export async function render({ profile, params = {} }) {
   }
 
   function selectSection(id, initial = false) {
+    const selected = panels.get(id);
+    if (!selected.built) {
+      selected.panel.append(builders[id]());
+      selected.built = true;
+    }
     for (const [key, { button, panel }] of panels) {
       panel.hidden = key !== id;
       if (key === id) button.setAttribute("aria-current", "location");
@@ -205,6 +215,59 @@ export async function render({ profile, params = {} }) {
   workspace.append(navigation, content);
   selectSection(active, true);
   return el("div", { class: "settings-page" }, workspace);
+}
+
+function buildCurriculumTab(profile) {
+  const schoolSettings = settings;
+  const current = curriculumModeFor(schoolSettings);
+  const select = el("select", { id: "curriculum-mode" }, Object.entries(CURRICULUM_MODES).map(([value, { label }]) =>
+    el("option", { value }, label)
+  ));
+  select.value = current;
+  const levels = el("p", { class: "text-sm text-muted" });
+  const update = () => {
+    levels.textContent = CURRICULUM_MODES[select.value].stages.map((stage) => CURRICULUM_STAGES[stage].label).join(" · ");
+  };
+  select.addEventListener("change", update);
+  update();
+
+  const button = el("button", { type: "submit", class: "btn btn--primary" }, [icon("save"), "Save curriculum"]);
+  const feedback = el("p", { class: "text-sm", role: "status" });
+  if (!Object.hasOwn(CURRICULUM_MODES, schoolSettings.curriculumMode)) {
+    select.disabled = button.disabled = true;
+    listClasses().then((classes) => {
+      select.value = curriculumModeFor(schoolSettings, classes);
+      update();
+    }).catch(() => {
+      feedback.textContent = "Could not load the school’s configured grades.";
+    }).finally(() => {
+      select.disabled = button.disabled = false;
+    });
+  }
+  const form = el("form", { class: "card settings-card settings-stack", id: "curriculum-form" }, [
+    el("div", { class: "field" }, [el("label", { for: select.id }, "School levels"), select, levels]),
+    el("p", { class: "text-sm text-muted" }, [
+      "Set up grades and streams in ", internalLink("/academics", {}, "Classes & Streams"),
+      ". Assign learning areas and optional pathway groups by level in ", internalLink("/subjects", {}, "Subjects"), ".",
+    ]),
+    el("div", { class: "settings-form-actions" }, [button, feedback]),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const mode = select.value;
+    const restore = busyButton(button, "Saving…");
+    feedback.textContent = "";
+    try {
+      await saveCurriculumMode(profile.uid, mode);
+      schoolSettings.curriculumMode = mode;
+      feedback.textContent = "Curriculum saved.";
+    } catch (error) {
+      feedback.textContent = error.message || "Could not save the curriculum.";
+    } finally {
+      restore();
+    }
+  });
+  return form;
 }
 
 // ===========================================================================
