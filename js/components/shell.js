@@ -1033,25 +1033,25 @@ export function renderShell(app, profile, activePath, initialContent) {
           ]
         : []),
       themeBtn,
-      el(
-        "button",
-        {
-          type: "button",
-          class: "topbar__profile-item hide-on-mobile",
-          title: "Guided system tour",
-          onClick: () => {
-            dropdown.classList.remove("open");
-            if (sidebar.classList.contains("sidebar--collapsed")) {
-              saveSidebarCollapsed(false);
-              applyCollapsedState(false);
-              setTimeout(() => startTour(TOUR_STEPS), 200);
-            } else {
-              startTour(TOUR_STEPS);
-            }
-          },
-        },
-        [icon("smart_toy"), "Guided Tour"]
-      ),
+     // el(
+     //   "button",
+     //   {
+     //     type: "button",
+     //     class: "topbar__profile-item hide-on-mobile",
+     //     title: "Guided system tour",
+     //     onClick: () => {
+     //       dropdown.classList.remove("open");
+     //       if (sidebar.classList.contains("sidebar--collapsed")) {
+     //         saveSidebarCollapsed(false);
+      //        applyCollapsedState(false);
+      //        setTimeout(() => startTour(TOUR_STEPS), 200);
+      //      } else {
+      //        startTour(TOUR_STEPS);
+      //      }
+      //    },
+     //   },
+      //  [icon("smart_toy"), "Guided Tour"]
+      //),
       el(
         "button",
         {
