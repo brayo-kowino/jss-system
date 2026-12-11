@@ -232,7 +232,7 @@ function buildCurriculumTab(profile) {
   update();
 
   const button = el("button", { type: "submit", class: "btn btn--primary" }, [icon("save"), "Save curriculum"]);
-  const feedback = el("p", { class: "text-sm", role: "status" });
+  const feedback = el("p", { class: "text-sm", role: "status", hidden: "" });
   if (!Object.hasOwn(CURRICULUM_MODES, schoolSettings.curriculumMode)) {
     select.disabled = button.disabled = true;
     listClasses().then((classes) => {
@@ -240,6 +240,7 @@ function buildCurriculumTab(profile) {
       update();
     }).catch(() => {
       feedback.textContent = "Could not load the school’s configured grades.";
+      feedback.hidden = false;
     }).finally(() => {
       select.disabled = button.disabled = false;
     });
@@ -256,13 +257,13 @@ function buildCurriculumTab(profile) {
     event.preventDefault();
     const mode = select.value;
     const restore = busyButton(button, "Saving…");
-    feedback.textContent = "";
     try {
       await saveCurriculumMode(profile.uid, mode);
       schoolSettings.curriculumMode = mode;
-      feedback.textContent = "Curriculum saved.";
+      feedback.hidden = true;
+      toast("Curriculum saved.", "success");
     } catch (error) {
-      feedback.textContent = error.message || "Could not save the curriculum.";
+      toast(error.message || "Could not save the curriculum.", "error");
     } finally {
       restore();
     }

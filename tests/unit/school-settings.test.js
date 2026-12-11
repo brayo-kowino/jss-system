@@ -96,7 +96,8 @@ describe("School Settings", () => {
     expect(find("#panel-curriculum a[href='#/subjects']")).toBeTruthy();
     find("#curriculum-form").requestSubmit(find('#curriculum-form button[type="submit"]'));
     await vi.waitFor(() => expect(services.save).toHaveBeenCalledExactlyOnceWith("admin", "both"));
-    expect(find("#curriculum-form [role=status]").textContent).toBe("Curriculum saved.");
+    expect(find("#toast-root .toast--success").textContent).toBe("Curriculum saved.");
+    expect(find("#curriculum-form [role=status]").hidden).toBe(true);
   });
 
   it("previews the academic period and keeps the existing explicit calendar save", async () => {

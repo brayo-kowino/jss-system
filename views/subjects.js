@@ -75,6 +75,7 @@ export async function render({ profile }) {
   renderDeptFilters();
 
   const stageFilter = el("select", {
+    class: "subjects-level-filter",
     "aria-label": "Curriculum level",
     onChange: (event) => {
       selectedStage = event.currentTarget.value;
