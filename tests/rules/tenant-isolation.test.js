@@ -1,6 +1,6 @@
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { deleteDoc, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
-import { getTestEnv, authedDb, seedDoc, schoolFactory, userFactory, studentFactory, teacherFactory, markFactory, feeFactory, assessmentFactory, SCHOOL_A_ID, SCHOOL_B_ID } from './helpers.js';
+import { getTestEnv, authedDb, unauthDb, seedDoc, schoolFactory, userFactory, studentFactory, teacherFactory, markFactory, feeFactory, assessmentFactory, SCHOOL_A_ID, SCHOOL_B_ID } from './helpers.js';
 
 describe('Tenant Isolation Rules', () => {
   let env;
@@ -89,9 +89,10 @@ describe('Tenant Isolation Rules', () => {
     await assertFails(setDoc(doc(db, 'school_public', 'school-b-slug'), { schoolId: SCHOOL_A_ID, name: 'Hijacked' }, { merge: true }));
   });
 
-  it('requires verified sessions and an assigned login code for public branding', async () => {
+  it('allows visitors to see login branding and requires verified sessions to publish it', async () => {
     const verified = authedDb(env, 'admin-a');
     const unverified = authedDb(env, 'admin-a', { firebase: { sign_in_provider: 'password' } });
+    const visitor = unauthDb(env);
     const branding = {
       schoolId: SCHOOL_A_ID, schoolName: 'School A', motto: '', logoUrl: '',
       themeColor: '#14538A', secondaryColor: '#C9A227', status: 'active',
@@ -102,6 +103,9 @@ describe('Tenant Isolation Rules', () => {
     await assertFails(setDoc(current, { ...branding, status: 'suspended' }));
     await assertFails(setDoc(current, { ...branding, unrelatedField: 'extra' }));
     await assertSucceeds(setDoc(current, branding));
+    const sharedLink = doc(visitor, 'school_public', current.id);
+    expect((await assertSucceeds(getDoc(sharedLink))).data()).toEqual(branding);
+    await assertFails(setDoc(sharedLink, { ...branding, motto: 'Visitor edit' }));
     await assertFails(deleteDoc(doc(unverified, 'school_public', 'test-school')));
 
     const batch = writeBatch(verified);
@@ -110,7 +114,7 @@ describe('Tenant Isolation Rules', () => {
     batch.set(next, branding);
     batch.delete(current);
     await assertSucceeds(batch.commit());
-    expect((await getDoc(next)).data()).toEqual(branding);
-    expect((await getDoc(current)).exists()).toBe(false);
+    expect((await assertSucceeds(getDoc(doc(visitor, 'school_public', next.id)))).data()).toEqual(branding);
+    expect((await assertSucceeds(getDoc(sharedLink))).exists()).toBe(false);
   });
 });
