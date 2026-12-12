@@ -228,7 +228,12 @@ export async function getSchoolBySlug(slug) {
   const clean = slugify(slug);
   if (!clean) return null;
   const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store" });
-  if (!response.ok) throw Object.assign(new Error("School code lookup failed."), { status: response.status });
+  if (!response.ok) {
+    throw Object.assign(new Error("School code lookup failed."), {
+      status: response.status,
+      retryAfterSeconds: Number(response.headers.get("Retry-After")),
+    });
+  }
   return (await response.json()).school;
 }
 

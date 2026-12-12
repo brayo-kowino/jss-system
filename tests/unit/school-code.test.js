@@ -1,24 +1,31 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import lookup from "../../netlify/edge-functions/school-code.ts";
 
-const mocks = vi.hoisted(() => ({ getAccessToken: vi.fn(), getFsDoc: vi.fn(), checkRateLimit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getAccessToken: vi.fn(), getFsDoc: vi.fn(), blobs: new Map(), revision: 0 }));
 vi.mock("../../netlify/edge-functions/lib/firestore-rest.ts", () => ({
   getAccessToken: mocks.getAccessToken,
   getFsDoc: mocks.getFsDoc,
   jsonResponse: (body, status) => Response.json(body, { status }),
 }));
-vi.mock("../../netlify/edge-functions/lib/rate-limit.ts", async importOriginal => ({
-  ...await importOriginal(),
-  checkRateLimit: mocks.checkRateLimit,
+vi.mock("@netlify/blobs", () => ({
+  getStore: () => ({
+    getWithMetadata: async key => mocks.blobs.get(key) ?? null,
+    setJSON: async (key, data, condition) => {
+      const entry = mocks.blobs.get(key);
+      if (condition.onlyIfNew ? entry : entry?.etag !== condition.onlyIfMatch) return { modified: false };
+      mocks.blobs.set(key, { data, etag: String(++mocks.revision) });
+      return { modified: true };
+    },
+  }),
 }));
 
-function findSchool(code) {
-  return lookup(new Request(`https://example.test/api/school-code?${new URLSearchParams({ code })}`), { ip: "192.0.2.1" });
+function findSchool(code, ip = "192.0.2.1") {
+  return lookup(new Request(`https://example.test/api/school-code?${new URLSearchParams({ code })}`), { ip });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.checkRateLimit.mockResolvedValue({ allowed: true });
+  mocks.blobs.clear();
   mocks.getAccessToken.mockResolvedValue("test-token");
 });
 
@@ -36,13 +43,31 @@ it("uses the same public result for unknown and inactive schools", async () => {
   expect(await (await findSchool("inactive")).json()).toEqual({ school: null });
 });
 
-it("throttles requests by client IP before contacting Firestore", async () => {
-  mocks.checkRateLimit.mockResolvedValue({ allowed: false, retryAfterSeconds: 42 });
-  const response = await findSchool("ees-example");
+it("stops repeated misses per IP before even checking Firestore", async () => {
+  mocks.getFsDoc.mockResolvedValue(null);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    expect((await findSchool(`unknown-${attempt}`)).status).toBe(200);
+  }
+  const response = await findSchool("another-unknown");
   expect(response.status).toBe(429);
-  expect(response.headers.get("Retry-After")).toBe("42");
-  expect(mocks.checkRateLimit).toHaveBeenCalledWith("school-code:192.0.2.1", 60, 60);
-  expect(mocks.getAccessToken).not.toHaveBeenCalled();
+  expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(mocks.getFsDoc).toHaveBeenCalledTimes(6);
+  expect((await findSchool("another-unknown", "192.0.2.2")).status).toBe(200);
+});
+
+it("keeps the guessing allowance available when people share a valid link", async () => {
+  mocks.getFsDoc.mockResolvedValue({ status: "active", schoolName: "Example Academy" });
+  for (let visitor = 0; visitor < 8; visitor++) {
+    expect((await findSchool("ees-example")).status).toBe(200);
+  }
+  expect(mocks.blobs.get("rl:school-code-guesses:192.0.2.1").data.count).toBe(0);
+  expect(mocks.blobs.get("rl:school-code:192.0.2.1").data.count).toBe(8);
+});
+
+it("does not count an upstream outage as a bad guess", async () => {
+  mocks.getFsDoc.mockRejectedValueOnce(new Error("Unavailable"));
+  expect((await findSchool("ees-example")).status).toBe(503);
+  expect(mocks.blobs.get("rl:school-code-guesses:192.0.2.1").data.count).toBe(0);
 });
 
 it("rejects malformed codes without a Firestore call", async () => {

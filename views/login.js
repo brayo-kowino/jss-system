@@ -671,8 +671,9 @@ export function init() {
       // Reload to apply the new school name, favicon, and palette together.
       location.href = loginUrl(school.slug);
     } catch (err) {
+      const minutes = Math.ceil(err?.retryAfterSeconds / 60);
       codeErrorEl.textContent = err?.status === 429
-        ? "Too many school code checks. Wait a minute and try again."
+        ? `Too many school code checks. Try again ${minutes > 0 ? `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "shortly"}.`
         : "Couldn't check that code right now - try again.";
     } finally {
       restore();
