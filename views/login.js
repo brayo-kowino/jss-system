@@ -24,8 +24,8 @@ const BRAND_POINTS = [
 // Every account signs into one shared login form regardless of school (the
 // same email can only ever belong to one school, resolved server-side after
 // auth succeeds) - so branding a returning school's login page is a purely
-// cosmetic problem: look up their public code (school_public/{slug}, see
-// settings.service.js) either from a ?school= link or from what this
+// cosmetic problem: look up their public code through the school-code
+// endpoint either from a ?school= link or from what this
 // browser last used, and skin the page before it's ever shown.
 // ===========================================================================
 
@@ -197,7 +197,7 @@ async function resolveSchool() {
   const urlSlug = new URLSearchParams(location.search).get("school") || "";
   const candidate = urlSlug || readStoredSlug();
   if (!candidate) return null;
-  const school = await getSchoolBySlug(candidate).catch(() => null);
+  const school = await getSchoolBySlug(candidate);
   if (!school) {
     clearStoredSlug();
     return null;
@@ -207,13 +207,14 @@ async function resolveSchool() {
 }
 
 export async function render() {
-  const school = await resolveSchool();
-
-  // Keeps the address bar canonical (?school=slug for a branded page, bare
-  // for the generic one) so this exact page is always bookmarkable/
-  // shareable, even when the branding came from a remembered code rather
-  // than the URL the visitor actually typed.
-  history.replaceState(null, "", loginUrl(school?.slug));
+  let school = null;
+  try {
+    school = await resolveSchool();
+    // Keep the link shareable even when the code came from local storage.
+    history.replaceState(null, "", loginUrl(school?.slug));
+  } catch {
+    // Keep the school link and remembered code when branding is temporarily unavailable.
+  }
 
   const logoSrc = school?.logoUrl || "/assets/logo.png";
   const brandName = school?.schoolName || "Eeskia";
@@ -670,7 +671,9 @@ export function init() {
       // Reload to apply the new school name, favicon, and palette together.
       location.href = loginUrl(school.slug);
     } catch (err) {
-      codeErrorEl.textContent = "Couldn't check that code right now - try again.";
+      codeErrorEl.textContent = err?.status === 429
+        ? "Too many school code checks. Wait a minute and try again."
+        : "Couldn't check that code right now - try again.";
     } finally {
       restore();
     }

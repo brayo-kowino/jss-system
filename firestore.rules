@@ -476,7 +476,9 @@ service cloud.firestore {
           && branding.themeColor is string && branding.secondaryColor is string
           && school.slug == slug && branding.status == school.get('status', 'active');
       }
-      allow read: if true;
+      // Visitors read branding through the rate-limited school-code endpoint.
+      // Admin settings still need individual lookups to check code availability.
+      allow get: if isSuperAdmin() || (isAdmin() && operationalSchool());
       allow create: if canManageBranding(request.resource.data.schoolId) && validBranding();
       allow update: if canManageBranding(resource.data.schoolId)
         && request.resource.data.schoolId == resource.data.schoolId && validBranding();

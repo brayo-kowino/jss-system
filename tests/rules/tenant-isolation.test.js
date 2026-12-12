@@ -1,5 +1,5 @@
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { getTestEnv, authedDb, unauthDb, seedDoc, schoolFactory, userFactory, studentFactory, teacherFactory, markFactory, feeFactory, assessmentFactory, SCHOOL_A_ID, SCHOOL_B_ID } from './helpers.js';
 
 describe('Tenant Isolation Rules', () => {
@@ -89,7 +89,7 @@ describe('Tenant Isolation Rules', () => {
     await assertFails(setDoc(doc(db, 'school_public', 'school-b-slug'), { schoolId: SCHOOL_A_ID, name: 'Hijacked' }, { merge: true }));
   });
 
-  it('allows visitors to see login branding and requires verified sessions to publish it', async () => {
+  it('restricts direct branding reads and writes while preserving admin code checks', async () => {
     const verified = authedDb(env, 'admin-a');
     const unverified = authedDb(env, 'admin-a', { firebase: { sign_in_provider: 'password' } });
     const visitor = unauthDb(env);
@@ -104,7 +104,11 @@ describe('Tenant Isolation Rules', () => {
     await assertFails(setDoc(current, { ...branding, unrelatedField: 'extra' }));
     await assertSucceeds(setDoc(current, branding));
     const sharedLink = doc(visitor, 'school_public', current.id);
-    expect((await assertSucceeds(getDoc(sharedLink))).data()).toEqual(branding);
+    await assertFails(getDoc(sharedLink));
+    await assertFails(getDoc(doc(unverified, 'school_public', current.id)));
+    await assertFails(getDocs(collection(visitor, 'school_public')));
+    await assertFails(getDocs(collection(verified, 'school_public')));
+    expect((await assertSucceeds(getDoc(current))).data()).toEqual(branding);
     await assertFails(setDoc(sharedLink, { ...branding, motto: 'Visitor edit' }));
     await assertFails(deleteDoc(doc(unverified, 'school_public', 'test-school')));
 
@@ -114,7 +118,7 @@ describe('Tenant Isolation Rules', () => {
     batch.set(next, branding);
     batch.delete(current);
     await assertSucceeds(batch.commit());
-    expect((await assertSucceeds(getDoc(doc(visitor, 'school_public', next.id)))).data()).toEqual(branding);
-    expect((await assertSucceeds(getDoc(sharedLink))).exists()).toBe(false);
+    expect((await assertSucceeds(getDoc(next))).data()).toEqual(branding);
+    expect((await assertSucceeds(getDoc(current))).exists()).toBe(false);
   });
 });

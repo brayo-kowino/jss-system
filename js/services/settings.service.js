@@ -35,8 +35,7 @@ export const DEFAULT_SETTINGS = {
   email: "",
   logoUrl: "",
   // Public login code (e.g. "greenhill") - lets this school's users reach a
-  // pre-branded login screen via a direct link, and is looked up from the
-  // school_public/{slug} doc below *before* anyone signs in. Empty until
+  // pre-branded login screen via a direct link before anyone signs in. Empty until
   // the admin sets one (or one is auto-generated at school creation).
   slug: "",
   // Branding/customization - used to theme this school's shell (sidebar,
@@ -186,11 +185,9 @@ export async function uploadSchoolLogo(file) {
 // its own staff to read - correct for the operational data it also holds
 // (grading scale, calendar, etc.), but that means the login screen has no
 // way to know which school a visitor belongs to before they've signed in.
-// school_public/{slug} is a deliberately narrow, publicly-readable mirror
-// of just the cosmetic fields (name/logo/colors), keyed by the school's
-// human-friendly code instead of its Firestore doc ID, so an anonymous
-// visitor can look up "greenhill" and get back just enough to render a
-// branded sign-in page - nothing operational or sensitive.
+// school_public/{slug} is keyed by the school's human-friendly login code.
+// The school-code endpoint returns only the cosmetic fields needed for
+// the sign-in page, before the visitor authenticates.
 // ===========================================================================
 
 // Every school's login code is prefixed with this so links are
@@ -230,11 +227,9 @@ export async function isSlugAvailable(slug, excludeSchoolId) {
 export async function getSchoolBySlug(slug) {
   const clean = slugify(slug);
   if (!clean) return null;
-  const snap = await getDoc(doc(db, "school_public", clean));
-  if (!snap.exists()) return null;
-  const { status, schoolName, motto, logoUrl, themeColor, secondaryColor } = snap.data();
-  if (status !== "active") return null;
-  return { slug: clean, schoolName, motto, logoUrl, themeColor, secondaryColor };
+  const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store" });
+  if (!response.ok) throw Object.assign(new Error("School code lookup failed."), { status: response.status });
+  return (await response.json()).school;
 }
 
 function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, secondaryColor, status }) {
