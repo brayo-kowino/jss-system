@@ -6,7 +6,7 @@ import {
   doc,
   getDoc,
   setDoc,
-  deleteDoc, writeBatch,
+  runTransaction, writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
@@ -116,6 +116,26 @@ export async function saveSchoolSettings(userId, data) {
   await logAction(userId, "update_settings", "schools", schoolId);
 }
 
+export async function saveSchoolBrandingSettings(userId, changes) {
+  const school = schoolDocRef();
+  await runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(school);
+    const previous = { ...DEFAULT_SETTINGS, ...snapshot.data() };
+    const next = { ...previous, ...changes };
+    const oldCode = slugify(previous.slug);
+    const newCode = slugify(next.slug);
+    const oldBrand = oldCode && oldCode !== newCode
+      ? await transaction.get(doc(db, "school_public", oldCode))
+      : null;
+
+    transaction.update(school, { ...changes, slug: newCode, updatedAt: serverTimestamp() });
+    if (newCode) transaction.set(doc(db, "school_public", newCode), publicBranding(school.id, next));
+    if (oldBrand?.data()?.schoolId === school.id) transaction.delete(oldBrand.ref);
+  });
+  invalidate(`school_settings:${school.id}`);
+  await logAction(userId, "update_settings", "schools", school.id);
+}
+
 export async function saveNotificationProviders(userId, providers, previous) {
   const school = schoolDocRef(getCurrentSchoolId());
   const { appPassword, ...gmail } = providers.gmail;
@@ -189,7 +209,8 @@ export function slugify(str = "") {
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
+    .slice(0, 40)
+    .replace(/-$/, "");
 }
 
 // A slug is available if no school_public doc uses it yet, or if the only
@@ -211,19 +232,13 @@ export async function getSchoolBySlug(slug) {
   if (!clean) return null;
   const snap = await getDoc(doc(db, "school_public", clean));
   if (!snap.exists()) return null;
-  const data = snap.data();
-  if (data.status !== "active") return null;
-  return { slug: clean, ...data };
+  const { status, schoolName, motto, logoUrl, themeColor, secondaryColor } = snap.data();
+  if (status !== "active") return null;
+  return { slug: clean, schoolName, motto, logoUrl, themeColor, secondaryColor };
 }
 
-// Mirrors the cosmetic subset of a school's settings into school_public/
-// {slug} so the login page can find them. Pass previousSlug when the code
-// itself changed, so the old doc gets cleaned up rather than left as a
-// stale duplicate pointing at the same school.
-export async function publishSchoolBranding(schoolId, { slug, previousSlug, schoolName, motto, logoUrl, themeColor, secondaryColor, status } = {}) {
-  const clean = slugify(slug);
-  if (!clean) return;
-  await setDoc(doc(db, "school_public", clean), {
+function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, secondaryColor, status }) {
+  return {
     schoolId,
     schoolName: schoolName || "",
     motto: motto || "",
@@ -232,9 +247,11 @@ export async function publishSchoolBranding(schoolId, { slug, previousSlug, scho
     secondaryColor: secondaryColor || "#C9A227",
     status: status || "active",
     updatedAt: serverTimestamp(),
-  });
-  const cleanPrevious = slugify(previousSlug || "");
-  if (cleanPrevious && cleanPrevious !== clean) {
-    await deleteDoc(doc(db, "school_public", cleanPrevious)).catch(() => {});
-  }
+  };
+}
+
+// Publish the login branding when a newly created school is ready for sign-in.
+export async function publishSchoolBranding(schoolId, settings) {
+  const code = slugify(settings.slug);
+  if (code) await setDoc(doc(db, "school_public", code), publicBranding(schoolId, settings));
 }

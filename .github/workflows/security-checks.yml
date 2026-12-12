@@ -2,7 +2,7 @@ name: Security checks
 on:
   pull_request:
   push:
-    branches: [beta]
+    branches: [main, beta]
 permissions:
   contents: read
 jobs:

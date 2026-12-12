@@ -1,4 +1,4 @@
-import { getSchoolSettings, saveSchoolSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, publishSchoolBranding, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
+import { getSchoolSettings, saveSchoolSettings, saveSchoolBrandingSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
 import { invalidateSchoolSettingsCache, refreshSchoolChrome, updateThemeColor, showApprovalModal, applyBranding } from "../js/components/shell.js";
 import { getEffectiveTheme } from "../js/theme.js";
@@ -1125,20 +1125,8 @@ export function init({ profile }) {
         email: val("email"),
         slug: cleanSlug,
       };
-      await saveSchoolSettings(profile.uid, updatedProfile);
+      await saveSchoolBrandingSettings(profile.uid, updatedProfile);
       Object.assign(settings, updatedProfile);
-      if (cleanSlug) {
-        await publishSchoolBranding(getCurrentSchoolId(), {
-          slug: cleanSlug,
-          previousSlug,
-          schoolName,
-          motto,
-          logoUrl: settings.logoUrl,
-          themeColor: settings.themeColor,
-          secondaryColor: settings.secondaryColor,
-          status: settings.status,
-        });
-      }
       await refreshSchoolChrome();
       loginLinkUI?.refreshDirtyState();
       toast("School profile saved.", "success");
@@ -1242,22 +1230,11 @@ export function init({ profile }) {
       const themeColor = document.getElementById("themeColor").value;
       const secondaryColor = document.getElementById("secondaryColor").value;
       const themeId = matchThemeId(themeColor, secondaryColor);
-      await saveSchoolSettings(profile.uid, { logoUrl, themeColor, secondaryColor, themeId });
+      await saveSchoolBrandingSettings(profile.uid, { logoUrl, themeColor, secondaryColor, themeId });
       settings.logoUrl = logoUrl;
       settings.themeColor = themeColor;
       settings.secondaryColor = secondaryColor;
       settings.themeId = themeId;
-      if (settings.slug) {
-        await publishSchoolBranding(getCurrentSchoolId(), {
-          slug: settings.slug,
-          schoolName: settings.schoolName,
-          motto: settings.motto,
-          logoUrl,
-          themeColor,
-          secondaryColor,
-          status: settings.status,
-        });
-      }
       await refreshSchoolChrome();
       if (logoInput.files[0] === logoFile) {
         logoInput.value = "";

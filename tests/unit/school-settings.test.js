@@ -13,8 +13,9 @@ vi.mock("../../js/services/settings.service.js", () => ({
     gradingScale: [{ min: 80, max: 100, grade: "EE", points: 4, remark: "Excellent" }],
   }),
   saveSchoolSettings: services.save,
+  saveSchoolBrandingSettings: services.save,
   isSlugAvailable: async () => true,
-  uploadSchoolLogo: vi.fn(), publishSchoolBranding: vi.fn(), slugify: (value) => value,
+  uploadSchoolLogo: vi.fn(), slugify: (value) => value,
   SLUG_PREFIX: "ees-",
 }));
 vi.mock("../../js/services/subscription.service.js", () => ({
