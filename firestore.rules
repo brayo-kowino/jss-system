@@ -463,10 +463,26 @@ service cloud.firestore {
     // stay restricted to that school's own admin (or the super_admin), and
     // are only ever made from settings.service.js/school.service.js.
     match /school_public/{slug} {
-      allow read: if true;
-      allow create: if isSuperAdmin() || (isAdmin() && operationalSchool() && request.resource.data.schoolId == mySchoolId());
-      allow update: if isSuperAdmin() || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId() && request.resource.data.schoolId == mySchoolId());
-      allow delete: if isSuperAdmin() || (isAdmin() && operationalSchool() && resource.data.schoolId == mySchoolId());
+      function canManageBranding(schoolId) {
+        return isSuperAdmin() || (isAdmin() && isFullyVerified()
+          && schoolId == mySchoolId() && operationalSchool());
+      }
+      function validBranding() {
+        let branding = request.resource.data;
+        let school = getAfter(/databases/$(database)/documents/schools/$(branding.schoolId)).data;
+        return branding.keys().hasOnly(['schoolId', 'schoolName', 'motto', 'logoUrl',
+          'themeColor', 'secondaryColor', 'status', 'updatedAt'])
+          && branding.schoolName is string && branding.motto is string && branding.logoUrl is string
+          && branding.themeColor is string && branding.secondaryColor is string
+          && school.slug == slug && branding.status == school.get('status', 'active');
+      }
+      // Visitors read branding through the rate-limited school-code endpoint.
+      // Admin settings still need individual lookups to check code availability.
+      allow get: if isSuperAdmin() || (isAdmin() && operationalSchool());
+      allow create: if canManageBranding(request.resource.data.schoolId) && validBranding();
+      allow update: if canManageBranding(resource.data.schoolId)
+        && request.resource.data.schoolId == resource.data.schoolId && validBranding();
+      allow delete: if canManageBranding(resource.data.schoolId);
     }
 
     // ------------------------------------------------------------------

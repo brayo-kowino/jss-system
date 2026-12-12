@@ -90,6 +90,19 @@ describe("Login screen", () => {
     expect(document.activeElement).toBe(picker);
   });
 
+  it("preserves a shared school link during throttling and keeps sign-in available", async () => {
+    mocks.school.mockRejectedValue(Object.assign(new Error("Throttled"), { status: 429, retryAfterSeconds: 241 }));
+    await mount("?school=ees-example");
+    expect(location.search).toBe("?school=ees-example");
+    expect(select("#login-form button[type='submit']").disabled).toBe(false);
+
+    select("#login-school-picker").click();
+    select("#school-code-input").value = "ees-example";
+    const codeForm = select("#school-code-form");
+    codeForm.requestSubmit(codeForm.querySelector('[type="submit"]'));
+    await vi.waitFor(() => expect(select("#school-code-error").textContent).toContain("Try again in 5 minutes"));
+  });
+
   it("guides password recovery to the email field and prefills emergency help", async () => {
     await mount();
     const email = select("#email");

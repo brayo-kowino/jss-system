@@ -6,7 +6,7 @@ import {
   doc,
   getDoc,
   setDoc,
-  deleteDoc, writeBatch,
+  runTransaction, writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
@@ -35,8 +35,7 @@ export const DEFAULT_SETTINGS = {
   email: "",
   logoUrl: "",
   // Public login code (e.g. "greenhill") - lets this school's users reach a
-  // pre-branded login screen via a direct link, and is looked up from the
-  // school_public/{slug} doc below *before* anyone signs in. Empty until
+  // pre-branded login screen via a direct link before anyone signs in. Empty until
   // the admin sets one (or one is auto-generated at school creation).
   slug: "",
   // Branding/customization - used to theme this school's shell (sidebar,
@@ -116,6 +115,26 @@ export async function saveSchoolSettings(userId, data) {
   await logAction(userId, "update_settings", "schools", schoolId);
 }
 
+export async function saveSchoolBrandingSettings(userId, changes) {
+  const school = schoolDocRef();
+  await runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(school);
+    const previous = { ...DEFAULT_SETTINGS, ...snapshot.data() };
+    const next = { ...previous, ...changes };
+    const oldCode = slugify(previous.slug);
+    const newCode = slugify(next.slug);
+    const oldBrand = oldCode && oldCode !== newCode
+      ? await transaction.get(doc(db, "school_public", oldCode))
+      : null;
+
+    transaction.update(school, { ...changes, slug: newCode, updatedAt: serverTimestamp() });
+    if (newCode) transaction.set(doc(db, "school_public", newCode), publicBranding(school.id, next));
+    if (oldBrand?.data()?.schoolId === school.id) transaction.delete(oldBrand.ref);
+  });
+  invalidate(`school_settings:${school.id}`);
+  await logAction(userId, "update_settings", "schools", school.id);
+}
+
 export async function saveNotificationProviders(userId, providers, previous) {
   const school = schoolDocRef(getCurrentSchoolId());
   const { appPassword, ...gmail } = providers.gmail;
@@ -166,11 +185,9 @@ export async function uploadSchoolLogo(file) {
 // its own staff to read - correct for the operational data it also holds
 // (grading scale, calendar, etc.), but that means the login screen has no
 // way to know which school a visitor belongs to before they've signed in.
-// school_public/{slug} is a deliberately narrow, publicly-readable mirror
-// of just the cosmetic fields (name/logo/colors), keyed by the school's
-// human-friendly code instead of its Firestore doc ID, so an anonymous
-// visitor can look up "greenhill" and get back just enough to render a
-// branded sign-in page - nothing operational or sensitive.
+// school_public/{slug} is keyed by the school's human-friendly login code.
+// The school-code endpoint returns only the cosmetic fields needed for
+// the sign-in page, before the visitor authenticates.
 // ===========================================================================
 
 // Every school's login code is prefixed with this so links are
@@ -189,7 +206,8 @@ export function slugify(str = "") {
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
+    .slice(0, 40)
+    .replace(/-$/, "");
 }
 
 // A slug is available if no school_public doc uses it yet, or if the only
@@ -209,21 +227,18 @@ export async function isSlugAvailable(slug, excludeSchoolId) {
 export async function getSchoolBySlug(slug) {
   const clean = slugify(slug);
   if (!clean) return null;
-  const snap = await getDoc(doc(db, "school_public", clean));
-  if (!snap.exists()) return null;
-  const data = snap.data();
-  if (data.status !== "active") return null;
-  return { slug: clean, ...data };
+  const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store" });
+  if (!response.ok) {
+    throw Object.assign(new Error("School code lookup failed."), {
+      status: response.status,
+      retryAfterSeconds: Number(response.headers.get("Retry-After")),
+    });
+  }
+  return (await response.json()).school;
 }
 
-// Mirrors the cosmetic subset of a school's settings into school_public/
-// {slug} so the login page can find them. Pass previousSlug when the code
-// itself changed, so the old doc gets cleaned up rather than left as a
-// stale duplicate pointing at the same school.
-export async function publishSchoolBranding(schoolId, { slug, previousSlug, schoolName, motto, logoUrl, themeColor, secondaryColor, status } = {}) {
-  const clean = slugify(slug);
-  if (!clean) return;
-  await setDoc(doc(db, "school_public", clean), {
+function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, secondaryColor, status }) {
+  return {
     schoolId,
     schoolName: schoolName || "",
     motto: motto || "",
@@ -232,9 +247,11 @@ export async function publishSchoolBranding(schoolId, { slug, previousSlug, scho
     secondaryColor: secondaryColor || "#C9A227",
     status: status || "active",
     updatedAt: serverTimestamp(),
-  });
-  const cleanPrevious = slugify(previousSlug || "");
-  if (cleanPrevious && cleanPrevious !== clean) {
-    await deleteDoc(doc(db, "school_public", cleanPrevious)).catch(() => {});
-  }
+  };
+}
+
+// Publish the login branding when a newly created school is ready for sign-in.
+export async function publishSchoolBranding(schoolId, settings) {
+  const code = slugify(settings.slug);
+  if (code) await setDoc(doc(db, "school_public", code), publicBranding(schoolId, settings));
 }

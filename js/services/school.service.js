@@ -42,7 +42,8 @@ async function generateUniqueSlug(name) {
   let candidate = base;
   let n = 2;
   while (!(await isSlugAvailable(candidate))) {
-    candidate = `${base}-${n++}`;
+    const suffix = `-${n++}`;
+    candidate = `${base.slice(0, 40 - suffix.length).replace(/-$/, "")}${suffix}`;
   }
   return candidate;
 }

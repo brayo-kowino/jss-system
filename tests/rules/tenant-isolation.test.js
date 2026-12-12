@@ -1,6 +1,6 @@
-import { assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { getTestEnv, authedDb, seedDoc, schoolFactory, userFactory, studentFactory, teacherFactory, markFactory, feeFactory, assessmentFactory, SCHOOL_A_ID, SCHOOL_B_ID } from './helpers.js';
+import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
+import { getTestEnv, authedDb, unauthDb, seedDoc, schoolFactory, userFactory, studentFactory, teacherFactory, markFactory, feeFactory, assessmentFactory, SCHOOL_A_ID, SCHOOL_B_ID } from './helpers.js';
 
 describe('Tenant Isolation Rules', () => {
   let env;
@@ -87,5 +87,38 @@ describe('Tenant Isolation Rules', () => {
     });
     const db = authedDb(env, 'admin-a');
     await assertFails(setDoc(doc(db, 'school_public', 'school-b-slug'), { schoolId: SCHOOL_A_ID, name: 'Hijacked' }, { merge: true }));
+  });
+
+  it('restricts direct branding reads and writes while preserving admin code checks', async () => {
+    const verified = authedDb(env, 'admin-a');
+    const unverified = authedDb(env, 'admin-a', { firebase: { sign_in_provider: 'password' } });
+    const visitor = unauthDb(env);
+    const branding = {
+      schoolId: SCHOOL_A_ID, schoolName: 'School A', motto: '', logoUrl: '',
+      themeColor: '#14538A', secondaryColor: '#C9A227', status: 'active',
+    };
+    const current = doc(verified, 'school_public', 'test-school');
+    await assertFails(setDoc(doc(unverified, 'school_public', 'test-school'), branding));
+    await assertFails(setDoc(doc(verified, 'school_public', 'unassigned-code'), branding));
+    await assertFails(setDoc(current, { ...branding, status: 'suspended' }));
+    await assertFails(setDoc(current, { ...branding, unrelatedField: 'extra' }));
+    await assertSucceeds(setDoc(current, branding));
+    const sharedLink = doc(visitor, 'school_public', current.id);
+    await assertFails(getDoc(sharedLink));
+    await assertFails(getDoc(doc(unverified, 'school_public', current.id)));
+    await assertFails(getDocs(collection(visitor, 'school_public')));
+    await assertFails(getDocs(collection(verified, 'school_public')));
+    expect((await assertSucceeds(getDoc(current))).data()).toEqual(branding);
+    await assertFails(setDoc(sharedLink, { ...branding, motto: 'Visitor edit' }));
+    await assertFails(deleteDoc(doc(unverified, 'school_public', 'test-school')));
+
+    const batch = writeBatch(verified);
+    const next = doc(verified, 'school_public', 'school-a-new-code');
+    batch.update(doc(verified, 'schools', SCHOOL_A_ID), { slug: next.id });
+    batch.set(next, branding);
+    batch.delete(current);
+    await assertSucceeds(batch.commit());
+    expect((await assertSucceeds(getDoc(next))).data()).toEqual(branding);
+    expect((await assertSucceeds(getDoc(current))).exists()).toBe(false);
   });
 });

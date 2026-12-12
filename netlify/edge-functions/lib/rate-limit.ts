@@ -1,5 +1,5 @@
 // ==========================================================================
-// Rate limiter backed by Netlify Blobs (sliding window, shared across
+// Rate limiter backed by Netlify Blobs (fixed windows, shared across
 // isolates/regions) - this MUST use a shared store, not in-memory state.
 // Edge functions run as many independent isolates across edge locations;
 // a plain in-memory Map is scoped to a single isolate, so two requests
@@ -17,10 +17,9 @@ interface RateLimitRecord {
   windowStart: number; // epoch ms
 }
 
-export interface RateLimitResult {
-  allowed: boolean;
-  retryAfterSeconds: number;
-}
+export type RateLimitResult =
+  | { allowed: true; retryAfterSeconds: 0; windowStart: number }
+  | { allowed: false; retryAfterSeconds: number };
 
 function store() {
   // "rate-limits" is a dedicated blob store; consistency: "strong" so a
@@ -48,12 +47,30 @@ export async function checkRateLimit(
       }
       const condition = entry?.etag ? { onlyIfMatch: entry.etag } : { onlyIfNew: true };
       const result = await blobs.setJSON(blobKey, { ...record, count: record.count + 1 }, condition);
-      if (result.modified) return { allowed: true, retryAfterSeconds: 0 };
+      if (result.modified) return { allowed: true, retryAfterSeconds: 0, windowStart: record.windowStart };
     }
   } catch (err) {
     console.error("Rate limit store unavailable", err instanceof Error ? err.name : "unknown");
   }
   return { allowed: false, retryAfterSeconds: 5 };
+}
+
+// Release a reserved attempt after a successful check. The window and ETag
+// keep a slow response from refunding a different window or a concurrent write.
+export async function refundRateLimit(key: string, windowStart: number): Promise<void> {
+  const blobKey = `rl:${key}`;
+  try {
+    const blobs = store();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const entry = await blobs.getWithMetadata(blobKey, { type: "json" });
+      const record = entry?.data as RateLimitRecord | undefined;
+      if (!entry?.etag || !record || record.windowStart !== windowStart || record.count <= 0) return;
+      const result = await blobs.setJSON(blobKey, { ...record, count: record.count - 1 }, { onlyIfMatch: entry.etag });
+      if (result.modified) return;
+    }
+  } catch (err) {
+    console.error("Rate limit refund unavailable", err instanceof Error ? err.name : "unknown");
+  }
 }
 
 export function rateLimitedResponse(retryAfterSeconds: number): Response {
