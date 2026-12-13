@@ -1,4 +1,5 @@
-import { DAYS, FREE_PERIOD, canMergeLessons, isBreakPeriod, namedTimetableRoom } from "./timetable-rules.js";
+import { CURRICULUM_STAGES } from "./curriculum.js";
+import { DAYS, FREE_PERIOD, canMergeLessons, isBreakPeriod, namedTimetableRoom, periodsForGrade, periodsOverlap } from "./timetable-rules.js";
 
 const PALETTE = {
   sciences: "#e2ead9",
@@ -32,8 +33,24 @@ export function getTimetableSubjectCategory(code, department = "") {
 
 export function buildTimetableGrid({
   kind, periods, days, cohorts = [{}], getSlot, subjectCategory, conflictIds = new Set(), useNamedRooms = true,
+  teacherSlots = [],
 }) {
-  const columns = periods.map((p) => ({ ...p, isBreak: isBreakPeriod(p), time: [p.startTime, p.endTime].filter(Boolean).join(" - ") }));
+  const mixed = new Set(periods.map((p) => p.curriculumStage || "")).size > 1;
+  const byId = new Map(periods.map((p) => [p.id, p]));
+  const eligible = new Map(cohorts.map((cohort) => [cohort,
+    new Set(periodsForGrade(periods, cohort.grade).map(({ id }) => id)),
+  ]));
+  const teacherBookings = new Map(days.map((day) => [day, teacherSlots.filter((slot) => slot.day === day)
+    .map(({ periodId }) => byId.get(periodId))]));
+  const columns = periods.map((period) => {
+    const isBreak = isBreakPeriod(period);
+    const stage = mixed && period.curriculumStage ? CURRICULUM_STAGES[period.curriculumStage]?.label : "";
+    return {
+      ...period, name: stage ? `${period.name} · ${stage}` : period.name,
+      isBreak: isBreak && !mixed, scopedBreak: isBreak && mixed,
+      time: [period.startTime, period.endTime].filter(Boolean).join(" - "),
+    };
+  });
   const groups = days.map((day) => ({
     day,
     rows: cohorts.map((cohort) => {
@@ -46,6 +63,14 @@ export function buildTimetableGrid({
           continue;
         }
         const slot = getSlot(day, period.id, cohort);
+        if (!slot && kind === "master" && !eligible.get(cohort).has(period.id)) {
+          cells.push({ index, colspan: 1, unavailable: true, empty: "—" });
+          continue;
+        }
+        if (period.scopedBreak) {
+          cells.push({ index, colspan: 1, unavailable: true, empty: period.name, fill: "#e9ecee" });
+          continue;
+        }
         const nextPeriod = columns[index + 1];
         const next = nextPeriod && !nextPeriod.isBreak && (!nextPeriod.weekday || nextPeriod.weekday === day)
           ? getSlot(day, nextPeriod.id, cohort) : null;
@@ -63,7 +88,7 @@ export function buildTimetableGrid({
           index, period, slot, colspan: merged ? 2 : 1, conflict, isUnstaffed,
           title, detail: isFree ? "" : [detail, useNamedRooms && namedTimetableRoom(slot?.room)].filter(Boolean).join(" · "),
           fill: conflict ? "#f7dada" : PALETTE[category] || (merged ? "#e8edef" : ""),
-          empty: kind === "teacher" ? "FREE / PREP" : "",
+          empty: kind === "teacher" ? (teacherBookings.get(day).some((other) => periodsOverlap(period, other)) ? "—" : "FREE / PREP") : "",
         });
         if (merged) index++;
       }
@@ -100,6 +125,7 @@ export function sharedTimetableDisplay(data) {
     kind, periods: data.periods || [], days: DAYS, cohorts: cohorts.length ? cohorts : [{ label: "All Classes" }],
     getSlot: (day, periodId, cohort) => slots.get(key(day, periodId, cohort)),
     subjectCategory: getTimetableSubjectCategory, useNamedRooms: data.useNamedRooms !== false,
+    teacherSlots: kind === "teacher" ? data.slots || [] : [],
   });
   const letterhead = timetableLetterhead({
     schoolName: school.name, motto: school.motto, logoUrl: school.logoUrl,

@@ -1,4 +1,7 @@
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
+import {
+  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectAppliesToGrade, subjectsForGrade,
+} from "../js/services/curriculum.js";
 import { listTeachers, getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import {
@@ -21,8 +24,7 @@ import {
   detectTimetableConflicts,
   createTimetableDraft,
   defaultTimetablePlan,
-  suggestedTimetablePlans,
-  mergeTimetablePlan,
+  loadTimetablePlans,
   loadTimetableDraftInputs,
   publishTimetableDraft,
   clearAllTimetableSlots,
@@ -42,7 +44,7 @@ import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.
 import { renderTimetablePdf } from "../js/services/timetable-pdf.js";
 import { buildTimetableGrid, getTimetableSubjectCategory, timetableLetterhead } from "../js/services/timetable-layout.js";
 import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isMathematics, isMorningPeriod, morningEnd,
-  namedTimetableRoom, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
+  namedTimetableRoom, periodsForGrade, timetableDisplayPeriods, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
@@ -52,11 +54,14 @@ import { workspaceResults } from "../js/components/workspace-results.js";
 
 const CAN_MANAGE = ["admin", "academic_master"];
 const CAN_SEE_ALL_TEACHERS = ["admin", "academic_master", "principal", "deputy_principal"];
+const MASTER_VIEW_LABELS = { junior: "JSS", primary: "Below JSS", combined: "Combined" };
 
 let classes = [];
 let subjects = [];
 let teachers = [];
 let periods = [];
+let periodStage = "";
+let masterScope = "combined";
 let schoolSettings = {};
 let namedRoomsEnabled = false;
 
@@ -114,6 +119,28 @@ function getAllCohorts() {
   return opts;
 }
 
+function masterGroup(grade) {
+  const stage = stageForGrade(grade);
+  if (stage === "junior") return "junior";
+  return CURRICULUM_MODES.primary.stages.includes(stage) ? "primary" : "custom";
+}
+
+function masterScopeOptions(cohorts) {
+  const groups = new Set(cohorts.map(({ grade }) => masterGroup(grade)));
+  const scopes = ["junior", "primary"].filter((scope) => groups.has(scope));
+  if (groups.has("custom") || scopes.length !== 1) scopes.push("combined");
+  return scopes;
+}
+
+function getMasterView(scope = masterScope, slots = masterSlots) {
+  const cohorts = getAllCohorts().filter(({ grade }) => scope === "combined" || masterGroup(grade) === scope);
+  const visibleSlots = slots.filter(({ grade }) => scope === "combined" || masterGroup(grade) === scope);
+  return {
+    scope, label: MASTER_VIEW_LABELS[scope], cohorts, slots: visibleSlots,
+    periods: timetableDisplayPeriods(periods, cohorts.map(({ grade }) => grade), visibleSlots),
+  };
+}
+
 export { buildTimetableMascotSvg } from "../js/components/mascot.js";
 
 /**
@@ -142,7 +169,7 @@ export function openWorkflowGuideModal() {
       num: "1",
       icon: "school",
       title: "Classes & Streams",
-      desc: "Configure Grade 7, 8, 9 cohorts and streams under Academics.",
+      desc: "Set up the grades and streams your school offers under Academics.",
       link: "#/academics",
       linkLabel: "Go to Academics",
     },
@@ -495,6 +522,8 @@ export async function render({ profile, params = {} }) {
     linkedTab ?? remembered.tab ?? defaultTab) || defaultTab;
   masterDayFilter = workspaceOption(["All", ...DAYS], params.day) || "All";
   masterViewMode = workspaceOption(["wall", "cards"], params.view) || "wall";
+  const scopes = masterScopeOptions(getAllCohorts());
+  masterScope = workspaceOption(scopes, params.scope ?? remembered.masterScope) || scopes[0];
   const cohortKey = workspaceCohort(getAllCohorts().map(({ grade, stream }) => `${grade}|${stream}`),
     linkedGrade, params.stream);
   const [grade, stream = ""] = cohortKey.split("|");
@@ -528,7 +557,7 @@ export async function render({ profile, params = {} }) {
           "aria-pressed": String(activeTab === tab.id),
           onClick: () => {
             activeTab = tab.id;
-            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab });
+            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
             renderTabs();
             switchTab(activeTab);
           },
@@ -542,7 +571,7 @@ export async function render({ profile, params = {} }) {
   globalGoToTab = (tabId) => {
     if (!tabsConfig.some(({ id }) => id === tabId)) return;
     activeTab = tabId;
-    rememberWorkspaceSelection(profile, "timetable", { tab: activeTab });
+    rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
     renderTabs();
     switchTab(activeTab);
   };
@@ -595,23 +624,40 @@ async function renderMasterTab(container, profile) {
   card.append(mount);
 
   masterSlots = await getMasterTimetable();
-  masterConflicts = detectTimetableConflicts(masterSlots, { useNamedRooms: namedRoomsEnabled });
+  masterConflicts = detectTimetableConflicts(masterSlots, { periods, useNamedRooms: namedRoomsEnabled });
 
   function refreshMaster() {
     mount.innerHTML = "";
-
-
-    if (masterConflicts.length) {
+    const scopes = masterScopeOptions(getAllCohorts());
+    const view = getMasterView();
+    const { cohorts, slots: visibleSlots, periods: visiblePeriods } = view;
+    const periodIdsByGrade = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) =>
+      [grade, new Set(periodsForGrade(periods, grade).map(({ id }) => id))]));
+    const visibleIds = new Set(visibleSlots.map(({ id }) => id));
+    const visibleConflicts = masterConflicts.filter(({ slotIds }) => slotIds.some((id) => visibleIds.has(id)));
+    if (visibleConflicts.length) {
       mount.append(el("details", { class: "tt-conflict-alert" }, [
-        el("summary", {}, "Booking conflicts (" + masterConflicts.length + ")"),
-        el("ul", { class: "tt-conflict-alert__list" }, masterConflicts.map(({ message }) => el("li", {}, message))),
+        el("summary", {}, "Booking conflicts (" + visibleConflicts.length + ")"),
+        el("ul", { class: "tt-conflict-alert__list" }, visibleConflicts.map(({ message }) => el("li", {}, message))),
       ]));
-    } else if (!masterSlots.length) {
+    } else if (!visibleSlots.length) {
       mount.append(el("p", { class: "text-muted text-sm" },
         "Generate a draft from your weekly lesson plan, or select a cell to assign a lesson."));
     }
 
     const controls = el("div", { class: "master-tt-controls no-print" }, [
+      scopes.length > 1 ? el("div", { class: "tt-view-mode-toggle", role: "group", "aria-label": "Master timetable scope" },
+        scopes.map((scope) => el("button", {
+          type: "button",
+          class: `tt-view-mode-btn${masterScope === scope ? " tt-view-mode-btn--active" : ""}`,
+          "aria-pressed": String(masterScope === scope),
+          onClick: () => {
+            masterScope = scope;
+            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
+            refreshMaster();
+            mount.querySelector('[aria-label="Master timetable scope"] [aria-pressed="true"]')?.focus();
+          },
+        }, MASTER_VIEW_LABELS[scope]))) : null,
       el("div", { class: "tt-view-mode-toggle" }, [
         el("button", {
           type: "button",
@@ -646,6 +692,7 @@ async function renderMasterTab(container, profile) {
         el("button", {
           type: "button",
           class: "btn btn--primary btn--sm",
+          title: "Generate a master draft across all configured levels",
           onClick: () => openAutoGenerateModal(profile, () => renderMasterTab(container, profile)),
         }, [icon("auto_fix_high", "text-xs"), "Generate timetable"]),
 
@@ -658,10 +705,10 @@ async function renderMasterTab(container, profile) {
               type: "master",
               targetId: "master",
               title: "Master timetable",
-              subTitle: `Master schedule across all ${getAllCohorts().length} classes`,
-              slots: masterSlots,
-              periods,
-              cohorts: getAllCohorts(),
+              subTitle: view.label,
+              slots: visibleSlots,
+              periods: visiblePeriods,
+              cohorts,
               profile,
               schoolSettings,
               teachers,
@@ -689,10 +736,10 @@ async function renderMasterTab(container, profile) {
           onClick: () => openFacultyWorkloadModal(),
         }, [icon("insights", "text-xs"), "Workload Analytics"]),
 
-        masterSlots.length ? el("button", {
+        visibleSlots.length ? el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm",
-          onClick: (e) => exportMasterToExcel(e),
+          onClick: (e) => exportMasterToExcel(e, view),
         }, [icon("download", "text-xs"), "Export Excel (.xlsx)"]) : null,
 
         masterSlots.length ? el("button", {
@@ -720,7 +767,6 @@ async function renderMasterTab(container, profile) {
     mount.append(controls);
 
     // 3. Grid Table
-    const cohorts = getAllCohorts();
     if (!cohorts.length) {
       mount.append(el("div", { class: "empty-state", style: "padding:var(--sp-6);" }, [
         icon("school", "empty-state__icon"),
@@ -745,12 +791,12 @@ async function renderMasterTab(container, profile) {
 
     const edit = (day, period, cohort) => openAssignModal(profile, day, period, cohort, async () => {
       masterSlots = await getMasterTimetable();
-      masterConflicts = detectTimetableConflicts(masterSlots, { useNamedRooms: namedRoomsEnabled });
+      masterConflicts = detectTimetableConflicts(masterSlots, { periods, useNamedRooms: namedRoomsEnabled });
       refreshMaster();
     });
     if (masterViewMode === "wall") {
       const grid = scheduleGrid("master", masterSlots, { cohorts, days: daysToRender });
-      mount.append(renderTimetableChart(grid, scheduleLetterhead("master"), {
+      mount.append(renderTimetableChart(grid, scheduleLetterhead("master", view), {
         onEdit: (day, period, slot, cohort) => edit(day, period, cohort),
       }));
       return;
@@ -787,9 +833,9 @@ async function renderMasterTab(container, profile) {
 
       const tbody = el("tbody", {});
 
-      for (const period of periods) {
+      for (const period of visiblePeriods) {
         if (period.weekday && period.weekday !== day) continue;
-        if (period.isBreak) {
+        if (period.isBreak && cohorts.every(({ grade }) => periodIdsByGrade.get(grade).has(period.id))) {
           const row = el("tr", { class: "tt-break" });
           row.append(el("td", { class: "tt-period-col" }, [
             el("b", {}, period.name),
@@ -819,7 +865,11 @@ async function renderMasterTab(container, profile) {
 
           const td = el("td", { class: `tt-cell ${hasConflict ? "tt-conflict-cell" : ""}` });
 
-          if (slot) {
+          if (!slot && !periodIdsByGrade.get(cohort.grade).has(period.id)) {
+            td.textContent = "—";
+          } else if (period.isBreak) {
+            td.textContent = period.name;
+          } else if (slot) {
             const deptClass = getSubjectDepartmentClass(slot.subjectCode);
             const pill = el("button", {
               type: "button",
@@ -953,7 +1003,7 @@ function renderClassPicker(container, profile, gridMount) {
             title: `Class Schedule · ${classSelection.grade} ${classSelection.stream || ""}`.trim(),
             subTitle: "Weekly class schedule",
             slots: cohortSlots,
-            periods,
+            periods: timetableDisplayPeriods(periods, [classSelection.grade], cohortSlots),
             profile,
             schoolSettings,
             teachers,
@@ -1099,7 +1149,7 @@ async function renderTeacherPicker(container, profile, gridMount) {
               title: `Faculty Schedule · ${t?.fullName || "Teacher"}`,
               subTitle: `Teaching Load: ${tSlots.length} Lessons/Wk · TSC: ${t?.tscNumber || "N/A"}`,
               slots: tSlots,
-              periods,
+              periods: periodsForTeacher(periods, t, tSlots),
               profile,
               schoolSettings,
               teachers,
@@ -1173,7 +1223,7 @@ async function renderTeacherPicker(container, profile, gridMount) {
               title: `My Teaching Schedule · ${own.fullName}`,
               subTitle: `Personal weekly instructional schedule (${tSlots.length} Lessons/Wk)`,
               slots: tSlots,
-              periods,
+              periods: periodsForTeacher(periods, own, tSlots),
               profile,
               schoolSettings,
               teachers,
@@ -1226,7 +1276,12 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   }
   const getCohortSlot = (periodId) => slots[day + "_" + periodId];
   const existing = getCohortSlot(period.id);
-  const dayPeriods = periods.filter((p) => !p.weekday || p.weekday === day);
+  const eligibleSubjects = subjectsForGrade(subjects, cohortGrade);
+  const unavailableLesson = existing && !existing.isFree && !existing.isActivity &&
+    subjects.some(({ code }) => code === existing.subjectCode) &&
+    !eligibleSubjects.some(({ code }) => code === existing.subjectCode);
+  const schedule = periods.filter((p) => (p.curriculumStage || "") === (period.curriculumStage || ""));
+  const dayPeriods = schedule.filter((p) => !p.weekday || p.weekday === day);
   const currentIndex = dayPeriods.findIndex((item) => item.id === period.id);
   const prevPeriod = dayPeriods[currentIndex - 1];
   const nextPeriod = dayPeriods[currentIndex + 1];
@@ -1305,11 +1360,15 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   const subjectContainer = el("div");
 
   const subjectSelect = el("select", {}, [
-    el("option", { value: "" }, "Select academic subject"),
-    ...subjects.map((s) => el("option", { value: s.code,
-      disabled: isMathematics(s.code, s.name) && !isMorningPeriod(period, morningEnd(periods)) ? "true" : undefined,
+    el("option", { value: "" }, eligibleSubjects.length ? "Select academic subject" : "No learning areas configured for this grade"),
+    ...eligibleSubjects.map((s) => el("option", { value: s.code,
+      disabled: isMathematics(s.code, s.name) && !isMorningPeriod(period, morningEnd(schedule)) ? "true" : undefined,
       ...(s.code === existing?.subjectCode ? { selected: "true" } : {}) }, s.name)),
   ]);
+  if (unavailableLesson) {
+    subjectContainer.append(el("p", { class: "text-muted text-sm" },
+      `${existing.subjectName || existing.subjectCode} is outside the current learning areas for ${cohortGrade}. Choose a replacement to edit this lesson.`));
+  }
 
   const teacherSelect = el("select", {}, [el("option", { value: "" }, "Select teacher (optional)")]);
   const roomInput = namedRoomsEnabled ? el("input", {
@@ -1457,7 +1516,7 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
               `Checks teacher${namedRoomsEnabled ? " and room" : ""} availability across both periods.`
           ),
           el("div", { style: "font-size:11px; color:var(--color-ink-soft); margin-top:3px;" },
-            "💡 Kenya CBC standard: Double lessons are reserved for practical sciences & arts (Integrated Science, Agriculture, Pre-Technical, Creative Arts). Theory subjects (Maths, English, Kiswahili) are standard single sessions."
+            "Double lessons use two consecutive teaching periods and are available for eligible practical and creative learning areas."
           ),
           nextSlot && !isFirstHalfOfDouble ? el("div", {
             style: "color:var(--color-amber-800, #b45309); font-size:11px; margin-top:4px; font-weight:600;"
@@ -1628,7 +1687,7 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
     let activityType = "";
 
     if (currentMode === "subject") {
-      const subj = subjects.find((s) => s.code === subjectSelect.value);
+      const subj = eligibleSubjects.find((s) => s.code === subjectSelect.value);
       if (!subj) {
         restore();
         return toast("Please select an academic subject.", "error");
@@ -1717,9 +1776,13 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
 
 async function openAutoGenerateModal(profile, onComplete) {
   const cohorts = getAllCohorts();
+  const gradeSubjects = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) => [
+    grade, new Set(subjectsForGrade(subjects, grade).map(({ code }) => code)),
+  ]));
+  const planSubjects = subjects.filter(({ code }) => [...gradeSubjects.values()].some((codes) => codes.has(code)));
   let bell = periods;
   let teaching = bell.filter((period) => !isBreakPeriod(period));
-  if (!cohorts.length || !subjects.length || !teaching.length) {
+  if (!cohorts.length || !planSubjects.length || !teaching.length) {
     return toast("Add classes, subjects, and teaching periods before generating a timetable.", "error");
   }
 
@@ -1738,41 +1801,64 @@ async function openAutoGenerateModal(profile, onComplete) {
   }
 
   const useNamedRooms = base.useNamedRooms === true;
-  const capacity = weeklyTeachingCapacity(teaching, DAYS);
-  const canDouble = DAYS.some((day) => bell.filter((p) => !p.weekday || p.weekday === day)
-    .some((period, index, dayBell) => areAdjacentTeachingPeriods(period, dayBell[index + 1])));
-  const teachingIds = new Set(teaching.map(({ id }) => id));
-  const savedReservations = base.slots.filter((slot) => (slot.isFree || slot.isActivity) && DAYS.includes(slot.day) &&
-    teachingIds.has(slot.periodId) && cohorts.some(({ grade, stream }) =>
-      slot.grade === grade && (slot.stream || "") === stream));
+  const bellsByGrade = new Map([...gradeSubjects.keys()].map((grade) => {
+    const gradeBell = periodsForGrade(bell, grade);
+    const teaching = gradeBell.filter((period) => !isBreakPeriod(period));
+    return [grade, {
+      capacity: weeklyTeachingCapacity(gradeBell, DAYS),
+      ids: new Set(teaching.map(({ id }) => id)),
+      canDouble: DAYS.some((day) => gradeBell.filter((p) => !p.weekday || p.weekday === day)
+        .some((period, index, dayBell) => areAdjacentTeachingPeriods(period, dayBell[index + 1]))),
+    }];
+  }));
+  const missingBell = [...bellsByGrade].find(([, { capacity }]) => !capacity);
+  if (missingBell) {
+    body.replaceChildren(el("p", { role: "alert" }, `Add teaching periods for ${missingBell[0]} in Period Configuration.`));
+    return;
+  }
+  const canDouble = [...bellsByGrade.values()].some((entry) => entry.canDouble);
+  const eligibleReservations = base.slots.filter((slot) => (slot.isFree || slot.isActivity) && DAYS.includes(slot.day) &&
+    cohorts.some(({ grade, stream }) => slot.grade === grade && (slot.stream || "") === stream));
+  const savedReservations = eligibleReservations.flatMap((slot) => {
+    const { ids } = bellsByGrade.get(slot.grade);
+    if (ids.has(slot.periodId)) return [slot];
+    const previous = bell.find(({ id }) => id === slot.periodId);
+    if (!previous) return [];
+    const replacement = teaching.find((period) => ids.has(period.id) && (!period.weekday || period.weekday === slot.day) &&
+      timeToMinutes(period.startTime) === timeToMinutes(previous.startTime) &&
+      timeToMinutes(period.endTime) === timeToMinutes(previous.endTime));
+    return replacement ? [{ ...slot, periodId: replacement.id }] : [];
+  });
+  const unmatchedReservations = eligibleReservations.length - savedReservations.length;
   const freeSlots = savedReservations.filter((slot) => slot.isFree);
   const activities = savedReservations.filter((slot) => !slot.isFree);
   const reservations = cohorts.map(({ grade, stream }) => {
     const slots = savedReservations.filter((slot) => slot.grade === grade && (slot.stream || "") === stream);
     const free = slots.filter((slot) => slot.isFree).length;
-    return { free, activity: slots.length - free, ppi: slots.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length };
+    return { capacity: bellsByGrade.get(grade).capacity, free, activity: slots.length - free,
+      ppi: slots.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length };
   });
   const preserve = el("input", { type: "checkbox", checked: activities.length ? "true" : undefined });
   const overrides = new Map();
-  const suggested = suggestedTimetablePlans(subjects, cohorts);
+  const { plan: initialPlan, cohortPlans, suggestions: suggested } = loadTimetablePlans(planSubjects, cohorts, base);
   let scope = suggested.cohortPlans.length ? "0" : "";
-  const defaultPlan = () => scope ? defaultTimetablePlan(subjects, cohorts[Number(scope)].grade) : suggested.plan;
-  let schoolPlan = mergeTimetablePlan(base.plan, suggested.plan);
+  const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, cohorts[Number(scope)].grade) : suggested.plan;
+  const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
+  let schoolPlan = initialPlan;
   for (const [index, { grade, stream }] of cohorts.entries()) {
-    const saved = base.cohortPlans?.find((item) => item.grade === grade && (item.stream || "") === stream);
-    const gradePlan = !base.plan && suggested.cohortPlans.find((item) => item.grade === grade && item.stream === stream);
-    if (saved || gradePlan) overrides.set(String(index), mergeTimetablePlan(saved?.plan, gradePlan?.plan || schoolPlan));
+    const cohortPlan = cohortPlans.find((item) => item.grade === grade && (item.stream || "") === stream);
+    if (cohortPlan) overrides.set(String(index), cohortPlan.plan);
   }
   const allocationTotal = el("strong");
   const allocationHint = el("small");
   const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint]);
   const scopeHint = el("p", { class: "tt-plan-scope-hint", id: "tt-plan-scope-hint" });
   const error = el("p", { class: "tt-plan-error", role: "alert" });
-  const rows = subjects.map((subject, index) => {
+  const rows = planSubjects.map((subject, index) => {
     const initial = schoolPlan[index];
     const allowed = isDoubleEligibleSubject(subject.code, subject.name) && canDouble;
     const count = el("input", {
-      type: "number", min: "0", max: String(DAYS.length + Number(allowed)), step: "1",
+      type: "number", min: "0", max: String(DAYS.length * (allowed ? 2 : 1)), step: "1",
       required: "true", value: initial.count, "aria-label": `Weekly periods for ${subject.name}`,
       inputmode: "numeric",
     });
@@ -1788,11 +1874,17 @@ async function openAutoGenerateModal(profile, onComplete) {
   });
   const readPlan = () => rows.map(({ subject, count, pair, room }) =>
     ({ code: subject.code, count: Number(count.value), double: pair.checked && !pair.disabled, room: room.value.trim() }));
-  const differsFromSchoolPlan = (plan) => JSON.stringify(plan) !== JSON.stringify(schoolPlan);
+  const differsFromSchoolPlan = (plan) => JSON.stringify(planFor(plan, Number(scope))) !==
+    JSON.stringify(planFor(schoolPlan, Number(scope)));
   function writePlan(plan) {
-    rows.forEach(({ count, pair, room, allowed }, index) => {
-      count.value = String(plan[index].count);
-      pair.checked = allowed && plan[index].double;
+    const eligible = scope ? gradeSubjects.get(cohorts[Number(scope)].grade) : null;
+    rows.forEach(({ subject, row, count, pair, room, allowed }, index) => {
+      const hidden = !!eligible && !eligible.has(subject.code);
+      row.hidden = hidden;
+      count.disabled = hidden;
+      room.disabled = hidden;
+      count.value = hidden ? "0" : String(plan[index].count);
+      pair.checked = !hidden && allowed && plan[index].double;
       room.value = namedTimetableRoom(plan[index].room);
     });
     updateAllocationStatus();
@@ -1840,7 +1932,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     }
     writePlan(edited.map((item, i) => ({ ...suggestedRows[i], room: item.room })));
   } });
-  function weeklyAvailability(plan, { free, activity, ppi }) {
+  function weeklyAvailability(plan, { capacity, free, activity, ppi }) {
     const ppiCount = plan.find((item) => item.code === "PPI")?.count || 0;
     const available = capacity - free - (preserve.checked ? activity - Math.min(ppiCount, ppi) : 0);
     const requested = plan.reduce((sum, { count }) => sum + count, 0);
@@ -1848,14 +1940,15 @@ async function openAutoGenerateModal(profile, onComplete) {
   }
   function updateAllocationStatus() {
     error.textContent = "";
+    const scopeCanDouble = scope ? bellsByGrade.get(cohorts[Number(scope)].grade).canDouble : canDouble;
     for (const { allowed, pair, count } of rows) {
-      pair.disabled = !allowed || Number(count.value) < 2;
-      count.max = String(DAYS.length + Number(!pair.disabled && pair.checked));
+      pair.disabled = count.disabled || !allowed || !scopeCanDouble || Number(count.value) < 2;
+      count.max = String(DAYS.length * (!pair.disabled && pair.checked ? 2 : 1));
     }
     const plan = readPlan();
     const totals = reservations.map((reservation, i) => {
       const classPlan = scope === String(i) ? plan : overrides.get(String(i)) || (scope ? schoolPlan : plan);
-      return weeklyAvailability(classPlan, reservation);
+      return weeklyAvailability(planFor(classPlan, i), reservation);
     });
     problemIndex = scope && totals[Number(scope)].remaining < 0 ? Number(scope) : totals.findIndex((t) => t.remaining < 0);
     const blocked = problemIndex !== -1;
@@ -1866,7 +1959,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     useSchoolPlan.hidden = !hasOverride;
     scopeHint.textContent = scope
       ? `Changes here apply only to ${cohorts[Number(scope)].label}.`
-      : "Changes here apply to classes using the shared plan.";
+      : "Classes using the shared plan pick up counts for their own learning areas.";
     suggestButton.textContent = scope ? `Use ${cohorts[Number(scope)].grade} suggestions` :
       suggested.cohortPlans.length ? "Use grade suggestions" : "Use suggested counts";
     allocationTotal.textContent = blocked
@@ -1906,24 +1999,30 @@ async function openAutoGenerateModal(profile, onComplete) {
     ]),
     el("p", { class: "tt-plan-help" }, [
       icon("info", "text-sm"),
-      el("span", {}, "Enter 0 for a subject this class doesn’t take. A double lesson uses two of its weekly periods back to back."),
+      el("span", {}, "Enter 0 to leave out a learning area. A double lesson uses two consecutive periods. Counts above five need enough double lessons to fit the week."),
     ]),
     el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
       el("table", { class: `tt-plan-table${useNamedRooms ? " tt-plan-table--rooms" : ""}` }, [
         el("thead", {}, el("tr", {}, ["Subject", "Periods per week", "Double lesson", ...(useNamedRooms ? ["Room"] : [])].map((name) =>
           el("th", { scope: "col" }, name)))),
-        el("tbody", {}, rows.map(({ subject, count, pair, room, allowed }) => el("tr", {}, [
-          el("th", { scope: "row" }, subject.name),
-          el("td", {}, count),
-          el("td", allowed ? {} : {
-            class: "tt-plan-single", title: "Single periods only", "aria-label": "Single periods only",
-          }, allowed ? pair : "—"),
-          useNamedRooms ? el("td", {}, room) : null,
-        ]))),
+        el("tbody", {}, rows.map((item) => {
+          const { subject, count, pair, room, allowed } = item;
+          item.row = el("tr", {}, [
+            el("th", { scope: "row" }, subject.name),
+            el("td", {}, count),
+            el("td", allowed ? {} : {
+              class: "tt-plan-single", title: "Single periods only", "aria-label": "Single periods only",
+            }, allowed ? pair : "—"),
+            useNamedRooms ? el("td", {}, room) : null,
+          ]);
+          return item.row;
+        })),
       ])),
     activities.length ? el("label", { class: "tt-plan-preserve" }, [preserve, `Keep ${activities.length} saved activity periods`]) : null,
     freeSlots.length ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `The draft keeps ${freeSlots.length} marked free ${freeSlots.length === 1 ? "period" : "periods"}.`) : null,
+    unmatchedReservations ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
+      `${unmatchedReservations} saved activity or free periods have no matching time in the current bell schedules. Review them before publishing.`) : null,
     error,
     el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewClass, previewButton]),
   ]);
@@ -1941,10 +2040,10 @@ async function openAutoGenerateModal(profile, onComplete) {
       rememberPlan();
       const cohortPlans = [...overrides].map(([index, plan]) => ({ ...cohorts[Number(index)], plan }));
       const draft = createTimetableDraft({
-        cohorts, periods: bell, instructionalPeriods: teaching, subjects, teachers, plan: schoolPlan, cohortPlans,
+        cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers, plan: schoolPlan, cohortPlans,
         lockedSlots: preserve.checked ? savedReservations : freeSlots, useNamedRooms,
       });
-      const conflicts = detectTimetableConflicts(draft.slots, { useNamedRooms });
+      const conflicts = detectTimetableConflicts(draft.slots, { periods: bell, useNamedRooms });
       const incomplete = draft.scheduled < draft.target || draft.issues.some((issue) => issue.missingDouble);
       const previewError = el("p", { class: "tt-plan-error", role: "alert" });
       const back = el("button", { type: "button", class: "btn btn--ghost", onClick: () => {
@@ -1959,8 +2058,8 @@ async function openAutoGenerateModal(profile, onComplete) {
           previewError.textContent = "";
           try {
             const currentBell = await listPeriods(true);
-            const signature = (items) => JSON.stringify(items.map(({ id, name, startTime, endTime, isBreak, weekday }) =>
-              [id, name, startTime, endTime, isBreak, weekday]));
+            const signature = (items) => JSON.stringify(items.map(({ id, name, startTime, endTime, isBreak, weekday, curriculumStage }) =>
+              [id, name, startTime, endTime, isBreak, weekday, curriculumStage]));
             if (signature(currentBell) !== signature(bell)) {
               throw new Error("The bell schedule changed. Reopen the generator to create a new preview.");
             }
@@ -1988,8 +2087,22 @@ async function openAutoGenerateModal(profile, onComplete) {
         ].filter(Boolean);
         return el("li", {}, `${issue.grade} ${issue.stream || ""} · ${issue.subject} — ${detail.join(", ")}`);
       });
-      const grid = scheduleGrid("master", draft.slots, { cohorts, bell, useNamedRooms });
-      const letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable" });
+      const previewScopes = masterScopeOptions(cohorts);
+      const chart = el("div", { class: "tt-draft-chart" });
+      let grid;
+      let letterhead;
+      function showPreview(scope) {
+        const view = getMasterView(scope, draft.slots);
+        grid = scheduleGrid("master", draft.slots, { cohorts: view.cohorts, bell, useNamedRooms });
+        letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
+        chart.replaceChildren(renderTimetableChart(grid, letterhead));
+      }
+      const previewScope = el("select", {
+        id: "tt-draft-scope",
+        onChange: (event) => showPreview(event.currentTarget.value),
+      }, previewScopes.map((value) => el("option", { value }, MASTER_VIEW_LABELS[value])));
+      previewScope.value = workspaceOption(previewScopes, masterScope) || previewScopes[0];
+      showPreview(previewScope.value);
       const download = el("button", {
         type: "button", class: "btn btn--ghost",
         disabled: draft.slots.length ? undefined : "true",
@@ -2018,7 +2131,11 @@ async function openAutoGenerateModal(profile, onComplete) {
             el("summary", {}, `Review ${issues.length} class and subject allocations`),
             el("ul", {}, issues),
           ]) : null,
-          el("div", { class: "tt-draft-chart" }, renderTimetableChart(grid, letterhead)),
+          previewScopes.length > 1 ? el("div", { class: "field" }, [
+            el("label", { for: previewScope.id }, "Preview scope"), previewScope,
+            el("p", { class: "text-muted text-sm" }, "Saving publishes the draft for all configured levels."),
+          ]) : null,
+          chart,
         ]),
         previewError,
         el("div", { class: "tt-plan-footer" }, [back, download, save]),
@@ -2033,27 +2150,38 @@ async function openAutoGenerateModal(profile, onComplete) {
 }
 
 
+function periodsForTeacher(bell, teacher, slots) {
+  const grades = [...new Set([
+    ...(teacher?.teachingAssignments || []).map(({ grade }) => grade),
+    ...slots.map(({ grade }) => grade),
+  ].filter(Boolean))];
+  return timetableDisplayPeriods(bell, grades, slots);
+}
+
 function scheduleGrid(kind, slots, { cohorts, target, days = DAYS, bell = periods, useNamedRooms = namedRoomsEnabled } = {}) {
+  const grades = new Set(cohorts?.map(({ grade }) => grade));
   const matchesTarget = (slot) => {
     if (kind === "teacher") return slot.teacherId === target.id;
     if (kind === "class") return slot.grade === target.grade && (slot.stream || "") === (target.stream || "");
-    return true;
+    return !grades.size || grades.has(slot.grade);
   };
   const keyFor = (day, periodId, { grade, stream }) => JSON.stringify([day, periodId, grade, stream || ""]);
   const filtered = slots.filter(matchesTarget);
   const lookup = new Map(filtered.map((slot) => [
     kind === "master" ? keyFor(slot.day, slot.periodId, slot) : keyFor(slot.day, slot.periodId, {}), slot,
   ]));
-  const conflictIds = new Set(detectTimetableConflicts(slots, { useNamedRooms }).flatMap(({ slotIds }) => slotIds));
+  const conflictIds = new Set(detectTimetableConflicts(slots, { periods: bell, useNamedRooms }).flatMap(({ slotIds }) => slotIds));
+  const displayedPeriods = kind === "teacher" ? periodsForTeacher(bell, target, filtered) :
+    timetableDisplayPeriods(bell, kind === "class" ? [target.grade] : [...grades], filtered);
   return buildTimetableGrid({
-    kind, periods: bell, days, cohorts, conflictIds,
+    kind, periods: displayedPeriods, days, cohorts, conflictIds, teacherSlots: kind === "teacher" ? filtered : [],
     getSlot: (day, periodId, cohort) => lookup.get(keyFor(day, periodId, kind === "master" ? cohort : {})),
     subjectCategory, useNamedRooms,
   });
 }
 
 function scheduleLetterhead(kind, target) {
-  if (kind === "master") return timetableLetterhead(schoolSettings, { title: "Master timetable" });
+  if (kind === "master") return timetableLetterhead(schoolSettings, { title: "Master timetable", subtitle: target.label });
   if (kind === "class") {
     const teacher = getClassTeacher(teachers, target.grade, target.stream);
     const className = [target.grade, target.stream].filter(Boolean).join(" ");
@@ -2069,9 +2197,9 @@ function scheduleLetterhead(kind, target) {
 
 function createSchedulePdf(kind, slots, target) {
   const options = kind === "master"
-    ? { cohorts: getAllCohorts(), days: masterDayFilter === "All" ? DAYS : [masterDayFilter] }
+    ? { cohorts: target.cohorts, days: target.day === "All" ? DAYS : [target.day] }
     : { target };
-  const format = kind === "master" ? masterPaperSize : "a4";
+  const format = kind === "master" ? target.paperSize : "a4";
   return renderTimetablePdf(scheduleGrid(kind, slots, options), scheduleLetterhead(kind, target), { format });
 }
 
@@ -2096,7 +2224,8 @@ async function downloadTimetablePdf(button, kind, target) {
 function timetableFilename(kind, target) {
   const year = schoolSettings.currentAcademicYear || new Date().getFullYear();
   if (kind === "master") {
-    return ["Master_Timetable", masterDayFilter === "All" ? "" : masterDayFilter, year].filter(Boolean).join("_");
+    return ["Master_Timetable", target.label.replaceAll(" ", "_"), target.day === "All" ? "" : target.day, year]
+      .filter(Boolean).join("_");
   }
   const label = kind === "class" ? [target.grade, target.stream].filter(Boolean).join(" ") :
     target.fullName || target.name || "Teacher";
@@ -2104,7 +2233,9 @@ function timetableFilename(kind, target) {
 }
 
 function downloadMasterPdf(button) {
-  return downloadTimetablePdf(button, "master");
+  return downloadTimetablePdf(button, "master", {
+    ...getMasterView(), day: masterDayFilter, paperSize: masterPaperSize,
+  });
 }
 
 function downloadSingleClassPdf(button, grade, stream) {
@@ -2253,7 +2384,7 @@ function openFacultyWorkloadModal() {
     el("div", { class: "tt-workload-footer" }, [
       el("small", {}, `Workload reference · ${lightLoadThreshold}–${heavyLoadThreshold} periods per week`),
       el("button", {
-        type: "button", class: "btn btn--outline btn--sm", onClick: exportMasterToExcel,
+        type: "button", class: "btn btn--outline btn--sm", onClick: (event) => exportMasterToExcel(event, getMasterView("combined")),
       }, [icon("download", "text-xs"), "Export Excel"]),
     ]),
   ]);
@@ -2264,13 +2395,16 @@ function openFacultyWorkloadModal() {
   modalBody.parentElement.setAttribute("aria-label", "Faculty workload");
 }
 
-async function exportMasterToExcel(e) {
+async function exportMasterToExcel(e, view) {
   const restore = busyButton(e?.currentTarget || null, "Exporting…");
   try {
     const XLSX = await import("xlsx/xlsx.mjs").then((m) => m.default || m);
     const wb = XLSX.utils.book_new();
 
-    const cohorts = getAllCohorts();
+    const { scope, label, cohorts, slots, periods: viewPeriods } = view;
+    const schoolWide = scope === "combined";
+    const periodIdsByGrade = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) =>
+      [grade, new Set(periodsForGrade(periods, grade).map(({ id }) => id))]));
 
     // Sheet 1: Master Schedule Grid
     const gridRows = [];
@@ -2278,23 +2412,20 @@ async function exportMasterToExcel(e) {
     gridRows.push(headers);
 
     const slotMap = new Map();
-    for (const slot of masterSlots) {
+    for (const slot of slots) {
       slotMap.set(`${slot.grade}_${slot.stream || ""}_${slot.day}_${slot.periodId}`, slot);
     }
 
     for (const day of DAYS) {
-      for (const p of periods) {
+      for (const p of viewPeriods) {
         if (p.weekday && p.weekday !== day) continue;
-        if (p.isBreak) {
-          const breakRow = [day, p.name, `${p.startTime}–${p.endTime}`];
-          for (let i = 0; i < cohorts.length; i++) breakRow.push(`— ${p.name} —`);
-          gridRows.push(breakRow);
-          continue;
-        }
-        const row = [day, p.name, `${p.startTime}–${p.endTime}`];
+        const level = CURRICULUM_STAGES[p.curriculumStage]?.label;
+        const row = [day, [p.name, level].filter(Boolean).join(" · "), `${p.startTime}–${p.endTime}`];
         for (const c of cohorts) {
           const slot = slotMap.get(`${c.grade}_${c.stream}_${day}_${p.id}`);
-          if (slot?.isFree) {
+          if (p.isBreak && periodIdsByGrade.get(c.grade).has(p.id)) {
+            row.push(`— ${p.name} —`);
+          } else if (slot?.isFree) {
             row.push(FREE_PERIOD.subjectName);
           } else if (slot) {
             const teacherInit = slot.teacherName ? slot.teacherName.split(" ")[0] : "Unassigned";
@@ -2319,11 +2450,13 @@ async function exportMasterToExcel(e) {
 
     // Sheet 2: Faculty Workloads
     const workloadRows = [
-      ["Teacher Name", "TSC Number", "Homeroom / Class Teacher", "Total Weekly Lessons", "TSC Workload Status", "Mon", "Tue", "Wed", "Thu", "Fri", "Assigned Classes", "Assigned Subjects"]
+      ["Teacher Name", "TSC Number", "Homeroom / Class Teacher", "Weekly Lessons",
+        ...(schoolWide ? ["TSC Workload Status"] : []), "Mon", "Tue", "Wed", "Thu", "Fri", "Assigned Classes", "Assigned Subjects"]
     ];
 
     for (const t of teachers) {
-      const assigned = masterSlots.filter((s) => s.teacherId === t.id);
+      const assigned = slots.filter((s) => s.teacherId === t.id);
+      if (!schoolWide && !assigned.length) continue;
       const count = assigned.length;
       let status = "Light (< 18 lessons)";
       if (count >= 18 && count <= 27) status = "Optimal (18–27 lessons)";
@@ -2333,14 +2466,15 @@ async function exportMasterToExcel(e) {
       const dayCounts = DAYS.map((d) => assigned.filter((s) => s.day === d).length);
       const classesList = [...new Set(assigned.map((s) => `${s.grade} ${s.stream || ""}`.trim()))].join(", ");
       const subsList = [...new Set(assigned.map((s) => s.subjectName || s.subjectCode))].join(", ");
-      const homeroom = t.homeroom ? t.homeroom.replace("|", " ").trim() : "None";
+      const homeroom = t.homeroom && (schoolWide || masterGroup(t.homeroom.split("|")[0]) === scope)
+        ? t.homeroom.replace("|", " ").trim() : "—";
 
       workloadRows.push([
         t.fullName || t.name || "Unknown",
         t.tscNumber || "N/A",
         homeroom,
         count,
-        status,
+        ...(schoolWide ? [status] : []),
         ...dayCounts,
         classesList || "—",
         subsList || "—",
@@ -2353,7 +2487,7 @@ async function exportMasterToExcel(e) {
       { wch: 14 },
       { wch: 22 },
       { wch: 20 },
-      { wch: 24 },
+      ...(schoolWide ? [{ wch: 24 }] : []),
       { wch: 8 },
       { wch: 8 },
       { wch: 8 },
@@ -2369,8 +2503,8 @@ async function exportMasterToExcel(e) {
       ["Day", "Period", "Start Time", "End Time", "Grade", "Stream", "Class Cohort", "Subject Code", "Subject Name", "Teacher Name",
         ...(namedRoomsEnabled ? ["Room"] : [])]
     ];
-    for (const s of masterSlots) {
-      const p = periods.find((x) => x.id === s.periodId);
+    for (const s of slots) {
+      const p = viewPeriods.find((x) => x.id === s.periodId);
       flatRows.push([
         s.day,
         s.periodName || (p ? p.name : ""),
@@ -2394,20 +2528,11 @@ async function exportMasterToExcel(e) {
 
     const schoolSlug = (schoolSettings.name || "School").replace(/[^a-zA-Z0-9_-]/g, "_");
     const dateStr = new Date().toISOString().slice(0, 10);
-    const filename = `${schoolSlug}_Master_Timetable_${dateStr}.xlsx`;
+    const filename = `${schoolSlug}_Master_Timetable_${label.replaceAll(" ", "_")}_${dateStr}.xlsx`;
 
     const buffer = XLSX.write(wb, { bookType: "xlsx", type: "array" });
     const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 150);
+    triggerBlobDownload(blob, filename);
 
     toast("Master timetable exported to Excel successfully!", "success");
   } catch (err) {
@@ -2433,6 +2558,31 @@ function getPeriodIcon(name, isBreak) {
 
 function renderPeriods(container, profile) {
   container.innerHTML = "";
+  const availableStages = new Set([
+    ...CURRICULUM_MODES[curriculumModeFor(schoolSettings, classes)].stages,
+    ...classes.map(({ grade }) => stageForGrade(grade)),
+    ...periods.map(({ curriculumStage }) => curriculumStage).filter(Boolean),
+  ]);
+  if (!availableStages.has(periodStage)) periodStage = "";
+  const stageSelect = el("select", {
+    id: "tt-period-stage", onChange: (event) => {
+      periodStage = event.currentTarget.value;
+      renderPeriods(container, profile);
+    },
+  }, [
+    el("option", { value: "" }, "Shared bell schedule"),
+    ...Object.entries(CURRICULUM_STAGES).filter(([key]) => availableStages.has(key))
+      .map(([value, { label }]) => el("option", { value }, label)),
+  ]);
+  stageSelect.value = periodStage;
+  const schedule = periods.filter((p) => (p.curriculumStage || "") === periodStage);
+  container.append(el("div", { class: "field" }, [
+    el("label", { for: stageSelect.id }, "Bell schedule for"),
+    stageSelect,
+    el("p", { class: "text-muted text-xs" }, periodStage
+      ? "Periods saved here apply to this level. A level without its own periods uses the shared bell schedule."
+      : "The shared schedule applies to levels without their own periods."),
+  ]));
 
   const roomSwitch = el("input", {
     type: "checkbox",
@@ -2460,19 +2610,19 @@ function renderPeriods(container, profile) {
       "Lessons use the class’s usual classroom by default. Enable this to name specific rooms or venues and check their bookings."),
   ]));
 
-  const breakCount = periods.filter((p) => isBreakPeriod(p)).length;
-  const lessonCount = periods.length - breakCount;
+  const breakCount = schedule.filter((p) => isBreakPeriod(p)).length;
+  const lessonCount = schedule.length - breakCount;
 
   let lessonTotalMins = 0;
   let breakTotalMins = 0;
-  for (const p of periods) {
+  for (const p of schedule) {
     const dur = calculateDurationMinutes(p.startTime, p.endTime);
     if (isBreakPeriod(p)) breakTotalMins += dur;
     else lessonTotalMins += dur;
   }
   const totalDayMins = lessonTotalMins + breakTotalMins;
   const totalDayHours = `${Math.floor(totalDayMins / 60)}h ${totalDayMins % 60}m`;
-  const daySpan = periods.length ? `${periods[0].startTime} to ${periods[periods.length - 1].endTime} (${totalDayHours})` : "None";
+  const daySpan = schedule.length ? `${schedule[0].startTime} to ${schedule.at(-1).endTime} (${totalDayHours})` : "None";
 
   container.append(
     el("div", {
@@ -2481,7 +2631,7 @@ function renderPeriods(container, profile) {
       el("div", {}, [
         el("h3", { style: "margin:0 0 2px; color:var(--color-primary-900); font-family:var(--font-display);" }, "Instructional Periods & Bell Times"),
         el("p", { class: "text-muted text-xs", style: "margin:0;" },
-          periods.some((p) => p.weekday) ? `${weeklyTeachingCapacity(periods, DAYS)} teaching periods per week` :
+          schedule.some((p) => p.weekday) ? `${weeklyTeachingCapacity(schedule, DAYS)} teaching periods per week` :
             `${lessonCount} Lessons (${lessonTotalMins} min) · ${breakCount} Breaks (${breakTotalMins} min) · School Day: ${daySpan}`
         ),
       ]),
@@ -2500,9 +2650,9 @@ function renderPeriods(container, profile) {
         el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm",
-          title: "Reset all periods to the official standard Kenya CBC JSS schedule (8 lessons, Short Break, Lunch, Games & Clubs)",
+          title: "Replace periods for the selected schedule with editable starter times",
           onClick: () => handleResetStandardSchedule(profile, container)
-        }, [icon("restore", "text-xs"), "Reset to CBC Standard"]),
+        }, [icon("restore", "text-xs"), "Load starter schedule"]),
       ]),
     ]),
     el("div", {
@@ -2517,14 +2667,14 @@ function renderPeriods(container, profile) {
     ])
   );
 
-  if (!periods.length) {
+  if (!schedule.length) {
     container.append(
       el("div", { class: "card", style: "text-align:center; padding:36px 20px; max-width:540px; margin:20px auto;" }, [
         icon("schedule", "text-lg", "style: font-size:40px; color:var(--color-ink-soft); margin-bottom:12px;"),
         el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, "No Periods Configured"),
-        el("p", { class: "text-muted text-xs", style: "margin-bottom:18px;" }, "Configure your school's daily lesson periods and break times, or load the official Kenya CBC 8-period template in one click."),
+        el("p", { class: "text-muted text-xs", style: "margin-bottom:18px;" }, "Set the lesson and break times for this schedule, or start with editable suggested times."),
         el("div", { style: "display:flex; justify-content:center; gap:8px;" }, [
-          el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => handleResetStandardSchedule(profile, container) }, [icon("restore", "text-xs"), "Load Standard Kenya CBC Schedule"]),
+          el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => handleResetStandardSchedule(profile, container) }, [icon("restore", "text-xs"), "Load starter schedule"]),
           el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => openPeriodModal(profile, null, container) }, [icon("add", "text-xs"), "Add Custom Period"]),
         ]),
       ])
@@ -2546,17 +2696,17 @@ function renderPeriods(container, profile) {
   ]);
   const tbody = el("tbody", {});
 
-  for (let idx = 0; idx < periods.length; idx++) {
-    const p = periods[idx];
+  for (let idx = 0; idx < schedule.length; idx++) {
+    const p = schedule[idx];
     const isFirst = idx === 0;
-    const isLast = idx === periods.length - 1;
+    const isLast = idx === schedule.length - 1;
     const duration = calculateDurationMinutes(p.startTime, p.endTime);
     const isBreak = isBreakPeriod(p);
     const pIcon = getPeriodIcon(p.name, isBreak);
 
     // Check gap with previous period
     if (idx > 0) {
-      const prevP = periods[idx - 1];
+      const prevP = schedule[idx - 1];
       const prevEndMins = timeToMinutes(prevP.endTime);
       const currStartMins = timeToMinutes(p.startTime);
       const gapMins = currStartMins - prevEndMins;
@@ -2689,12 +2839,13 @@ function renderPeriods(container, profile) {
 // ------------------------------------------------ Moving & Retiming Periods --
 
 async function handleMovePeriod(profile, index, direction, container) {
+  const schedule = periods.filter((period) => (period.curriculumStage || "") === periodStage);
   if (direction === "up" && index <= 0) return;
-  if (direction === "down" && index >= periods.length - 1) return;
+  if (direction === "down" && index >= schedule.length - 1) return;
 
   const targetIdx = direction === "up" ? index - 1 : index + 1;
-  const p1 = direction === "up" ? periods[targetIdx] : periods[index];
-  const p2 = direction === "up" ? periods[index] : periods[targetIdx];
+  const p1 = direction === "up" ? schedule[targetIdx] : schedule[index];
+  const p2 = direction === "up" ? schedule[index] : schedule[targetIdx];
 
   const d1 = calculateDurationMinutes(p1.startTime, p1.endTime);
   const d2 = calculateDurationMinutes(p2.startTime, p2.endTime);
@@ -2717,7 +2868,7 @@ async function handleMovePeriod(profile, index, direction, container) {
     await batchUpdatePeriods(profile.uid, [updatedP1, updatedP2]);
     periods = await listPeriods(true);
     renderPeriods(container, profile);
-    toast(`"${periods[targetIdx].name}" moved ${direction === "up" ? "earlier" : "later"} and timings updated.`, "success");
+    toast(`"${(direction === "up" ? p2 : p1).name}" moved ${direction === "up" ? "earlier" : "later"}.`, "success");
   } catch (err) {
     console.error("Move period error:", err);
     toast("Could not move period: " + (err.message || err), "error");
@@ -2725,44 +2876,36 @@ async function handleMovePeriod(profile, index, direction, container) {
 }
 
 async function handleRenumberPeriods(profile, container) {
-  const lessonPeriods = periods.filter((p) => !isBreakPeriod(p));
+  const lessonPeriods = periods.filter((p) => (p.curriculumStage || "") === periodStage && !isBreakPeriod(p));
   if (!lessonPeriods.length) return toast("No lesson periods to renumber.", "error");
 
   if (!confirm(`Renumber ${lessonPeriods.length} instructional periods sequentially as "Period 1", "Period 2"... in chronological order? (Breaks will keep their custom names).`)) {
     return;
   }
 
-  let counter = 1;
-  const updated = [];
-  for (const p of periods) {
-    if (!isBreakPeriod(p)) {
-      updated.push({
-        ...p,
-        name: `Period ${counter}`,
-      });
-      counter++;
-    }
-  }
+  const updated = lessonPeriods.map((p, index) => ({ ...p, name: `Period ${index + 1}` }));
 
   try {
     await batchUpdatePeriods(profile.uid, updated);
     periods = await listPeriods(true);
     renderPeriods(container, profile);
-    toast(`Lessons successfully renumbered Period 1 through Period ${counter - 1}!`, "success");
+    toast(`Lessons renumbered Period 1 through Period ${updated.length}.`, "success");
   } catch (err) {
     toast("Could not renumber periods: " + (err.message || err), "error");
   }
 }
 
 async function handleResetStandardSchedule(profile, container) {
-  if (!confirm("Reset this school's periods to the official standard Kenya CBC JSS schedule (8 lessons: Periods 1-8, Short Break, Lunch, and Games & Clubs)? Existing period records will be replaced.")) {
+  const stage = periodStage;
+  const label = CURRICULUM_STAGES[stage]?.label || "Shared bell schedule";
+  if (!confirm(`Load starter periods for ${label}? This replaces the periods in the selected schedule.`)) {
     return;
   }
   try {
-    await resetToStandardPeriods(profile.uid);
+    await resetToStandardPeriods(profile.uid, stage);
     periods = await listPeriods(true);
     renderPeriods(container, profile);
-    toast("Reset to standard Kenya CBC JSS bell schedule.", "success");
+    toast(`Starter periods loaded for ${label}.`, "success");
   } catch (err) {
     toast("Could not reset periods: " + (err.message || err), "error");
   }
@@ -2771,6 +2914,9 @@ async function handleResetStandardSchedule(profile, container) {
 // ---------------------------------------------------- Add/Insert/Edit Modal --
 
 function openPeriodModal(profile, existing, container, insertContext = null) {
+  const curriculumStage = existing?.curriculumStage || periodStage;
+  const schedule = periods.filter((period) => (period.curriculumStage || "") === curriculumStage);
+  const lessonDuration = ["prePrimary", "lowerPrimary"].includes(curriculumStage) ? 30 : 40;
   const isEdit = !!existing;
   const body = el("form", {});
 
@@ -2779,7 +2925,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
   let initialType = existing ? (isBreakPeriod(existing) ? "break" : "lesson") : (insertContext?.defaultType || "lesson");
   let initialStart = "";
   let initialEnd = "";
-  let initialDuration = 40;
+  let initialDuration = lessonDuration;
 
   if (isEdit) {
     initialStart = existing.startTime || "";
@@ -2792,19 +2938,19 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     initialName = insertContext.defaultType === "break" ? "Break" : "Period";
   } else if (insertContext?.mode === "before") {
     const targetIdx = insertContext.targetIndex;
-    const prevP = targetIdx > 0 ? periods[targetIdx - 1] : null;
+    const prevP = targetIdx > 0 ? schedule[targetIdx - 1] : null;
     initialStart = prevP ? prevP.endTime : insertContext.targetPeriod.startTime;
-    initialDuration = 40;
+    initialDuration = lessonDuration;
     initialEnd = addMinutesToTime(initialStart, initialDuration);
     // Suggest next lesson number if adding a lesson before a break
-    const lessonsBefore = periods.slice(0, targetIdx).filter((p) => !isBreakPeriod(p)).length;
+    const lessonsBefore = schedule.slice(0, targetIdx).filter((p) => !isBreakPeriod(p)).length;
     initialName = `Period ${lessonsBefore + 1}`;
   } else {
     // Add at end of day
-    initialStart = periods.length ? periods[periods.length - 1].endTime : "08:00";
-    initialDuration = 40;
+    initialStart = schedule.length ? schedule.at(-1).endTime : "08:00";
+    initialDuration = lessonDuration;
     initialEnd = addMinutesToTime(initialStart, initialDuration);
-    const existingLessons = periods.filter((p) => !isBreakPeriod(p)).length;
+    const existingLessons = schedule.filter((p) => !isBreakPeriod(p)).length;
     initialName = `Period ${existingLessons + 1}`;
   }
 
@@ -2916,10 +3062,10 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
 
     if (currentType === "lesson") {
       if (!isEdit && isBreakPeriod({ name: nameInput.value })) {
-        const lessonsCount = periods.filter((p) => !isBreakPeriod(p)).length;
+        const lessonsCount = schedule.filter((p) => !isBreakPeriod(p)).length;
         nameInput.value = `Period ${lessonsCount + 1}`;
       }
-      if (startInput.value) endInput.value = addMinutesToTime(startInput.value, 40);
+      if (startInput.value) endInput.value = addMinutesToTime(startInput.value, lessonDuration);
     } else {
       if (!isEdit && !isBreakPeriod({ name: nameInput.value })) {
         nameInput.value = "Short Break";
@@ -2954,7 +3100,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
   renderNameSuggestions();
 
   // Auto-shift checkbox (automatically enabled when inserting before existing periods)
-  const canShift = !isEdit && periods.length > 0;
+  const canShift = !isEdit && schedule.length > 0;
   const shiftCheck = el("input", {
     type: "checkbox",
     ...(canShift ? { checked: "true" } : {}),
@@ -3043,7 +3189,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
       let shiftedPeriods = [];
       if (canShift && shiftCheck.checked && !weekday.value) {
         const startMins = timeToMinutes(newStart);
-        const periodsToShift = periods.filter((p) => {
+        const periodsToShift = schedule.filter((p) => {
           if (existing && p.id === existing.id) return false;
           return timeToMinutes(p.startTime) >= startMins;
         });
@@ -3064,6 +3210,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
         endTime: newEnd,
         isBreak: breakCheck.checked || isBreakPeriod({ name: nameInput.value }),
         weekday: weekday.value,
+        curriculumStage,
       };
 
       if (isEdit) {
@@ -3085,7 +3232,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
 }
 
 async function handleDeletePeriod(profile, period, container) {
-  if (!confirm(`Delete "${period.name}" (${period.startTime}–${period.endTime})? Active lessons assigned to this period will be unlinked.`)) return;
+  if (!confirm(`Delete "${period.name}" (${period.startTime}–${period.endTime}) from this bell schedule?`)) return;
   try {
     await deletePeriod(profile.uid, period.id);
     periods = await listPeriods(true);
