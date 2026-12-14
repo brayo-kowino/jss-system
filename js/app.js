@@ -48,14 +48,16 @@ async function bootApp() {
     // Initialize background watcher for visibility change, network reconnect, and periodic checks
     initVersionWatcher();
 
-    const { preloadSplashBasics } = await import("./services/asset-preloader.js");
-    await preloadSplashBasics((percent, text) => {
-      window.__jssUpdateSplashProgress?.(percent, text);
-    });
-
-    const { onAuthChange, refreshCurrentSchool, getCurrentProfile } = await import("./services/auth.service.js");
-    const { initMaintenanceWatchdog, stopMaintenanceWatchdog, applyClientMaintenancePolicy, getMaintenanceState } = await import("./services/maintenance.service.js");
-    const { startRouter, renderRoute, navigate } = await import("./router.js");
+    window.__jssUpdateSplashProgress?.(75, "Preparing interface…");
+    const [
+      { onAuthChange, refreshCurrentSchool, getCurrentProfile },
+      { initMaintenanceWatchdog, stopMaintenanceWatchdog },
+      { startRouter, renderRoute, navigate },
+    ] = await Promise.all([
+      import("./services/auth.service.js"),
+      import("./services/maintenance.service.js"),
+      import("./router.js"),
+    ]);
 
     startRouter();
 
@@ -82,11 +84,7 @@ async function bootApp() {
         window.__jssCancelWatchdog?.();
 
         await renderRoute();
-        if (typeof document !== "undefined" && document.fonts) {
-          try {
-            await document.fonts.ready;
-          } catch {}
-        }
+        // Let CSS load fonts on demand without holding the splash screen.
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();

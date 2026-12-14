@@ -78,6 +78,7 @@ export async function fetchServerVersion({ timeoutMs = 2500 } = {}) {
     }
 
     const data = await res.json();
+    if (data?.buildId) window.dispatchEvent(new Event("version-reachable"));
     return data;
   } catch (err) {
     // Gracefully handle aborts, network errors, and offline modes

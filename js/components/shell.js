@@ -189,6 +189,16 @@ function networkHealthPill() {
 
     iconSlot.replaceChildren();
 
+    if (state.status === "slow" || state.status === "reconnecting") {
+      const slow = state.status === "slow";
+      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
+      iconSlot.append(icon(slow ? "wifi" : "sync", slow ? "" : "icon-spin"));
+      textLabel.textContent = slow ? "Slow connection" : "Reconnecting…";
+      textLabel.style.display = "inline-block";
+      pillEl.title = slow ? "Loading may take longer than usual." : "Checking your connection…";
+      return;
+    }
+
     if (state.status === "offline") {
       pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill topbar__network-pill--offline";
       iconSlot.append(icon("wifi_off"));

@@ -55,8 +55,6 @@ const CORE_PRECACHE_ASSETS = [
   "/assets/learning-journey.png",
   "/assets/learning-journey-192.png",
   "/assets/learning-journey-maskable.png",
-  "/waving-hand.png",
-  "/waving-hand.svg",
   "/fonts/material-symbols-rounded.woff2",
   "/fonts/material-symbols-rounded-v2.woff2",
   "/fonts/manrope-latin.woff2",
@@ -94,9 +92,10 @@ self.addEventListener("install", (event) => {
 
       // Precache essential static assets & fonts so offline cold start has zero missing fonts/icons
       await Promise.allSettled(
-        CORE_PRECACHE_ASSETS.filter((url) => url !== APP_SHELL_URL).map((url) =>
-          staticCache.add(url)
-        )
+        CORE_PRECACHE_ASSETS.filter((url) => url !== APP_SHELL_URL).map(async (url) => {
+          if (url.startsWith("/fonts/") && await staticCache.match(url)) return;
+          await staticCache.add(new Request(url, { priority: "low" }));
+        })
       );
     })()
   );

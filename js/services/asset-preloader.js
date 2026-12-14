@@ -7,6 +7,8 @@
 // icon rendering, charts, and navigation) are instant with zero runtime delay.
 // ============================================================================
 
+import { connectionQuality } from "./connectivity.js";
+
 function timeoutPromise(promise, ms, fallbackValue = null) {
   return Promise.race([
     promise,
@@ -98,22 +100,7 @@ export async function preloadSplashBasics(onProgress) {
   onProgress?.(60, "Loading graphics & branding…");
   await preloadImages();
 
-  if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
-    try {
-      navigator.serviceWorker.controller.postMessage({
-        type: "PRECACHE_ASSETS",
-        urls: [
-          "/assets/logo.png",
-          "/assets/eeskia-hero-image.png",
-          "/waving-hand.png",
-          "/waving-hand.svg",
-          "/site.webmanifest",
-        ],
-      });
-    } catch {
-      // Non-fatal if SW communication is unavailable
-    }
-  }
+  // The service worker already caches essential assets on installation.
 
   onProgress?.(75, "Preparing interface…");
 }
@@ -122,6 +109,9 @@ let privateEnginesWarmed = false;
 
 export function preloadPrivateEngines() {
   if (privateEnginesWarmed) return;
+  const link = navigator.connection;
+  if (!navigator.onLine || link?.saveData || /2g|3g/.test(link?.effectiveType) ||
+      connectionQuality() !== "online") return;
   privateEnginesWarmed = true;
 
   const warmup = async () => {

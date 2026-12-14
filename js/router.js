@@ -286,15 +286,7 @@ export async function renderRoute() {
     // Replace the login form before the first async access check. The
     // destination shell or verification screen replaces this status in #app.
     if (app.querySelector("#login-form")) {
-      const logo = app.querySelector(".login-formside .seal__img");
-      app.innerHTML = `
-        <div class="workspace-loading" role="status">
-          <div class="workspace-loading__card">
-            <span class="workspace-loading__seal"></span>
-            Preparing your workspace…
-          </div>
-        </div>`;
-      if (logo) app.querySelector(".workspace-loading__seal").append(logo);
+      showWorkspaceLoading(app);
     }
 
     // Every account starts life with mustChangePassword: true (set by

@@ -15,6 +15,8 @@
 //                            start or the shell broke)
 // ==========================================================================
 import { el, icon, toast } from "./utils.js";
+import { startConnectivityMonitor } from "./services/connectivity.js";
+export { confirmOnline } from "./services/connectivity.js";
 
 const STORAGE_KEY = "jss_error_log";
 const MAX_STORED_ERRORS = 20;
@@ -399,59 +401,9 @@ export function initErrorHandling() {
 
   window.addEventListener("offline", () => toast("You're offline - some actions may not save until you're back online.", "error", 6000));
   
-  let actualOnlineStatus = true; // assume true initially if no offline event
-  const verifyLoop = async () => {
-    if (!navigator.onLine) return;
-    const ok = await confirmOnline();
-    if (ok) {
-      if (!actualOnlineStatus) {
-        actualOnlineStatus = true;
-        toast("Back online.", "success", 3000);
-        window.dispatchEvent(new Event("actually-online"));
-      }
-      return; // we are online, stop polling
-    }
-    
-    // If we reach here, we are on a network but no actual internet
-    if (actualOnlineStatus) {
-      actualOnlineStatus = false;
-      window.dispatchEvent(new Event("offline"));
-    }
-    setTimeout(verifyLoop, 5000); // poll every 5s until real internet is found
-  };
-  
-  window.addEventListener("online", () => {
-    actualOnlineStatus = false; // reset flag
-    verifyLoop();
-  });
-  
-  // Also verify on initial load if the browser claims we are online
-  if (typeof navigator !== "undefined" && navigator.onLine) {
-    verifyLoop();
-  }
+  startConnectivityMonitor(() => toast("Back online.", "success", 3000));
 }
 
-// ---------------------------------------------------------------------------
-// Single real-connectivity probe: does navigator.onLine === true actually
-// mean we can reach the internet, not just that the network interface is
-// up? verifyLoop() above uses this to poll in the background, but boot-time
-// code that's about to trust navigator.onLine for an important decision
-// (firebase-config.js's initial App Check attach, notably) can also await
-// this directly instead of firing on the unverified flag and finding out
-// three seconds later that it guessed wrong.
-// ---------------------------------------------------------------------------
-export async function confirmOnline() {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return false;
-  try {
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch("/status", { method: "HEAD", cache: "no-store", signal: controller.signal });
-    clearTimeout(id);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 // A crashed render loop can throw the same error repeatedly; avoid spamming
 // full-screen takeovers for the exact same message within a short window.

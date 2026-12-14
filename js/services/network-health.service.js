@@ -10,6 +10,8 @@
 // duration tracking for extended offline nudges (> 30 mins).
 // ==========================================================================
 
+import { connectionQuality } from "./connectivity.js";
+
 export const OFFLINE_NUDGE_AFTER_MS = 30 * 60 * 1000; // 30 minutes
 export const LAST_ONLINE_KEY = "jss_last_online_at";
 export const LAST_SYNCED_KEY = "jss_last_synced_at";
@@ -59,7 +61,8 @@ function notify() {
 }
 
 export function getNetworkHealthState() {
-  return { ...currentState };
+  const quality = connectionQuality();
+  return { ...currentState, status: quality === "online" ? currentState.status : quality };
 }
 
 export function subscribeNetworkHealth(callback) {
@@ -170,7 +173,7 @@ export function initNetworkHealth() {
   const onOnlineEvent = () => markOnline();
   const onOfflineEvent = () => markOffline();
 
-  window.addEventListener("online", onOnlineEvent);
+  window.addEventListener("connection-quality", notify);
   window.addEventListener("actually-online", onOnlineEvent);
   window.addEventListener("offline", onOfflineEvent);
 
