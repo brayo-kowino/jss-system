@@ -49,19 +49,30 @@ async function bootApp() {
     initVersionWatcher();
 
     window.__jssUpdateSplashProgress?.(30, "Loading fonts & icons…");
-    const { preloadFonts, preloadPrivateEngines } = await import("./services/asset-preloader.js");
-    await preloadFonts();
-    window.__jssUpdateSplashProgress?.(75, "Loading Eeskia…");
+    const { loadIcons, preloadFonts, waitForTextFonts, preloadPrivateEngines } = await import("./services/asset-preloader.js");
+    const fontsReady = Promise.all([loadIcons(), preloadFonts()]).then(([loaded]) => {
+      if (loaded) {
+        document.documentElement.removeAttribute("data-icons-pending");
+        window.__jssUpdateSplashProgress?.(75, "Loading Eeskia…");
+      }
+      return loaded;
+    });
     const [
       { onAuthChange, refreshCurrentSchool, getCurrentProfile },
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
       { startRouter, renderRoute, navigate },
+      iconsReady,
     ] = await Promise.all([
       import("./services/auth.service.js"),
       import("./services/maintenance.service.js"),
       import("./router.js"),
+      fontsReady,
     ]);
 
+    if (!iconsReady) {
+      window.__jssIconFailure();
+      return;
+    }
     startRouter();
 
     let firstLoad = true;
@@ -82,16 +93,8 @@ async function bootApp() {
         }
         window.__jssUpdateSplashProgress?.(95, "Rendering view…");
         
-        // The JS app has successfully loaded and is taking over routing/timeouts.
-        // Cancel the global HTML watchdog so it doesn't race with router timeouts on slow networks.
-        window.__jssCancelWatchdog?.();
-
         await renderRoute();
-        if (document.fonts) {
-          try {
-            await document.fonts.ready;
-          } catch {}
-        }
+        if (document.getElementById("splash-screen")) await waitForTextFonts();
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();

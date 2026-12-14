@@ -8,7 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { navigate, getDefaultRoute, routes } from "../js/router.js";
 import { resolvePostLoginDestination } from "../js/services/deep-link.service.js";
-import { el, icon, toast, busyButton, setFavicon } from "../js/utils.js";
+import { el, icon, toast, busyButton } from "../js/utils.js";
 import { openModal } from "../js/components/modal.js";
 import { getSchoolBySlug, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { applyBranding } from "../js/services/branding.service.js";
@@ -26,7 +26,7 @@ const BRAND_POINTS = [
 // auth succeeds) - so branding a returning school's login page is a purely
 // cosmetic problem: look up their public code through the school-code
 // endpoint either from a ?school= link or from what this
-// browser last used, and skin the page before it's ever shown.
+// browser last used, without blocking the sign-in form.
 // ===========================================================================
 
 // Illustrated learner motif for the left brand panel: a seated figure in a
@@ -182,6 +182,7 @@ function storeSlug(slug) {
 function clearStoredSlug() {
   try {
     localStorage.removeItem(LAST_SCHOOL_KEY);
+    localStorage.removeItem(BRAND_CACHE_KEY);
   } catch {
     // Same as above - non-fatal either way.
   }
@@ -191,37 +192,59 @@ function loginUrl(slug) {
   return slug ? `${base}?school=${encodeURIComponent(slug)}#/login` : `${base}#/login`;
 }
 
-// An explicit ?school= link always wins over whatever's remembered on this
-// device, so a freshly shared link never gets overridden by an old code.
-async function resolveSchool() {
-  const urlSlug = new URLSearchParams(location.search).get("school") || "";
-  const candidate = urlSlug || readStoredSlug();
-  if (!candidate) return null;
-  const school = await getSchoolBySlug(candidate);
-  if (!school) {
-    clearStoredSlug();
-    return null;
-  }
+const BRAND_CACHE_KEY = "jss_login_brand";
+const BRAND_MAX_AGE = 24 * 60 * 60 * 1000;
+
+function rememberBrand(school) {
   storeSlug(school.slug);
-  return school;
+  try {
+    const { slug, schoolName, logoUrl, motto, themeColor, secondaryColor } = school;
+    localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({
+      saved: Date.now(), school: { slug, schoolName, logoUrl, motto, themeColor, secondaryColor },
+    }));
+  } catch { /* Storage may be restricted. */ }
+}
+
+function applyLoginBrand(root, school) {
+  const name = school?.schoolName || "Eeskia";
+  const logo = school?.logoUrl || "/assets/logo.png";
+  root.querySelectorAll(".seal__img").forEach(img => {
+    if (img.getAttribute("src") !== logo) img.src = logo;
+  });
+  root.querySelector(".auth-brand__top-name").textContent = name;
+  root.querySelector(".auth-brand__top-tag").textContent = school
+    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School Management System";
+  root.querySelector(".auth-card__header p").textContent = `Sign in to your ${name} account`;
+  root.querySelector("#login-school-picker").textContent = school ? "Switch school" : "Enter school code";
+  root.querySelector(".login-switch-school span").hidden = !school;
+  root.querySelector("#clear-login-school").hidden = !school;
+  applyBranding(school || {});
+  document.title = school?.schoolName ? `${name} ` : DEFAULT_TITLE;
+}
+
+// Only update cosmetic fields. Never replace a form someone is typing into.
+async function refreshLoginBrand(root) {
+  const url = location.href;
+  const code = slugify(new URLSearchParams(location.search).get("school") || readStoredSlug());
+  let cached;
+  try {
+    const entry = JSON.parse(localStorage.getItem(BRAND_CACHE_KEY));
+    if (code && entry?.school?.slug === code && Date.now() - entry.saved < BRAND_MAX_AGE) {
+      cached = entry.school;
+    }
+  } catch { /* Use default branding. */ }
+  applyLoginBrand(root, cached);
+  if (!code) return;
+  const school = await getSchoolBySlug(code);
+  if (!root.isConnected || location.href !== url) return;
+  if (school) rememberBrand(school);
+  else clearStoredSlug();
+  history.replaceState(null, "", loginUrl(school?.slug));
+  applyLoginBrand(root, school);
 }
 
 export async function render() {
-  let school = null;
-  try {
-    school = await resolveSchool();
-    // Keep the link shareable even when the code came from local storage.
-    history.replaceState(null, "", loginUrl(school?.slug));
-  } catch {
-    // Keep the school link and remembered code when branding is temporarily unavailable.
-  }
-
-  const logoSrc = school?.logoUrl || "/assets/logo.png";
-  const brandName = school?.schoolName || "Eeskia";
-  const motto = String(school?.motto || "").trim();
-
-  document.title = school?.schoolName ? `${school.schoolName} ` : DEFAULT_TITLE;
-  setFavicon(logoSrc);
+  const logoSrc = "/assets/logo.png";
 
   const wrap = el("div", { class: "auth-screen login-screen" });
 
@@ -239,8 +262,8 @@ export async function render() {
     el("div", { class: "auth-brand__top" }, [
       el("span", { class: "seal" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
       el("div", {}, [
-        el("div", { class: "auth-brand__top-name" }, brandName),
-        el("div", { class: "auth-brand__top-tag" }, school ? (motto || "Powered by Eeskia") : "School Management System"),
+        el("div", { class: "auth-brand__top-name" }, "Eeskia"),
+        el("div", { class: "auth-brand__top-tag" }, "School Management System"),
       ]),
     ]),
     illustration,
@@ -268,7 +291,7 @@ export async function render() {
     class: "login-text-action",
     "aria-controls": "school-code-form",
     "aria-expanded": "false",
-  }, school ? "Switch school" : "Enter school code");
+  }, "Enter school code");
   const codeInput = el("input", {
     id: "school-code-input", name: "school-code", type: "text", placeholder: "e.g. greenhill-jss",
     autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": "school-code-error",
@@ -283,7 +306,7 @@ export async function render() {
       el("button", { type: "button", id: "school-code-cancel", class: "btn btn--ghost btn--sm" }, "Cancel"),
       el("button", { type: "submit", class: "btn btn--primary btn--sm" }, "Use this school"),
     ]),
-    school ? el("a", { href: loginUrl(null), id: "clear-login-school", class: "login-text-action" }, "Continue without a school code") : null,
+    el("a", { href: loginUrl(null), id: "clear-login-school", hidden: "", class: "login-text-action" }, "Continue without a school code"),
   ]);
 
   const offlineBanner = el("div", {
@@ -325,7 +348,7 @@ export async function render() {
       el("header", { class: "auth-card__header" }, [
         el("div", { class: "seal seal--lg" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
         el("h1", { id: "login-title" }, "Hi, welcome back"),
-        el("p", { class: "text-muted" }, school?.schoolName ? `Sign in to your ${brandName} account` : "Sign in to your Eeskia account"),
+        el("p", { class: "text-muted" }, "Sign in to your Eeskia account"),
       ]),
       offlineBanner, form,
       el("div", { class: "login-help" }, [
@@ -335,7 +358,7 @@ export async function render() {
         ]),
       ]),
       el("div", { class: "login-switch-school" }, [
-        school ? el("span", {}, "Not your school?") : null,
+        el("span", { hidden: "" }, "Not your school?"),
         schoolAction,
       ]),
       codeForm,
@@ -355,10 +378,7 @@ export async function render() {
     passwordToggle.setAttribute("aria-label", showing ? "Show password" : "Hide password");
   });
 
-  // Re-theme sidebar/button colors to the resolved school's brand, same
-  // helper the authenticated shell uses. A no-op (falls back to defaults)
-  // when no school was resolved.
-  applyBranding(school);
+  // Branding refresh starts in init after the router mounts this view.
 
   wrap.append(formside, brand);
   return wrap;
@@ -529,6 +549,9 @@ function initEyes() {
 }
 
 export function init() {
+  refreshLoginBrand(document.querySelector(".login-screen")).catch(() => {
+    // Preserve the school link and cached branding during timeouts or throttling.
+  });
   const eyes = initEyes();
   initRotator();
 
@@ -667,7 +690,7 @@ export function init() {
         codeErrorEl.textContent = "That code wasn't recognized - check with your school administrator.";
         return;
       }
-      storeSlug(school.slug);
+      rememberBrand(school);
       // Reload to apply the new school name, favicon, and palette together.
       location.href = loginUrl(school.slug);
     } catch (err) {

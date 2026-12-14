@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-icons-pending>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -44,6 +44,7 @@
   })();
 </script>
 
+<link rel="preload" href="/fonts/material-symbols-rounded.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="manifest" href="/site.webmanifest" />
 <link rel="stylesheet" href="../css/variables.css" />
 <link rel="stylesheet" href="../css/base.css" />
@@ -175,7 +176,10 @@
 
   window.__jssBootPing = armTimer;
   window.__jssBootOk = bootReady;
-  window.__jssCancelWatchdog = settle;
+  window.__jssIconFailure = function () {
+    showBootFallback("The icons couldn't load. Check your connection and reload the page.");
+    settle();
+  };
   armTimer(90000);
 
   window.addEventListener("error", function (e) {

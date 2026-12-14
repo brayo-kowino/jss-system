@@ -23,6 +23,9 @@
   src: url(/fonts/material-symbols-rounded.woff2) format('woff2'), url(../public/fonts/material-symbols-rounded.woff2) format('woff2');
 }
 
+/* Early error messages can appear before startup has verified the face. */
+html[data-icons-pending] .material-symbols-rounded { visibility: hidden !important; }
+
 .material-symbols-rounded {
   font-family: 'Material Symbols Rounded';
   font-weight: normal;

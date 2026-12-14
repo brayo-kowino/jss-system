@@ -10,10 +10,26 @@
 import { connectionQuality } from "./connectivity.js";
 
 function timeoutPromise(promise, ms, fallbackValue = null) {
+  let timer;
   return Promise.race([
     promise,
-    new Promise((resolve) => setTimeout(() => resolve(fallbackValue), ms)),
-  ]);
+    new Promise((resolve) => { timer = setTimeout(() => resolve(fallbackValue), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function waitForTextFonts() {
+  if (document.fonts) await timeoutPromise(document.fonts.ready, 1500).catch(() => {});
+}
+
+// FontFaceSet.ready also resolves after failed downloads. Require an actual
+// loaded face so a fallback text font never paints Material ligature names.
+export async function loadIcons() {
+  try {
+    const faces = await document.fonts.load('24px "Material Symbols Rounded"', "visibility dashboard");
+    return faces.some(face => face.status === "loaded");
+  } catch {
+    return false;
+  }
 }
 
 export async function preloadFonts() {
@@ -22,7 +38,6 @@ export async function preloadFonts() {
     // 1. Explicitly load font faces with icon ligature text
     const sampleIcons = "dashboard attendance school notifications group schedule calendar_today payments receipt download print search menu edit delete add check close arrow_back person bar_chart description";
     const fontLoads = [
-      document.fonts.load('24px "Material Symbols Rounded"', sampleIcons),
       document.fonts.load('500 14px "Manrope"'),
       document.fonts.load('600 14px "Manrope"'),
       document.fonts.load('700 16px "Manrope"'),
@@ -30,7 +45,6 @@ export async function preloadFonts() {
       document.fonts.load('700 18px "Lora"'),
     ];
     await timeoutPromise(Promise.allSettled(fontLoads), 5000);
-    await timeoutPromise(document.fonts.ready, 4000);
 
     // 2. Offscreen rendering warm-up to force browser text rasterizer to compile ligatures into GPU cache
     const testWrap = document.createElement("div");
@@ -94,7 +108,7 @@ async function preloadCoreServices() {
 export async function preloadSplashBasics(onProgress) {
   // Step 1: Preload fonts & icon glyphs (avoids icon flashing and raw text names)
   onProgress?.(30, "Loading fonts & icons…");
-  await preloadFonts();
+  await Promise.all([loadIcons(), preloadFonts()]);
 
   // Step 2: Preload core images & logos
   onProgress?.(60, "Loading graphics & branding…");

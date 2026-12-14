@@ -45,6 +45,38 @@ afterEach(() => {
 });
 
 describe("Login screen", () => {
+  it("shows cached branding during a slow refresh and keeps the same sign-in form", async () => {
+    mocks.school.mockResolvedValueOnce({ slug: "ees-sample", schoolName: "Sample Academy" });
+    await mount("?school=ees-sample");
+    document.body.replaceChildren();
+    let finish;
+    mocks.school.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await mount();
+    expect(select(".auth-brand__top-name").textContent).toBe("Sample Academy");
+    const password = select("#password");
+    password.value = "test-value";
+    finish({ slug: "ees-sample", schoolName: "Updated Academy" });
+    await vi.waitFor(() => expect(select(".auth-brand__top-name").textContent).toBe("Updated Academy"));
+    expect(select("#password")).toBe(password);
+    expect(password.value).toBe("test-value");
+  });
+
+  it("does not show another school's cached brand or apply a late response after navigation", async () => {
+    mocks.school.mockResolvedValueOnce({ slug: "ees-first", schoolName: "First Academy" });
+    await mount("?school=ees-first");
+    document.body.replaceChildren();
+    let finish;
+    mocks.school.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await mount("?school=ees-other");
+    expect(select(".auth-brand__top-name").textContent).toBe("Eeskia");
+    expect(select("#login-form button[type=submit]").disabled).toBe(false);
+    history.replaceState(null, "", "/app/#/dashboard");
+    finish({ slug: "ees-other", schoolName: "Other Academy" });
+    await Promise.resolve();
+    expect(location.hash).toBe("#/dashboard");
+    expect(localStorage.getItem("jss_school_slug")).toBe("ees-first");
+  });
+
   it("restores the school panel and centered welcome while keeping sign-in first", async () => {
     mocks.school.mockResolvedValueOnce({ slug: "ees-example", schoolName: "Example Academy", motto: "Learn with purpose", logoUrl: "/example.png" });
     await mount("?school=ees-example");
