@@ -554,7 +554,7 @@ export function init() {
     const password = passwordInput.value;
     const btn = form.querySelector("button[type=submit]");
     if (btn.disabled) return;
-    const restore = busyButton(btn, "Signing in…");
+    const restore = busyButton(btn, "Signing you in…");
     try {
       await setPersistence(auth, rememberCheckbox.checked ? browserLocalPersistence : browserSessionPersistence);
       const result = await login(email, password);

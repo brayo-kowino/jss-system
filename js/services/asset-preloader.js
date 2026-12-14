@@ -16,7 +16,7 @@ function timeoutPromise(promise, ms, fallbackValue = null) {
   ]);
 }
 
-async function preloadFonts() {
+export async function preloadFonts() {
   if (typeof document === "undefined" || !document.fonts) return;
   try {
     // 1. Explicitly load font faces with icon ligature text
@@ -102,7 +102,7 @@ export async function preloadSplashBasics(onProgress) {
 
   // The service worker already caches essential assets on installation.
 
-  onProgress?.(75, "Preparing interface…");
+  onProgress?.(75, "Loading Eeskia…");
 }
 
 let privateEnginesWarmed = false;

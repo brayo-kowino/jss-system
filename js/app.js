@@ -48,7 +48,10 @@ async function bootApp() {
     // Initialize background watcher for visibility change, network reconnect, and periodic checks
     initVersionWatcher();
 
-    window.__jssUpdateSplashProgress?.(75, "Preparing interface…");
+    window.__jssUpdateSplashProgress?.(30, "Loading fonts & icons…");
+    const { preloadFonts, preloadPrivateEngines } = await import("./services/asset-preloader.js");
+    await preloadFonts();
+    window.__jssUpdateSplashProgress?.(75, "Loading Eeskia…");
     const [
       { onAuthChange, refreshCurrentSchool, getCurrentProfile },
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
@@ -84,17 +87,17 @@ async function bootApp() {
         window.__jssCancelWatchdog?.();
 
         await renderRoute();
-        // Let CSS load fonts on demand without holding the splash screen.
+        if (document.fonts) {
+          try {
+            await document.fonts.ready;
+          } catch {}
+        }
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();
 
         // Tier 2: Only authenticated profiles trigger private engine warming in the background
-        if (profile) {
-          import("./services/asset-preloader.js")
-            .then((m) => m.preloadPrivateEngines?.())
-            .catch(() => {});
-        }
+        if (profile) preloadPrivateEngines();
       } catch (err) {
         showFatalError(err, { where: "app.onAuthChange" });
       }

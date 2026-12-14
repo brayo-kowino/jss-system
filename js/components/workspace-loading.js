@@ -9,7 +9,7 @@ function builder(right) {
       <circle cx="45" cy="198" r="10" fill="url(#ws-gold)"/>
       <rect x="56" y="157" width="62" height="47" rx="18" fill="url(#ws-metal)"/>
       <rect x="67" y="171" width="41" height="24" rx="9" fill="#164776"/>
-      <path d="M76 179l11-4 12 4-12 5zm4 4v5q7 4 15 0v-5l-8 3z" fill="#ffcf51"/>
+      <path d="M76 179l11-4 12 4-12 5zm4 4v5q7 4 15 0v-5l-8 3z" fill="var(--color-gold-soft)"/>
       <g class="ws-head">
         <rect x="41" y="105" width="91" height="60" rx="26" fill="url(#ws-metal)"/>
         <rect x="53" y="118" width="73" height="39" rx="18" fill="#082449"/>
@@ -21,7 +21,7 @@ function builder(right) {
         <rect x="36" y="124" width="13" height="23" rx="6" fill="#539bda"/>
         <path d="M44 109a43 37 0 0 1 86 0z" fill="url(#ws-gold)"/>
         <path d="M57 98q4-11 14-14" stroke="#fff2a3" stroke-width="5" stroke-linecap="round" fill="none"/>
-        <rect x="80" y="68" width="15" height="37" rx="6" fill="#ffdd60"/>
+        <rect x="80" y="68" width="15" height="37" rx="6" fill="var(--color-gold-soft)"/>
         <rect x="38" y="103" width="101" height="11" rx="5" fill="url(#ws-gold)"/>
       </g>
       <g class="${right ? "ws-tool" : "ws-plug"}">
@@ -49,29 +49,29 @@ export function showWorkspaceLoading(app) {
               <stop stop-color="white"/><stop offset=".6" stop-color="#e2f4ff"/><stop offset="1" stop-color="#8fb8de"/>
             </linearGradient>
             <linearGradient id="ws-gold" x2="0" y2="1">
-              <stop stop-color="#fff493"/><stop offset=".5" stop-color="#ffc532"/><stop offset="1" stop-color="#f59819"/>
+              <stop stop-color="var(--color-gold-soft)"/><stop offset=".5" stop-color="color-mix(in srgb, var(--color-gold) 65%, #ffda37)"/><stop offset="1" stop-color="var(--color-gold)"/>
             </linearGradient>
           </defs>
-          <path d="M14 224h492M86 236h70m180 0h47" stroke="#6ccfff" opacity=".35"/>
-          <path d="M122 63V23h41m194 0h41v40M21 147h18m442 0h18" stroke="#7edfff" stroke-dasharray="4 5" opacity=".55"/>
+          <path d="M14 224h492M86 236h70m180 0h47" stroke="var(--color-primary-700)" opacity=".35"/>
+          <path d="M122 63V23h41m194 0h41v40M21 147h18m442 0h18" stroke="var(--color-gold)" stroke-dasharray="4 5" opacity=".55"/>
           <path d="M239 186l-8 30h58l-8-30" fill="#8fb9e1"/>
           <rect x="211" y="214" width="98" height="9" rx="4" fill="url(#ws-metal)"/>
           <rect x="142" y="35" width="236" height="164" rx="16" fill="url(#ws-metal)" stroke="#f2fbff" stroke-width="2"/>
-          <rect x="150" y="43" width="220" height="143" rx="10" fill="#103765"/>
-          <circle cx="165" cy="57" r="3" fill="#ffbe3e"/>
+          <rect x="150" y="43" width="220" height="143" rx="10" fill="var(--color-sidebar-bg)"/>
+          <circle cx="165" cy="57" r="3" fill="var(--color-gold)"/>
           <circle cx="176" cy="57" r="3" fill="#6ce6fd"/>
           <circle cx="187" cy="57" r="3" fill="#86a6d7"/>
           <path d="M246 57h28" stroke="#6696bf" stroke-width="4" stroke-linecap="round"/>
           <g class="ws-panel">
             <rect x="162" y="72" width="104" height="66" rx="8" fill="#eaf7ff"/>
             <path d="M177 87h27" stroke="#8baed3" stroke-width="5" stroke-linecap="round"/>
-            ${[15, 25, 19, 36, 30].map((h,i) => `<rect class="ws-bar" x="${176+i*16}" y="${127-h}" width="10" height="${h}" rx="3" fill="${i===3 ? "#ffb61e":"#3699ed"}"/>`).join("")}
+            ${[15, 25, 19, 36, 30].map((h,i) => `<rect class="ws-bar" x="${176+i*16}" y="${127-h}" width="10" height="${h}" rx="3" fill="${i===3 ? "var(--color-gold)":"var(--color-primary-600)"}"/>`).join("")}
           </g>
           <g class="ws-panel ws-second">
             <rect x="275" y="72" width="82" height="66" rx="8" fill="#eaf7ff"/>
             <circle cx="316" cy="105" r="19" stroke="#55cbe9" stroke-width="10"/>
-            <circle cx="316" cy="105" r="19" stroke="#2478dc" stroke-width="10" stroke-dasharray="56 120"/>
-            <path d="M316 86a19 19 0 0 1 19 19" stroke="#ffbf37" stroke-width="10"/>
+            <circle cx="316" cy="105" r="19" stroke="var(--color-primary-700)" stroke-width="10" stroke-dasharray="56 120"/>
+            <path d="M316 86a19 19 0 0 1 19 19" stroke="var(--color-gold)" stroke-width="10"/>
           </g>
           <path d="M164 165h39l12-12h36l12 12h90" stroke="#377cb6" stroke-width="4"/>
           <path class="ws-current" d="M164 165h39l12-12h36l12 12h90" stroke="#70f4ff" stroke-width="4" stroke-dasharray="12 24"/>
@@ -79,8 +79,8 @@ export function showWorkspaceLoading(app) {
             <circle class="ws-contact" cx="${x}" cy="165" r="6" fill="#71ffec"/>`).join("")}
           ${builder(false)}
           ${builder(true)}
-          <path class="ws-sparks" d="M353 117l-10-6m18 0-2-10m10 10 5-8" stroke="#ffdc5f" stroke-width="4" stroke-linecap="round"/>
-          ${[[49,56],[251,13],[481,84],[323,218],[25,115]].map(([x,y],i) => `<path class="ws-star" transform="translate(${x} ${y}) scale(${i%2 ? .6 : 1})" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10" fill="${i%2 ? "#98ebff" : "#ffe076"}"/>`).join("")}
+          <path class="ws-sparks" d="M353 117l-10-6m18 0-2-10m10 10 5-8" stroke="var(--color-gold)" stroke-width="4" stroke-linecap="round"/>
+          ${[[49,56],[251,13],[481,84],[323,218],[25,115]].map(([x,y],i) => `<path class="ws-star" transform="translate(${x} ${y}) scale(${i%2 ? .6 : 1})" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10" fill="${i%2 ? "var(--color-primary-600)" : "var(--color-gold)"}"/>`).join("")}
         </svg>
         <span class="ws-brand" aria-hidden="true"></span>
       </div>
