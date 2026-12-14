@@ -843,7 +843,7 @@ function openNewsletterForm(profile, existing = null) {
 
   body.append(el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon(isEdit ? "save" : "add"), isEdit ? "Save changes" : "Save as draft"]));
 
-  const close = openModal(isEdit ? `Edit: ${existing.title}` : "New Newsletter", body);
+  const close = openModal({ title: isEdit ? `Edit: ${existing.title}` : "New newsletter", body, symbol: "article", extraClass: "modal--instructions" });
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();

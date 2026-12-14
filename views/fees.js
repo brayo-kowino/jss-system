@@ -15,7 +15,7 @@ import {
   formatKES,
 } from "../js/services/fee.service.js";
 import { downloadElementAsPdf, downloadPdfsAsZip, prewarmPdfLibs } from "../js/services/pdf.util.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { datePickerInput } from "../js/components/datepicker.js";
 import { el, icon, toast, formatDate, skeleton, busyButton, attachSearchClear, attachCurrencyInput, makeCopyable, renderEmptyState } from "../js/utils.js";
 import { trackForm } from "../js/services/unsaved-changes.service.js";
@@ -297,7 +297,7 @@ function openStructureModal(profile, existing, structuresContainer) {
 }
 
 async function handleDeleteStructure(profile, structure, container) {
-  if (!confirm(`Delete the ${structure.grade} · ${structure.term} ${structure.academicYear} fee structure?`)) return;
+  if (!await confirmAction({ title: "Delete fee structure?", message: `Delete the ${structure.grade} · ${structure.term} ${structure.academicYear} fee structure?`, label: "Delete structure", danger: true })) return;
   try {
     await deleteFeeStructure(profile.uid, structure.id);
     structures = await listFeeStructures();
@@ -807,7 +807,7 @@ function openPaymentModal(profile, rowData, balancesContainer, paymentsMount, re
         el("span", { class: "text-muted text-xs", style: "display:block;" }, "Outstanding Balance"),
         el("span", {
           class: `badge badge--${(balance || 0) > 0 ? "danger" : "success"}`,
-          style: "font-weight:700; font-family:var(--font-mono, monospace);",
+          style: "font-weight:700; font-size:var(--fs-md); font-variant-numeric:tabular-nums;",
         }, formatKES(balance)),
       ]),
       el("button", {
@@ -881,7 +881,7 @@ function openPaymentModal(profile, rowData, balancesContainer, paymentsMount, re
   );
 
   const paymentModalTitle = `Record Payment: ${student.fullName}`;
-  const close = openModal(paymentModalTitle, body);
+  const close = openModal({ title: "Record payment", body, symbol: "payments", extraClass: "modal--columns" });
   trackForm(body, { name: paymentModalTitle });
 
   body.addEventListener("submit", async (e) => {

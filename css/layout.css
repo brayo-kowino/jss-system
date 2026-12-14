@@ -521,8 +521,8 @@
   color: var(--color-ink);
 }
 #login-school-picker .icon { font-size: 18px; }
-html:has(.school-dialog[open]) { overflow: hidden; }
-.school-dialog {
+html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
+.school-dialog, .support-dialog {
   --sheet-offset: 10px;
   position: fixed;
   inset: 0;
@@ -540,7 +540,7 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   box-shadow: var(--shadow-lg);
   text-align: center;
 }
-.school-dialog::backdrop { background: rgb(4 22 46 / 50%); backdrop-filter: blur(5px); }
+.school-dialog::backdrop, .support-dialog::backdrop { background: rgb(4 22 46 / 50%); backdrop-filter: blur(5px); }
 .school-dialog__body { padding: var(--sp-6); }
 .school-dialog__close {
   position: absolute;
@@ -580,12 +580,77 @@ html:has(.school-dialog[open]) { overflow: hidden; }
 .school-dialog .school-dialog__help { margin-top: var(--sp-4); font-size: var(--fs-xs); }
 #school-result p { font-weight: 600; font-size: var(--fs-base); overflow-wrap: anywhere; }
 #clear-login-school { margin-top: var(--sp-2); }
+.support-dialog {
+  --gutter: var(--sp-5);
+  width: min(640px, 94vw);
+  text-align: left;
+  overflow: hidden;
+}
+.support-dialog[open], .support-dialog__form { display: flex; flex-direction: column; min-height: 0; }
+.support-dialog__header, .support-dialog__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 14px var(--gutter);
+}
+.support-dialog__header { border-bottom: 1px solid var(--color-line); }
+.support-dialog__header h2 { margin: 0; font: 700 var(--fs-lg)/1.2 var(--font-display); color: var(--color-primary-900); }
+.support-dialog__header .modal__close { margin-left: auto; }
+.support-dialog__badge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--color-cream);
+  border: 1px solid var(--color-gold);
+  color: var(--color-primary-700);
+}
+.support-dialog__body {
+  display: grid;
+  gap: 14px;
+  padding: var(--sp-4) var(--gutter);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: var(--fs-sm);
+}
+.support-dialog__body p { margin: 0; color: var(--color-ink-soft); line-height: 1.45; }
+.support-dialog__hotline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: 10px var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-cream);
+  color: var(--color-primary-900);
+  font-weight: 600;
+}
+.support-dialog__hotline strong { margin-left: auto; color: var(--color-primary-700); }
+.support-dialog__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px var(--sp-4); }
+.support-dialog .field { margin: 0; min-width: 0; }
+.support-dialog .field input, .support-dialog .field textarea { font-size: var(--fs-sm); }
+.support-dialog__details { grid-column: 1 / -1; }
+.support-dialog__details textarea { resize: vertical; min-height: 64px; }
+.support-dialog__details small { color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.support-dialog__footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--color-line); }
+.support-dialog__footer .btn { min-height: 44px; }
+.support-dialog__footer .field-error { flex-basis: 100%; margin: 0; }
+.support-dialog__footer .field-error:empty { display: none; }
+@media (max-width: 600px) {
+  .support-dialog { --gutter: var(--sp-4); }
+  .support-dialog__header h2 { font-size: var(--fs-md); }
+  .support-dialog__fields { grid-template-columns: minmax(0, 1fr); }
+  .support-dialog .field input, .support-dialog .field textarea { font-size: 16px; }
+  .support-dialog__footer { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+}
 @media (max-width: 540px) {
-  .school-dialog { --sheet-offset: 100%; width: 100%; margin: auto 0 0; border-radius: 20px 20px 0 0; }
+  .school-dialog, .support-dialog { --sheet-offset: 100%; width: 100%; margin: auto 0 0; border-radius: 20px 20px 0 0; }
   .school-dialog__body { padding: 28px 20px calc(20px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .school-dialog[open] { animation: school-arrive .22s ease-out; }
+  .school-dialog[open], .support-dialog[open] { animation: school-arrive .22s ease-out; }
 }
 @keyframes school-arrive { from { opacity: 0; transform: translateY(var(--sheet-offset)); } }
 
@@ -1618,13 +1683,13 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: 32px;
+  padding: clamp(16px, 4vw, 32px);
   text-align: center;
-  background: var(--bg, #f7f8fa);
+  background: radial-gradient(circle at 50% 35%, var(--color-primary-100), var(--color-cream) 68%);
 }
 .approval-wait__icon {
   font-size: 64px;
-  color: var(--primary, #14538a);
+  color: var(--color-primary-700);
   margin-bottom: 16px;
   animation: approval-pulse 2s ease-in-out infinite;
 }
@@ -1636,18 +1701,18 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   font-size: 22px;
   font-weight: 700;
   margin-bottom: 8px;
-  color: var(--text, #1a1a2e);
+  color: var(--color-ink);
 }
 .approval-wait__sub {
-  color: var(--text-muted, #6b7280);
+  color: var(--color-ink-soft);
   margin-bottom: 24px;
   max-width: 420px;
   line-height: 1.6;
 }
 .approval-wait__device-card {
-  background: #fff;
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: var(--radius-lg, 12px);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 20px;
   padding: 20px 28px;
   text-align: left;
   max-width: 380px;
@@ -1661,21 +1726,21 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   gap: 10px;
   padding: 6px 0;
   font-size: 14px;
-  color: var(--text, #1a1a2e);
+  color: var(--color-ink);
 }
 .approval-wait__device-row .icon {
-  color: var(--primary, #14538a);
+  color: var(--color-primary-700);
   font-size: 18px;
 }
 .approval-wait__device-label {
-  color: var(--text-muted, #6b7280);
+  color: var(--color-ink-soft);
   min-width: 80px;
 }
 .approval-wait__spinner {
   margin-top: 8px;
 }
 .approval-wait__denied {
-  color: var(--danger, #dc2626);
+  color: var(--color-red);
   font-weight: 600;
 }
 .approval-wait__cancel {
@@ -1689,22 +1754,30 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: 32px;
+  padding: clamp(16px, 4vw, 32px);
   text-align: center;
-  background: var(--bg, #f7f8fa);
+  background: radial-gradient(circle at 50% 35%, var(--color-primary-100), var(--color-cream) 68%);
 }
 .twofa-gate__card {
-  background: #fff;
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: var(--radius-lg, 12px);
-  padding: 32px;
-  max-width: 400px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 20px;
+  padding: clamp(16px, 4vw, 32px);
+  max-width: 420px;
   width: 100%;
-  box-shadow: 0 4px 16px rgba(0,0,0,.08);
+  box-shadow: var(--shadow-lg);
 }
-.twofa-gate__icon {
-  font-size: 48px;
-  color: var(--primary, #14538a);
+.twofa-gate .twofa-gate__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  font-size: 30px;
+  border: 1px solid var(--color-gold);
+  border-radius: 50%;
+  background: var(--color-cream);
+  color: var(--color-primary-700);
   margin-bottom: 12px;
 }
 .twofa-gate__title {
@@ -1713,17 +1786,17 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   margin-bottom: 6px;
 }
 .twofa-gate__sub {
-  color: var(--text-muted, #6b7280);
+  color: var(--color-ink-soft);
   margin-bottom: 20px;
   font-size: 14px;
 }
 .twofa-gate__input {
   width: 100%;
   text-align: center;
-  font-size: 28px;
-  letter-spacing: 8px;
+  font-size: clamp(20px, 5vw, 26px);
+  letter-spacing: clamp(3px, 1vw, 7px);
   padding: 12px;
-  border: 2px solid var(--border, #e5e7eb);
+  border: 2px solid var(--color-line);
   border-radius: var(--radius-md, 8px);
   margin-bottom: 16px;
   font-family: 'Courier New', monospace;
@@ -1731,17 +1804,17 @@ html:has(.school-dialog[open]) { overflow: hidden; }
   transition: border-color .2s;
 }
 .twofa-gate__input:focus {
-  border-color: var(--primary, #14538a);
+  border-color: var(--color-primary-700);
 }
 .twofa-gate__error {
-  color: var(--danger, #dc2626);
+  color: var(--color-red);
   font-size: 13px;
   margin-bottom: 12px;
   min-height: 18px;
 }
 .twofa-gate__backup-link {
   font-size: 13px;
-  color: var(--primary, #14538a);
+  color: var(--color-primary-700);
   cursor: pointer;
   margin-top: 12px;
   display: inline-block;

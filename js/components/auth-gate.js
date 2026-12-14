@@ -41,15 +41,14 @@ export function renderRegistrationErrorGate({ needsSignIn = false } = {}) {
     style: "cursor:default;",
   });
   const modal = el("div", {
-    class: "modal",
+    class: "modal device-gate",
     role: "alertdialog",
     "aria-modal": "true",
     "aria-labelledby": "device-registration-title",
     "aria-describedby": "device-registration-detail",
-    style: "max-width:460px;width:calc(100% - 32px);text-align:center;",
   });
   const iconWrap = el("div", {
-    style: "width:64px;height:64px;margin:0 auto 16px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--color-warning-bg,#fef3c7);color:var(--color-warning,#d97706);",
+    class: "device-gate__badge", "aria-hidden": "true",
   }, [icon("cloud_off", "")]);
 
   const reloadBtn = el("button", { type: "button", class: "btn btn--primary" }, [
@@ -72,8 +71,8 @@ export function renderRegistrationErrorGate({ needsSignIn = false } = {}) {
 
   modal.append(
     iconWrap,
-    el("h2", { id: "device-registration-title", style: "margin:0 0 10px;font-size:20px;" }, needsSignIn ? "Sign in again" : "Device verification unavailable"),
-    el("p", { id: "device-registration-detail", style: "margin:0 0 8px;color:var(--color-text-muted,#64748b);line-height:1.6;" },
+    el("h2", { id: "device-registration-title" }, needsSignIn ? "Sign in again" : "Device verification unavailable"),
+    el("p", { id: "device-registration-detail" },
       needsSignIn
         ? "Your current sign-in could not be verified. Sign out to clear this browser’s session and return to login."
         : "We couldn’t verify this device right now. Reload to try again, or sign out and return to login."
@@ -99,16 +98,16 @@ export function renderDeviceLimitGate(gate) {
     style: "cursor:default;",
   });
   const modal = el("div", {
-    class: "modal",
-    style: "max-width:460px;width:calc(100% - 32px);text-align:center;",
+    class: "modal device-gate", role: "alertdialog", "aria-modal": "true",
+    "aria-labelledby": "device-limit-title", "aria-describedby": "device-limit-description",
   });
   const iconWrap = el("div", {
-    style: "width:64px;height:64px;margin:0 auto 16px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--color-danger-bg,#fee2e2);color:var(--color-danger,#dc2626);",
+    class: "device-gate__badge", "aria-hidden": "true",
   }, [icon("devices", "")]);
   modal.append(
-    el("h2", { style: "margin:0 0 10px;font-size:20px;" }, "Trusted Device Limit Reached"),
     iconWrap,
-    el("p", { style: "margin:0;color:var(--color-text-muted,#64748b);line-height:1.6;" },
+    el("h2", { id: "device-limit-title" }, "Trusted device limit reached"),
+    el("p", { id: "device-limit-description" },
       `This account has reached its limit of ${gate.limit || 5} trusted devices. Contact your administrator to review or remove a registered device.`
     ),
   );
@@ -236,7 +235,7 @@ export function renderTwoFactorGate(gate, onDone) {
   const card = el("div", { class: "twofa-gate__card" });
 
   const codeInput = el("input", {
-    class: "twofa-gate__input",
+    class: "twofa-gate__input", "aria-label": "Verification code", "aria-describedby": "verification-help",
     type: "text",
     maxlength: "6",
     placeholder: "000000",
@@ -244,14 +243,16 @@ export function renderTwoFactorGate(gate, onDone) {
     inputmode: "numeric",
     pattern: "[0-9]*",
   });
-  const errorEl = el("div", { class: "twofa-gate__error" });
+  const errorEl = el("div", { class: "twofa-gate__error", role: "alert" });
+  const instructions = el("p", { class: "twofa-gate__sub", id: "verification-help" });
+  let backup = false;
   const submitBtn = el("button", { class: "btn btn--primary btn--block" }, "Verify");
   const backupLink = el("a", { href: "#", class: "twofa-gate__backup-link" }, "Use a backup code instead");
 
   card.append(
     el("span", { class: "material-symbols-rounded twofa-gate__icon" }, "lock"),
-    el("h2", { class: "twofa-gate__title" }, "Two-Factor Authentication"),
-    el("p", { class: "twofa-gate__sub" }, "Enter the 6-digit code from your authenticator app."),
+    el("h2", { class: "twofa-gate__title" }, "Verify your sign-in"),
+    instructions,
     codeInput,
     errorEl,
     submitBtn,
@@ -265,6 +266,10 @@ export function renderTwoFactorGate(gate, onDone) {
   setTimeout(() => codeInput.focus(), 100);
 
   codeInput.addEventListener("input", () => {
+    if (backup) {
+      codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return;
+    }
     codeInput.value = codeInput.value.replace(/[^0-9]/g, "");
     if (codeInput.value.length === 6) {
       submitBtn.click();
@@ -274,8 +279,8 @@ export function renderTwoFactorGate(gate, onDone) {
   submitBtn.addEventListener("click", async () => {
     errorEl.textContent = "";
     const code = codeInput.value.trim();
-    if (code.length < 6) {
-      errorEl.textContent = "Enter the full 6-digit code.";
+    if (code.length !== (backup ? 8 : 6)) {
+      errorEl.textContent = backup ? "Enter the full 8-character backup code." : "Enter the full 6-digit code.";
       return;
     }
     const restore = busyButton(submitBtn, "Verifying…");
@@ -303,24 +308,22 @@ export function renderTwoFactorGate(gate, onDone) {
     await signOutWithFeedback();
   });
 
+  function updateMode() {
+    instructions.textContent = backup ? "Enter one of your 8-character backup codes." : "Enter the 6-digit code from your authenticator app.";
+    backupLink.textContent = backup ? "Use an authenticator code" : "Use a backup code instead";
+    codeInput.maxLength = backup ? 8 : 6;
+    codeInput.placeholder = backup ? "ABCD2345" : "000000";
+    codeInput.inputMode = backup ? "text" : "numeric";
+    codeInput.pattern = backup ? "[A-Za-z0-9]{8}" : "[0-9]{6}";
+    codeInput.value = "";
+    errorEl.textContent = "";
+  }
+  updateMode();
   backupLink.addEventListener("click", (e) => {
     e.preventDefault();
-    codeInput.setAttribute("maxlength", "8");
-    codeInput.setAttribute("placeholder", "ABCD1234");
-    codeInput.setAttribute("inputmode", "text");
-    codeInput.removeAttribute("pattern");
-    codeInput.value = "";
+    if (submitBtn.disabled) return;
+    backup = !backup;
+    updateMode();
     codeInput.focus();
-    backupLink.textContent = "Enter authenticator code";
-    backupLink.addEventListener("click", (e2) => {
-      e2.preventDefault();
-      codeInput.setAttribute("maxlength", "6");
-      codeInput.setAttribute("placeholder", "000000");
-      codeInput.setAttribute("inputmode", "numeric");
-      codeInput.setAttribute("pattern", "[0-9]*");
-      codeInput.value = "";
-      codeInput.focus();
-      backupLink.textContent = "Use a backup code instead";
-    }, { once: true });
   });
 }

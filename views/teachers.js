@@ -2,7 +2,7 @@ import { listTeachers, createTeacher, updateTeacher, setTeacherStatus } from "..
 import { listSubjects, listClasses, seedDefaultsIfEmpty } from "../js/services/academic.service.js";
 import { subjectsForGrade } from "../js/services/curriculum.js";
 import { createUserAccount, listSchoolUsers, setUserStatus, ROLES } from "../js/services/auth.service.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton, attachSearchClear, createPasswordField, makeCopyable, renderEmptyState } from "../js/utils.js";
 import { trackForm } from "../js/services/unsaved-changes.service.js";
 
@@ -376,7 +376,7 @@ function openCreateLoginModal(profile, presetTeacher = null) {
   body.append(el("button", { type: "submit", class: "btn btn--primary btn--block", style: "margin-top:8px;" }, [icon("person_add"), "Create Login"]));
 
   const modalTitle = presetTeacher ? `Create Login: ${presetTeacher.fullName}` : "Create Staff Login";
-  const close = openModal(modalTitle, body);
+  const close = openModal({ title: modalTitle, body, symbol: "person_add", extraClass: "modal--instructions" });
   trackForm(body, { name: modalTitle });
 
   // state for the dynamic middle section of the form
@@ -393,7 +393,7 @@ function openCreateLoginModal(profile, presetTeacher = null) {
     const roleSelect = el("select", { id: "cl-role" }, allowedRoles.map((r) => el("option", { value: r, ...(r === selectedRole ? { selected: "true" } : {}) }, roleLabel(r))));
     roleSelect.disabled = !!presetTeacher; // preset already implies class_teacher/subject_teacher
     roleSelect.addEventListener("change", () => { selectedRole = roleSelect.value; drawFields(); });
-    fieldsMount.append(el("div", { class: "field" }, [el("label", {}, "Role"), roleSelect]));
+    fieldsMount.append(el("h4", { class: "modal__section" }, "Staff details"), el("div", { class: "field" }, [el("label", {}, "Role"), roleSelect]));
 
     const isTeaching = TEACHING_ROLES.includes(selectedRole);
 
@@ -472,7 +472,7 @@ function openCreateLoginModal(profile, presetTeacher = null) {
           drawClAssignments();
         }
       }}, "Add");
-      const addRow = el("div", { style: "display:flex; gap:8px; margin-bottom:12px;" }, [ classSelect, subjectSelect, addBtn ]);
+      const addRow = el("div", { class: "modal__assignments", style: "margin-bottom:12px;" }, [classSelect, subjectSelect, addBtn]);
       drawClAssignments();
 
       const tscField = selectedRole === "class_teacher"
@@ -509,7 +509,7 @@ function openCreateLoginModal(profile, presetTeacher = null) {
     // Email is editable unless we're linking an existing teacher record,
     // where it's the login identity and should match what's on file for them.
     const presetLinkedTeacher = presetTeacher || (isTeaching && mode === "link" ? unlinkedTeachers.find((t) => t.id === linkTeacherId) : null);
-    fieldsMount.append(el("div", { class: "field" }, [
+    fieldsMount.append(el("h4", { class: "modal__section" }, "Login details"), el("div", { class: "field" }, [
       el("label", {}, "Email (used to sign in)"),
       el("input", { id: "cl-email", type: "email", value: presetLinkedTeacher?.email || "" }),
     ]));
@@ -633,7 +633,7 @@ function openAssignmentModal(profile, teacher) {
       drawAssignments();
     }
   }}, "Add");
-  const addRow = el("div", { style: "display:flex; gap:8px; margin-bottom:12px;" }, [ classSelect, subjectSelect, addBtn ]);
+  const addRow = el("div", { class: "modal__assignments", style: "margin-bottom:12px;" }, [classSelect, subjectSelect, addBtn]);
   drawAssignments();
 
   body.append(
@@ -932,7 +932,7 @@ function openTeacherActionsModal(profile, teacher) {
       class: "btn btn--ghost btn--block",
       style: "justify-content:flex-start; gap:10px; padding:12px 16px; font-size:var(--fs-sm); color:var(--color-red); border-radius:var(--radius-md); transition:background-color 0.2s ease;",
       onClick: async () => {
-        if (!confirm(`Are you sure you want to permanently delete ${teacher.fullName}'s teaching record? This action cannot be undone.`)) return;
+        if (!await confirmAction({ title: "Delete teaching record?", message: `This permanently deletes ${teacher.fullName}'s teaching record. This action cannot be undone.`, label: "Delete record", danger: true })) return;
         if (close) close();
         try {
           const { deleteTeacher } = await import("../js/services/teacher.service.js");
@@ -1055,25 +1055,27 @@ function openTeacherForm(profile, existing = null) {
     }
   }}, "Add");
 
-  const addRow = el("div", { style: "display:flex; gap:8px; margin-bottom:12px;" }, [ classSelect, subjectSelect, addBtn ]);
+  const addRow = el("div", { class: "modal__assignments", style: "margin-bottom:12px;" }, [classSelect, subjectSelect, addBtn]);
 
   const tscField = field("t-tscNumber", "TSC Number (Optional)", existing?.tscNumber);
 
   drawAssignments();
 
   body.append(
+    el("h4", {}, "Staff details"),
     field("t-fullName", "Full Name", existing?.fullName),
     field("t-teacherNumber", "Teacher Number", existing?.teacherNumber),
     tscField,
     field("t-email", "Email", existing?.email, "email"),
     
-    el("div", { class: "field" }, [
-      el("label", {}, "Teaching Assignments (Class & Subject)"),
+    el("h4", {}, "Teaching assignments"),
+    el("div", { class: "field field--wide" }, [
+      el("label", {}, "Class and subject"),
       addRow,
       assignmentsWrap
     ]),
     
-    el("div", { class: "field" }, [
+    el("div", { class: "field field--wide" }, [
       el("label", {}, "Class they manage (Optional)"),
       el("select", { id: "t-homeroom" }, [
         el("option", { value: "" }, "None"),
@@ -1087,7 +1089,7 @@ function openTeacherForm(profile, existing = null) {
   );
 
   const teacherModalTitle = isEdit ? `Edit Teacher: ${existing.fullName}` : "Add Teacher";
-  const close = openModal(teacherModalTitle, body);
+  const close = openModal({ title: teacherModalTitle, body, symbol: "school", extraClass: "modal--columns" });
   trackForm(body, { name: teacherModalTitle });
 
   body.addEventListener("submit", async (e) => {

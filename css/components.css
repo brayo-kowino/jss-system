@@ -1956,8 +1956,8 @@ tbody tr:hover { background: var(--color-primary-100); }
 }
 
 .signout-modal-card {
-  background: var(--color-white);
-  border-radius: var(--radius-xl, 16px);
+  background: var(--color-surface);
+  border-radius: 20px;
   padding: 36px 32px 32px;
   width: min(90vw, 360px);
   text-align: center;
@@ -1975,8 +1975,9 @@ tbody tr:hover { background: var(--color-primary-100); }
   width: 48px;
   height: 48px;
   border-width: 4px;
-  border-color: rgba(20, 83, 138, 0.15);
-  border-top-color: var(--color-primary-700);
+  border-color: var(--color-primary-100);
+  border-top-color: var(--color-gold);
+  border-right-color: var(--color-primary-700);
   margin-bottom: var(--sp-4);
 }
 
@@ -1995,6 +1996,131 @@ tbody tr:hover { background: var(--color-primary-100); }
   line-height: 1.45;
 }
 
+/* Shared dialogs. Specialized workspaces keep their own scrolling rules. */
+.modal.modal--standard {
+  --dialog-pad: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  max-height: 92dvh;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+}
+.modal--standard .modal__header,
+.modal__footer {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-3);
+  padding: 14px var(--dialog-pad, 16px);
+  margin: 0;
+}
+.modal--standard .modal__header {
+  border-bottom: 1px solid var(--color-line);
+  max-height: 30dvh;
+  overflow: auto;
+}
+.modal--standard .modal__title {
+  flex: 1;
+  font: 700 var(--fs-lg)/1.25 var(--font-display);
+  color: var(--color-primary-900);
+  overflow-wrap: anywhere;
+}
+.modal__badge, .device-gate__badge {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-cream);
+  border: 1px solid var(--color-gold);
+  color: var(--color-primary-700);
+}
+.modal__badge--danger {
+  background: color-mix(in srgb, var(--color-red) 9%, var(--color-surface));
+  color: var(--color-red);
+  border-color: color-mix(in srgb, var(--color-red) 35%, transparent);
+}
+.modal--standard .modal__close { width: 40px; height: 40px; }
+.modal--standard .modal__content, .modal__fields {
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px var(--dialog-pad);
+  scroll-padding: var(--sp-4);
+}
+.modal--standard .modal__editor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.modal__footer {
+  border-top: 1px solid var(--color-line);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.modal__footer > .btn { margin: 0 !important; min-height: 42px; }
+.modal--standard .field:last-child { margin-bottom: 0; }
+.modal--standard > p.modal__content { white-space: pre-line; overflow-wrap: anywhere; }
+.modal--columns { width: min(94vw, 720px); }
+.modal--columns .modal__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  align-items: start;
+  gap: var(--sp-4);
+}
+.modal--columns .modal__fields > * { min-width: 0; margin: 0; }
+.modal--columns .modal__fields > :not(.field),
+.modal--columns .modal__fields > .field--wide { grid-column: 1 / -1; }
+.modal__section { margin: 0 0 var(--sp-3); }
+.modal__assignments select { min-width: 0; }
+.modal__section, .modal--columns .modal__fields > h4 {
+  color: var(--color-primary-700);
+  font: 700 var(--fs-sm)/1.4 var(--font-body);
+  border-left: 3px solid var(--color-gold);
+  padding-left: var(--sp-2);
+}
+.modal--columns .modal__fields > h4:not(:first-child) { margin-top: var(--sp-2); }
+.modal--columns :is(select, input) { max-width: 100%; min-width: 0; }
+.modal__summary, .modal__upload {
+  padding: var(--sp-4);
+  background: var(--color-surface-alt);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-line);
+  margin: 0 0 var(--sp-4);
+  overflow-wrap: anywhere;
+}
+.modal__upload { border: 1px dashed var(--color-primary-600); display: grid; gap: var(--sp-2); }
+.modal__upload input { width: 100%; }
+.modal--profile .profile-tabs { position: sticky; top: -20px; background: var(--color-surface); z-index: 2; }
+.device-gate__badge { width: 60px; height: 60px; margin: 0 auto var(--sp-4); }
+.device-gate__badge .icon { font-size: 28px; }
+.modal.device-gate { width: min(92vw,460px); text-align: center; border-radius: 20px; background: var(--color-surface); }
+.device-gate h2 { font-size: var(--fs-lg); margin: 0 0 var(--sp-2); }
+.device-gate p { color: var(--color-ink-soft); margin: 0; line-height: 1.55; }
+@media (max-width: 640px) {
+  .modal.modal--standard {
+    --dialog-pad: var(--sp-4);
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .modal--standard .modal__title { font-size: var(--fs-md); }
+  .modal--standard .modal__header { gap: var(--sp-2); padding-block: 10px; }
+  .modal--columns .modal__fields { grid-template-columns: minmax(0,1fr); }
+  .modal--standard .field :is(input, textarea, select) { font-size: 16px; }
+  .modal__assignments { display: grid; gap: var(--sp-2); }
+  .modal__assignments select { width: 100%; }
+}
+@media (min-width: 641px) {
+  .modal__assignments { display: flex; gap: var(--sp-2); }
+}
 /* Toast */
 #toast-root {
   position: fixed; bottom: var(--sp-5); right: var(--sp-5);

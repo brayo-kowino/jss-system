@@ -1,4 +1,5 @@
 import { canReadReceipts } from "../js/services/school-permissions.js";
+import { confirmAction } from "../js/components/modal.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { collection, getCountFromServer, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "../js/firebase-config.js";
@@ -242,10 +243,11 @@ export async function render({ profile }) {
       el("button", { 
         class: "btn btn--danger btn--sm",
         onClick: async (e) => {
-          if (!confirm("Are you sure you want to cancel the ownership transfer?")) return;
+          const button = e.currentTarget;
+          if (!await confirmAction({ title: "Cancel ownership transfer?", message: "Withdraw the pending ownership request for this school?", label: "Cancel transfer", cancelLabel: "Keep request", danger: true })) return;
           const { cancelOwnershipTransfer } = await import("../js/services/settings.service.js");
           const { busyButton, toast } = await import("../js/utils.js");
-          const restore = busyButton(e.currentTarget, "Canceling…");
+          const restore = busyButton(button, "Canceling…");
           try {
             await cancelOwnershipTransfer(activeProfile.uid, pt.invitationId);
             toast("Ownership transfer cancelled.", "success");

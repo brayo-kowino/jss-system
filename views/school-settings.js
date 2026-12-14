@@ -12,6 +12,7 @@ import { listRecentApprovals } from "../js/services/login-approval.service.js";
 import { generate2FASetup, enable2FA, disable2FA, is2FAEnabled } from "../js/services/two-factor.service.js";
 import { extractLogoPalette } from "../js/services/logo-palette.js";
 import { openSignaturePadModal } from "../js/components/signature-pad-modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { listClasses, saveCurriculumMode } from "../js/services/academic.service.js";
 import { CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor } from "../js/services/curriculum.js";
 import { internalLink } from "../js/services/deep-link.service.js";
@@ -1373,7 +1374,6 @@ export function init({ profile }) {
         return;
       }
       
-      const { openModal } = await import("../js/components/modal.js");
       const modalBody = el("form", { class: "settings-form-grid" }, [
         el("p", { style: "color: var(--color-ink); margin-bottom: 12px; line-height: 1.5;" }, [
           "You are initiating a transfer of administrative control to ",
@@ -1387,7 +1387,7 @@ export function init({ profile }) {
           el("span", {}, "This will begin a 24-hour cooling-off period. Once 24 hours pass, Platform Support can approve it and you will lose access.")
         ]),
         field("confirm-transfer-text", "Type 'CONFIRM' below to proceed", "", "text", true, null, "CONFIRM"),
-        el("div", { class: "settings-form-actions field--full", style: "justify-content: flex-end;" }, [
+        el("div", { class: "modal__footer" }, [
           el("button", { type: "submit", class: "btn btn--danger" }, [icon("warning"), "Initiate Transfer"])
         ])
       ]);
@@ -1575,8 +1575,9 @@ function buildSecurityPanel(profile) {
         el("button", { 
           class: "btn btn--outline btn--sm",
           onClick: async (e) => {
-            if (!confirm("Cancel this transfer?")) return;
-            const restore = busyButton(e.currentTarget, "Canceling…");
+            const button = e.currentTarget;
+            if (!await confirmAction({ title: "Cancel ownership transfer?", message: "Withdraw the pending ownership request for this school?", label: "Cancel transfer", cancelLabel: "Keep request", danger: true })) return;
+            const restore = busyButton(button, "Canceling…");
             try {
               const { cancelOwnershipTransfer } = await import("../js/services/settings.service.js");
               await cancelOwnershipTransfer(profile.uid, pt.invitationId);
@@ -1632,7 +1633,7 @@ function buildSecurityPanel(profile) {
 
   const resetAllBtn = devicesCard.querySelector("#btn-reset-devices");
   resetAllBtn.addEventListener("click", async () => {
-    if (!confirm("Revoke all trusted devices? You will need to re-verify on your next login.")) return;
+    if (!await confirmAction({ title: "Revoke all trusted devices?", message: "You will need to verify your device again at your next sign-in.", label: "Revoke all", danger: true })) return;
     const restore = busyButton(resetAllBtn, "Revoking…");
     try {
       await resetAllTrustedDevices(profile.uid);
@@ -1676,8 +1677,9 @@ function buildSecurityPanel(profile) {
               title: "Revoke device",
               "aria-label": `Revoke ${d.deviceName || "trusted device"}`,
               onClick: async (event) => {
-                if (!confirm(`Revoke device "${d.deviceName}"?`)) return;
-                const restore = busyButton(event.currentTarget, "Revoking…");
+                const button = event.currentTarget;
+                if (!await confirmAction({ title: "Revoke device?", message: `Stop trusting ${d.deviceName || "this device"}?`, label: "Revoke device", danger: true })) return;
+                const restore = busyButton(button, "Revoking…");
                 try {
                   await removeTrustedDevice(profile.uid, d.id);
                   toast("Device revoked.", "success");

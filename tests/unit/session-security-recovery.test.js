@@ -34,7 +34,8 @@ vi.mock("../../netlify/functions/lib/support-store.mjs", () => ({
 }));
 
 import { securityRequest, signOutSecuritySession } from "../../js/services/session-security.js";
-import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";
+import { renderRegistrationErrorGate, renderTwoFactorGate } from "../../js/components/auth-gate.js";
+import { validate2FALogin } from "../../js/services/two-factor.service.js";
 import handler from "../../netlify/functions/session-security.mjs";
 
 function reply(data, status = 200) {
@@ -60,6 +61,25 @@ afterEach(() => {
 });
 
 describe("Browser session recovery", () => {
+  it("keeps letters in backup codes and restores numeric auto-submit after switching back", async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const done = vi.fn();
+    renderTwoFactorGate({ uid: "staff" }, done);
+    const code = document.querySelector(".twofa-gate__input");
+    const toggle = document.querySelector(".twofa-gate__backup-link");
+    toggle.click();
+    code.value = "abcd2345";
+    code.dispatchEvent(new Event("input"));
+    expect(validate2FALogin).not.toHaveBeenCalled();
+    document.querySelector(".twofa-gate__card button").click();
+    await vi.waitFor(() => expect(document.querySelector(".twofa-gate__error").textContent).toContain("Invalid"));
+    expect(validate2FALogin).toHaveBeenCalledWith("staff", "ABCD2345");
+    toggle.click();
+    code.value = "123456";
+    code.dispatchEvent(new Event("input"));
+    expect(validate2FALogin).toHaveBeenLastCalledWith("staff", "123456");
+    expect(done).not.toHaveBeenCalled();
+  });
   it("offers explicit sign-out and returns to login from the rejected-session modal", async () => {
     history.replaceState(null, "", "/app/#/dashboard");
     document.body.innerHTML = '<div id="app"></div>';

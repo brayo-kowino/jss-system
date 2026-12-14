@@ -12,7 +12,7 @@ import { listSchools, createSchool, setSchoolStatus, saveSchoolArrears } from ".
 import { openAccountRecoveryModal } from "../js/services/recovery.service.js";
 import { issueSubscriptionToken, listSubscriptionTokens, revokeSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, SUBSCRIPTION_DURATIONS, REVOKE_REASONS } from "../js/services/subscription.service.js";
 import { getTrialState, assignTrial, extendTrial, endTrial, getTrialConfig, updateTrialConfig } from "../js/services/trial.service.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { platformIntro } from "../js/components/platform-admin.js";
 import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
 import { datePickerInput } from "../js/components/datepicker.js";
@@ -99,9 +99,14 @@ export async function render({ profile }) {
                 disabled: !isReady,
                 title: !isReady ? "Wait for 24h cooling-off period" : approved ? "Resend invitation" : "Approve and send invitation",
                 onClick: async (e) => {
-                  if (!confirm(approved ? `Resend the invitation to ${pt.newAdmin.email}?`
-                    : `Send the ownership invitation for ${s.schoolName}? The current admin keeps access until the recipient signs in.`)) return;
-                  const restore = busyButton(e.currentTarget, "Sending…");
+                  const button = e.currentTarget;
+                  if (!await confirmAction({
+                    title: approved ? "Resend invitation?" : "Approve ownership transfer?",
+                    message: approved ? `Resend the invitation to ${pt.newAdmin.email}?`
+                      : `Send the ownership invitation for ${s.schoolName}? The current admin keeps access until the recipient signs in.`,
+                    label: approved ? "Resend" : "Approve and send",
+                  })) return;
+                  const restore = busyButton(button, "Sending…");
                   try {
                     const { approveSchoolOwnershipTransfer } = await import("../js/services/school.service.js");
                     await approveSchoolOwnershipTransfer(s.id, pt.invitationId);
@@ -119,8 +124,9 @@ export async function render({ profile }) {
                 class: "btn btn--sm btn--danger",
                 title: "Reject Transfer",
                 onClick: async (e) => {
-                  if (!confirm(`Reject this transfer request for ${s.schoolName}?`)) return;
-                  const restore = busyButton(e.currentTarget, "");
+                  const button = e.currentTarget;
+                  if (!await confirmAction({ title: "Reject transfer?", message: `Reject this transfer request for ${s.schoolName}?`, label: "Reject transfer", danger: true })) return;
+                  const restore = busyButton(button, "");
                   try {
                     const { rejectSchoolOwnershipTransfer } = await import("../js/services/school.service.js");
                     await rejectSchoolOwnershipTransfer(profile.uid, s.id, pt.invitationId);
@@ -457,19 +463,19 @@ function openEndTrialModal(school) {
 
 function openNewSchoolModal(profile) {
   const form = el("form", {}, [
-    el("h4", { style: "margin:4px 0 12px;" }, "School details"),
+    el("h4", {}, "School details"),
     field("s-name", "School Name"),
     field("s-address", "Address"),
     field("s-phone", "Phone"),
     field("s-email", "School Email", "email"),
-    el("h4", { style: "margin:20px 0 12px;" }, "First admin login"),
+    el("h4", {}, "First admin login"),
     field("a-name", "Admin Full Name"),
     field("a-email", "Admin Email", "email"),
     field("a-pass", "Temporary Password", "text"),
     el("button", { type: "submit", class: "btn btn--primary", style: "margin-top:8px;" }, [icon("add_business"), "Create school"]),
   ]);
 
-  const close = openModal("New School", form);
+  const close = openModal({ title: "New school", body: form, symbol: "add_business", extraClass: "modal--columns" });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -515,7 +521,7 @@ function openIssueTokenModal(school) {
   });
 
   const form = el("form", {}, [
-    el("p", { class: "text-sm text-muted" }, `Issuing a token for ${school.schoolName || "this school"}. Hand it to their school administrator to paste into Settings \u2192 Subscription - it's single-use and only works for this school.`),
+    el("p", { class: "modal__summary" }, `This single-use token works only for ${school.schoolName || "this school"}. The administrator can redeem it in Settings → Subscription.`),
     el("div", { class: "field" }, [
       el("label", { for: "sub-plan" }, "Plan"),
       el("select", { id: "sub-plan" }, SUBSCRIPTION_PLANS.map((p) => el("option", { value: p.value }, p.label))),
@@ -525,7 +531,7 @@ function openIssueTokenModal(school) {
     el("button", { type: "submit", class: "btn btn--primary", style: "margin-top:8px;" }, [icon("key"), "Issue token"]),
   ]);
 
-  const close = openModal("Issue subscription token", form);
+  const close = openModal({ title: "Issue subscription token", body: form, symbol: "key" });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -551,15 +557,17 @@ function showIssuedTokenModal(school, result) {
   const tokenBox = el("textarea", {
     readonly: "true",
     rows: "4",
-    style: "width:100%;font-family:monospace;font-size:0.85rem;resize:vertical;",
+    "aria-label": "Single-use subscription token",
+    style: "width:100%;font-family:var(--font-mono);font-size:var(--fs-sm);resize:vertical;",
   });
   tokenBox.value = result.token;
 
   const body = el("div", {}, [
-    el("p", { class: "text-sm text-muted" }, `Expires ${formatDate(result.expiresAt)}. Share this token with ${school.schoolName || "the school"}'s administrator - it's only shown once.`),
+    el("div", { class: "modal__summary" }, [el("strong", {}, school.schoolName || "School"), ` · Expires ${formatDate(result.expiresAt)}`]),
+    el("p", { class: "text-sm" }, "Copy this token before closing. It appears only once. Share it with the school administrator."),
     tokenBox,
     el("button", {
-      type: "button", class: "btn btn--sm btn--ghost", style: "margin-top:8px;",
+      type: "button", class: "btn btn--primary btn--block", style: "margin-top:var(--sp-3);",
       onClick: async (e) => {
         try {
           await navigator.clipboard.writeText(result.token);
@@ -571,12 +579,13 @@ function showIssuedTokenModal(school, result) {
       },
     }, [icon("content_copy"), "Copy token"]),
   ]);
-  openModal("Subscription token issued", body);
+  openModal({ title: "Subscription token issued", body, symbol: "key" });
 }
 
 async function toggleStatus(profile, school, button) {
   const next = school.status === "suspended" ? "active" : "suspended";
-  if (!confirm(`${next === "suspended" ? "Suspend" : "Reactivate"} ${school.schoolName || "this school"}?`)) return;
+  const action = next === "suspended" ? "Suspend" : "Reactivate";
+  if (!await confirmAction({ title: `${action} school?`, message: `${action} ${school.schoolName || "this school"}?`, label: action, danger: next === "suspended" })) return;
   const restore = button ? busyButton(button) : () => {};
   try {
     await setSchoolStatus(profile.uid, school.id, next);

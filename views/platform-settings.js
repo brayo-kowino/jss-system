@@ -25,7 +25,7 @@ import {
   disable2FA,
 } from "../js/services/two-factor.service.js";
 import { auth } from "../js/firebase-config.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { platformIntro } from "../js/components/platform-admin.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
@@ -269,8 +269,9 @@ function buildSecurityTab(profile) {
             type: "button",
             class: "btn btn--danger btn--xs",
             onClick: async (e) => {
-              if (!confirm("Revoke all devices?")) return;
-              const restore = busyButton(e.currentTarget, "Resetting…");
+              const button = e.currentTarget;
+              if (!await confirmAction({ title: "Revoke all trusted devices?", message: "You will need to verify your device again at your next sign-in.", label: "Revoke all", danger: true })) return;
+              const restore = busyButton(button, "Resetting…");
               try {
                 await resetAllTrustedDevices(profile.uid);
                 toast("Devices cleared.", "success");
@@ -316,8 +317,9 @@ function buildSecurityTab(profile) {
                     type: "button",
                     class: "btn btn--ghost btn--xs btn--danger",
                     onClick: async (e) => {
-                      if (!confirm(`Revoke this device?`)) return;
-                      const restore = busyButton(e.currentTarget, "Removing…");
+                      const button = e.currentTarget;
+                      if (!await confirmAction({ title: "Revoke device?", message: `Stop trusting ${d.deviceName || "this device"}?`, label: "Revoke device", danger: true })) return;
+                      const restore = busyButton(button, "Removing…");
                       try {
                         await removeTrustedDevice(profile.uid, d.id || d.fingerprint);
                         toast("Device removed.", "success");

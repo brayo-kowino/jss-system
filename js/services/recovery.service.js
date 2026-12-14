@@ -5,7 +5,7 @@
 // ==========================================================================
 
 import { auth } from "../firebase-config.js";
-import { openModal } from "../components/modal.js";
+import { confirmAction, openModal } from "../components/modal.js";
 import { el, icon, toast, busyButton, formatDateTime } from "../utils.js";
 
 async function callRecoveryApi(action, data = {}) {
@@ -61,7 +61,7 @@ export async function openAccountRecoveryModal(schoolId, uidOrEmail = null, prof
   ]);
   container.append(loadingEl);
 
-  const close = openModal("🛡️ Account Recovery & Quarantine Suite", container);
+  const close = openModal({ title: "Account recovery", body: container, symbol: "security" });
 
   try {
     const details = await fetchAccountRecoveryDetails({ schoolId, uid: uidOrEmail });
@@ -150,9 +150,9 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
       const confirmMsg = isSuspended
         ? `Reinstate active access for ${user.email}?`
         : `Quarantine account ${user.email}? This instantly terminates all active login sessions and blocks database writes.`;
-      if (!confirm(confirmMsg)) return;
-
-      const restore = busyButton(e.currentTarget, "Updating…");
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: isSuspended ? "Restore access?" : "Quarantine account?", message: confirmMsg, label: isSuspended ? "Restore access" : "Quarantine", danger: !isSuspended })) return;
+      const restore = busyButton(button, "Updating…");
       try {
         await toggleAccountQuarantine({ uid: user.uid, status: nextStatus, reason: "Super Admin Recovery Action" });
         toast(`Account marked ${nextStatus}.`, "success");
@@ -173,8 +173,9 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
     class: "btn btn--tonal btn--block",
     style: "justify-content:center; gap:8px; color:#b45309; border-color:#fde68a;",
     onClick: async (e) => {
-      if (!confirm(`Wipe all trusted devices and disable 2FA on ${user.email}? Any hacker authenticator app or browser session will be revoked.`)) return;
-      const restore = busyButton(e.currentTarget, "Wiping setup…");
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: "Reset account security?", message: `Remove all trusted devices and disable two-factor authentication for ${user.email}? This also cancels pending ownership transfers.`, label: "Reset security", danger: true })) return;
+      const restore = busyButton(button, "Wiping setup…");
       try {
         await wipeAccountSecurity({ uid: user.uid, schoolId });
         toast("Security setup wiped: 2FA removed, devices cleared, pending transfers canceled.", "success");
@@ -195,9 +196,9 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
     style: "justify-content:center; gap:8px;",
     onClick: async (e) => {
       const confirmMsg = `Generate secure temporary credentials for ${user.email}?\n\nThis will:\n1. Reset the password in Firebase Auth\n2. Invalidate all existing hacker sessions\n3. Clear 2FA and trusted devices\n4. Require the genuine admin to create a new password on login.`;
-      if (!confirm(confirmMsg)) return;
-
-      const restore = busyButton(e.currentTarget, "Generating clean credentials…");
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: "Reset password?", message: confirmMsg, label: "Issue credentials", danger: true })) return;
+      const restore = busyButton(button, "Generating clean credentials…");
       try {
         const creds = await issueTempRecoveryCredentials({ uid: user.uid, schoolId });
         toast("New credentials issued!", "success");
@@ -216,7 +217,7 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
 function showCredentialsModal(creds, parentModalClose) {
   if (parentModalClose) parentModalClose();
 
-  const wrap = el("div", { style: "display:flex; flex-direction:column; gap:16px; min-width:320px;" }, [
+  const wrap = el("div", { style: "display:flex; flex-direction:column; gap:16px; min-width:0;" }, [
     el("div", { style: "background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:14px; text-align:center;" }, [
       el("div", { style: "width:48px; height:48px; border-radius:50%; background:#d1fae5; color:#059669; display:flex; align-items:center; justify-content:center; margin:0 auto 10px;" }, [
         icon("lock_reset", "style: font-size:26px;"),
@@ -238,7 +239,8 @@ function showCredentialsModal(creds, parentModalClose) {
             readonly: "true",
             value: creds.tempPassword,
             id: "recov-temp-pw",
-            style: "font-family:var(--font-mono); font-size:15px; font-weight:700; color:#0f172a; flex:1; background:#fff; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px;",
+            "aria-label": "Temporary password",
+            style: "font-family:var(--font-mono); font-size:15px; font-weight:700; color:var(--color-ink); flex:1; min-width:0; background:var(--color-surface); padding:8px 12px; border:1px solid var(--color-line); border-radius:6px;",
           }),
           el("button", {
             type: "button",
@@ -266,5 +268,5 @@ function showCredentialsModal(creds, parentModalClose) {
     }, "Done"),
   ]);
 
-  const credsClose = openModal("🔑 Clean Temporary Credentials", wrap);
+  const credsClose = openModal({ title: "Temporary credentials", body: wrap, symbol: "key" });
 }

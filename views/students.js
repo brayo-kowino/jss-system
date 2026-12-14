@@ -700,7 +700,7 @@ function openStudentProfile(profile, student, initialTab = "overview") {
   renderTabsNav();
 
   const body = el("div", {}, [header, tabsNav, panel]);
-  closeProfile = openModal(`Student Profile: ${student.fullName}`, body, "modal--wide");
+  closeProfile = openModal({ title: student.fullName, body, symbol: "school", extraClass: "modal--wide modal--profile" });
   renderActiveTab();
 }
 
@@ -1308,7 +1308,7 @@ function openPaymentForm(profile, student, onDone, pastPeriod) {
     el("div", { class: "field" }, [el("label", {}, "Date"), datePickerInput({ id: "pay-date", value: new Date().toISOString().slice(0, 10) })]),
     el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon("add_card"), "Record Payment"])
   );
-  const close = openModal(`${pastPeriod ? "Record Past Payment" : "Record Payment"}: ${student.fullName}`, body);
+  const close = openModal({ title: `${pastPeriod ? "Record Past Payment" : "Record Payment"}: ${student.fullName}`, body, symbol: "payments", extraClass: "modal--columns" });
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1365,7 +1365,8 @@ function openTransferForm(profile, student, onDone) {
   gradeSelect.addEventListener("change", (e) => fillStreams(e.target.value));
 
   body.append(
-    el("div", { class: "field" }, [el("label", {}, "Grade"), gradeSelect]),
+    el("p", { class: "modal__summary" }, [ "Current class • ", el("strong", {}, [student.grade, student.stream].filter(Boolean).join(" ")) ]),
+    el("div", { class: "field" }, [el("label", {}, "Destination grade"), gradeSelect]),
     streamField,
     el("div", { style: "display:flex; gap:8px;" }, [
       el("button", { class: "btn btn--primary", onClick: async (e) => {
@@ -1385,7 +1386,7 @@ function openTransferForm(profile, student, onDone) {
       }}, [icon("swap_horiz"), "Move student"]),
     ])
   );
-  const close = openModal(`Transfer / Promote: ${student.fullName}`, body);
+  const close = openModal({ title: `Move ${student.fullName}`, body, symbol: "swap_horiz" });
 }
 
 // ---------------------------------------------------------------------
@@ -1408,7 +1409,7 @@ function openImportModal(profile) {
   });
   const previewArea = el("div", {});
   const instructions = el("p", { class: "text-sm text-muted" },
-    "Upload an Excel (.xlsx) or CSV file with the essential details (Name, Class, Stream (when applicable), Gender, Adm No, Assessment No). Additional details like medical info, address, and parent contacts can be added later from each student's profile. PLEASE NOTE: The first row of the spreadsheet must contain the column headers exactly as in the template. Any extra columns will be ignored and ensure you review the data before importing and also after importing."
+    "Use the Excel or CSV template and keep the first row of headings unchanged. Extra columns are ignored. Review the student records before importing."
   );
   body.append(
     instructions,
@@ -1432,11 +1433,11 @@ function openImportModal(profile) {
         class: "btn btn--ghost btn--sm",
         onClick: () => downloadCsv("students-import-template.csv", buildTemplateCsv(classes)),
       }, [icon("download"), "Download CSV Template"]),
-      fileInput,
     ]),
+    el("label", { class: "modal__upload" }, [el("strong", {}, "Choose a student spreadsheet"), fileInput]),
     previewArea
   );
-  const close = openModal("Import Students", body, "modal--wide");
+  const close = openModal({ title: "Import students", body, symbol: "upload_file", extraClass: "modal--wide" });
 
   // rowNumber -> action override ("create" | "update" | "skip"), so a
   // user's choice survives re-validation after they fix a field.
@@ -1647,25 +1648,28 @@ function openStudentForm(profile, existing = null, onDone) {
   }
 
   body.append(
+    el("h4", {}, "Student details"),
     field("s-admissionNumber", "Admission Number", existing?.admissionNumber),
     field("s-fullName", "Full Name", existing?.fullName),
     el("div", { class: "field" }, [el("label", {}, "Gender"), genderSelect]),
     field("s-dob", "Date of Birth", existing?.dob, "date"),
+    el("h4", {}, "Class and school history"),
     el("div", { class: "field" }, [el("label", {}, "Grade"), gradeSelect]),
     el("div", { class: "field" }, [el("label", {}, "Stream"), streamSelect]),
-    field("s-address", "Address", existing?.address),
-    field("s-phone", "Phone", existing?.phone),
     field("s-previousSchool", "Previous School", existing?.previousSchool),
     field("s-kcpeNumber", "KCPE/Assessment Number", existing?.kcpeNumber),
+    el("h4", {}, "Contact and care"),
+    field("s-address", "Address", existing?.address),
+    field("s-phone", "Phone", existing?.phone),
     el("div", { class: "field" }, [el("label", {}, "Medical Information"), el("textarea", { id: "s-medicalInfo", rows: "2" }, existing?.medicalInfo || "")]),
     isStarterPlan(getCurrentSchool())
       ? el("div", { class: "field" }, [el("label", {}, "Photo"), el("p", { class: "text-sm text-muted", style: "margin:0" }, "Upgrade to Growth to add student photos.")])
       : el("div", { class: "field" }, [el("label", {}, "Photo"), el("input", { type: "file", id: "s-photo", accept: "image/*" })]),
-    el("div", { class: "field" }, [el("label", {}, "Linked Parents/Guardians"), parentChecklist]),
+    el("div", { class: "field field--wide" }, [el("label", {}, "Linked Parents/Guardians"), parentChecklist]),
     el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon(isEdit ? "save" : "person_add"), isEdit ? "Save changes" : "Register student"]),
   );
 
-  const close = openModal(isEdit ? `Edit: ${existing.fullName}` : "New Admission", body);
+  const close = openModal({ title: isEdit ? `Edit: ${existing.fullName}` : "New admission", body, symbol: isEdit ? "edit" : "person_add", extraClass: "modal--columns" });
   trackForm(body, { name: isEdit ? `Edit Student (${existing.fullName})` : "Student Admission Form" });
 
   body.addEventListener("submit", async (e) => {

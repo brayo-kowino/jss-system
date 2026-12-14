@@ -192,6 +192,39 @@ describe("Login screen", () => {
     expect(select("#em-email").value).toBe("staff@example.test");
   });
 
+  it("keeps the emergency report on error and confirms a successful retry in the same dialog", async () => {
+    await mount();
+    const send = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Try again later" }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ticketId: "AB12345678" }) });
+    const opener = select("#emergency-support-link");
+    opener.click();
+    const dialog = select(".support-dialog");
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(select("#em-school"));
+    select("#em-school").value = "Example Academy";
+    select("#em-name").value = "Test Teacher";
+    select("#em-email").value = "staff@example.test";
+    select("#em-phone").value = "0000000000";
+    select("#em-details").value = "Locked out";
+    const button = dialog.querySelector("button[type=submit]");
+    button.click();
+    await vi.waitFor(() => expect(select("#em-error").textContent).toBe("Try again later"));
+    expect(select("#em-details").value).toBe("Locked out");
+    expect(button.disabled).toBe(false);
+    button.click();
+    await vi.waitFor(() => expect(dialog.textContent).toContain("#AB123456"));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toBe("/emergency-report");
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({
+      schoolCodeOrName: "Example Academy", reporterName: "Test Teacher",
+      email: "staff@example.test", contactPhone: "0000000000", details: "Locked out",
+    });
+    dialog.querySelector(".btn--primary").click();
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("keeps the password toggle and Remember me sign-in behavior", async () => {
     await mount();
     select("#email").value = "staff@example.test";
