@@ -506,7 +506,7 @@
 .login-help .icon, .login-offline .icon { font-size: 17px; }
 .login-switch-school { margin-top: var(--sp-2); }
 .login-screen .auth-copyright { margin-top: var(--sp-4); padding-top: var(--sp-3); }
-.login-offline, .login-school-picker {
+.login-offline {
   padding: var(--sp-3);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
@@ -520,9 +520,74 @@
   font-size: var(--fs-sm);
   color: var(--color-ink);
 }
-.login-school-picker { margin-top: var(--sp-2); }
-.login-school-picker__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
-.login-school-picker > .login-text-action { margin-top: var(--sp-2); }
+#login-school-picker .icon { font-size: 18px; }
+html:has(.school-dialog[open]) { overflow: hidden; }
+.school-dialog {
+  --sheet-offset: 10px;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(420px, 94vw);
+  max-width: none;
+  max-height: 92dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 20px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+.school-dialog::backdrop { background: rgb(4 22 46 / 50%); backdrop-filter: blur(5px); }
+.school-dialog__body { padding: var(--sp-6); }
+.school-dialog__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: var(--color-ink-soft);
+  cursor: pointer;
+}
+.school-dialog__close:hover { background: var(--color-surface-alt); }
+.school-dialog__badge {
+  display: grid;
+  place-items: center;
+  margin: 0 auto var(--sp-4);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid var(--color-gold);
+  background: var(--color-cream);
+  color: var(--color-primary-700);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-gold) 12%, transparent);
+}
+.school-dialog__badge img { width: 60px; height: 60px; object-fit: contain; border-radius: 50%; }
+.school-dialog .school-dialog__badge .icon { font-size: 32px; }
+.school-dialog h2 { color: var(--color-primary-900); font: 700 1.5rem/1.25 var(--font-display); margin: 0; }
+.school-dialog p { margin: var(--sp-2) 0 0; color: var(--color-ink-soft); font-size: var(--fs-sm); }
+.school-dialog .field { margin: var(--sp-5) 0 0; text-align: left; }
+.school-dialog .slug-input-group input { min-width: 0; min-height: 44px; font-size: 16px; }
+.login-school-picker__actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-5); }
+.login-school-picker__actions .btn { flex: 1; min-height: 44px; white-space: normal; }
+.school-dialog .school-dialog__help { margin-top: var(--sp-4); font-size: var(--fs-xs); }
+#school-result p { font-weight: 600; font-size: var(--fs-base); overflow-wrap: anywhere; }
+#clear-login-school { margin-top: var(--sp-2); }
+@media (max-width: 540px) {
+  .school-dialog { --sheet-offset: 100%; width: 100%; margin: auto 0 0; border-radius: 20px 20px 0 0; }
+  .school-dialog__body { padding: 28px 20px calc(20px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .school-dialog[open] { animation: school-arrive .22s ease-out; }
+}
+@keyframes school-arrive { from { opacity: 0; transform: translateY(var(--sheet-offset)); } }
 
 @media (max-width: 860px) {
   .login-screen { grid-template-areas: "sign-in"; }

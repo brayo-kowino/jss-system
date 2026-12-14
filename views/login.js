@@ -215,8 +215,8 @@ function applyLoginBrand(root, school) {
   root.querySelector(".auth-brand__top-tag").textContent = school
     ? String(school.motto || "").trim() || "Powered by Eeskia" : "School Management System";
   root.querySelector(".auth-card__header p").textContent = `Sign in to your ${name} account`;
-  root.querySelector("#login-school-picker").textContent = school ? "Switch school" : "Enter school code";
-  root.querySelector(".login-switch-school span").hidden = !school;
+  root.querySelector("#login-school-picker .school-picker-label").textContent = school ? "Switch school" : "Find your school";
+  root.querySelector(".login-switch-school > span").hidden = !school;
   root.querySelector("#clear-login-school").hidden = !school;
   applyBranding(school || {});
   document.title = school?.schoolName ? `${name} ` : DEFAULT_TITLE;
@@ -236,7 +236,7 @@ async function refreshLoginBrand(root) {
   applyLoginBrand(root, cached);
   if (!code) return;
   const school = await getSchoolBySlug(code);
-  if (!root.isConnected || location.href !== url) return;
+  if (!root.isConnected || location.href !== url || root.dataset.schoolSelected) return;
   if (school) rememberBrand(school);
   else clearStoredSlug();
   history.replaceState(null, "", loginUrl(school?.slug));
@@ -289,14 +289,15 @@ export async function render() {
     id: "login-school-picker",
     type: "button",
     class: "login-text-action",
-    "aria-controls": "school-code-form",
+    "aria-haspopup": "dialog",
+    "aria-controls": "school-dialog",
     "aria-expanded": "false",
-  }, "Enter school code");
+  }, [icon("school", { "aria-hidden": "true" }), el("span", { class: "school-picker-label" }, "Find your school")]);
   const codeInput = el("input", {
     id: "school-code-input", name: "school-code", type: "text", placeholder: "e.g. greenhill-jss",
     autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": "school-code-error",
   });
-  const codeForm = el("form", { id: "school-code-form", class: "login-school-picker", hidden: "" }, [
+  const codeForm = el("form", { id: "school-code-form" }, [
     el("div", { class: "field" }, [
       el("label", { for: codeInput.id }, "School code"),
       el("div", { class: "slug-input-group" }, [el("span", { class: "slug-input__prefix", "aria-hidden": "true" }, `${SLUG_PREFIX}-`), codeInput]),
@@ -304,9 +305,26 @@ export async function render() {
     ]),
     el("div", { class: "login-school-picker__actions" }, [
       el("button", { type: "button", id: "school-code-cancel", class: "btn btn--ghost btn--sm" }, "Cancel"),
-      el("button", { type: "submit", class: "btn btn--primary btn--sm" }, "Use this school"),
+      el("button", { type: "submit", class: "btn btn--primary" }, "Find school"),
     ]),
-    el("a", { href: loginUrl(null), id: "clear-login-school", hidden: "", class: "login-text-action" }, "Continue without a school code"),
+    el("p", { class: "school-dialog__help" }, "Need a code? Ask your school administrator."),
+    el("button", { type: "button", id: "clear-login-school", hidden: "", class: "login-text-action" }, "Continue without a school code"),
+  ]);
+  const schoolDialog = el("dialog", { id: "school-dialog", class: "school-dialog", "aria-labelledby": "school-dialog-title" }, [
+    el("div", { class: "school-dialog__body" }, [
+      el("button", { type: "button", class: "school-dialog__close", "aria-label": "Close school lookup" }, icon("close")),
+      el("div", { class: "school-dialog__badge", "aria-hidden": "true" }, icon("school")),
+      el("h2", { id: "school-dialog-title" }, "Find your school"),
+      el("p", { id: "school-dialog-intro" }, "Enter your school code to see its name and logo."),
+      codeForm,
+      el("div", { id: "school-result", hidden: "" }, [
+        el("p", { role: "status" }),
+        el("div", { class: "login-school-picker__actions" }, [
+          el("button", { type: "button", class: "btn btn--ghost", id: "school-code-back" }, "Try another code"),
+          el("button", { type: "button", class: "btn btn--primary", id: "school-code-confirm" }, "Continue"),
+        ]),
+      ]),
+    ]),
   ]);
 
   const offlineBanner = el("div", {
@@ -361,7 +379,6 @@ export async function render() {
         el("span", { hidden: "" }, "Not your school?"),
         schoolAction,
       ]),
-      codeForm,
       el("footer", { class: "auth-copyright" }, [
         `© ${new Date().getFullYear()} `,
         el("b", {}, "ISKIFY360 ERP Softwares"),
@@ -380,7 +397,7 @@ export async function render() {
 
   // Branding refresh starts in init after the router mounts this view.
 
-  wrap.append(formside, brand);
+  wrap.append(formside, brand, schoolDialog);
   return wrap;
 }
 
@@ -659,17 +676,71 @@ export function init() {
   const codeInput = document.getElementById("school-code-input");
   const codeErrorEl = document.getElementById("school-code-error");
   const codeSubmit = codeForm.querySelector("button[type=submit]");
-  function showCodeForm(show) {
-    codeForm.hidden = !show;
-    schoolPicker.setAttribute("aria-expanded", String(show));
-    (show ? codeInput : schoolPicker).focus();
+  const dialog = document.getElementById("school-dialog");
+  const root = dialog.closest(".login-screen");
+  const result = dialog.querySelector("#school-result");
+  const confirm = dialog.querySelector("#school-code-confirm");
+  const badge = dialog.querySelector(".school-dialog__badge");
+  let selection;
+  let pendingRestore;
+
+  function showSelection(school) {
+    selection = school;
+    codeForm.hidden = !!school;
+    result.hidden = !school;
+    dialog.querySelector("#school-dialog-intro").hidden = !!school;
+    dialog.querySelector("h2").textContent = school ? "Is this your school?" : "Find your school";
+    result.querySelector("p").textContent = school?.schoolName || school?.slug || "";
+    const fallback = icon("school");
+    badge.replaceChildren(fallback);
+    if (school?.logoUrl) {
+      const logo = el("img", { alt: "", src: school.logoUrl });
+      logo.onerror = () => logo.replaceWith(fallback);
+      badge.replaceChildren(logo);
+    }
+    (school ? confirm : codeInput).focus({ preventScroll: true });
   }
-  schoolPicker.addEventListener("click", () => showCodeForm(codeForm.hidden));
-  document.getElementById("school-code-cancel").addEventListener("click", () => showCodeForm(false));
-  codeForm.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") showCodeForm(false);
+
+  function dismiss() {
+    pendingRestore?.();
+    pendingRestore = null;
+    codeInput.readOnly = false;
+    dialog.close();
+    schoolPicker.setAttribute("aria-expanded", "false");
+    schoolPicker.focus({ preventScroll: true });
+  }
+
+  function chooseSchool(school) {
+    root.dataset.schoolSelected = "true";
+    if (school) rememberBrand(school);
+    else clearStoredSlug();
+    history.replaceState(null, "", loginUrl(school?.slug));
+    applyLoginBrand(root, school);
+    dismiss();
+  }
+
+  schoolPicker.addEventListener("click", () => {
+    codeInput.value = "";
+    codeErrorEl.textContent = "";
+    schoolPicker.setAttribute("aria-expanded", "true");
+    dialog.showModal();
+    showSelection(null);
   });
-  document.getElementById("clear-login-school")?.addEventListener("click", clearStoredSlug);
+  dialog.querySelector(".school-dialog__close").addEventListener("click", dismiss);
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dismiss();
+  });
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    dismiss();
+  });
+  document.getElementById("school-code-cancel").addEventListener("click", dismiss);
+  document.getElementById("school-code-back").addEventListener("click", () => showSelection(null));
+  document.getElementById("clear-login-school").addEventListener("click", () => chooseSchool(null));
+  confirm.addEventListener("click", () => {
+    if (selection) chooseSchool(selection);
+  });
+
 
   codeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -684,22 +755,28 @@ export function init() {
     const prefix = `${SLUG_PREFIX}-`;
     const clean = code.startsWith(prefix) ? code : slugify(`${prefix}${code}`);
     const restore = busyButton(codeSubmit, "Checking…");
+    pendingRestore = restore;
+    codeInput.readOnly = true;
     try {
       const school = await getSchoolBySlug(clean);
+      if (pendingRestore !== restore || !dialog.isConnected) return;
       if (!school) {
         codeErrorEl.textContent = "That code wasn't recognized - check with your school administrator.";
         return;
       }
-      rememberBrand(school);
-      // Reload to apply the new school name, favicon, and palette together.
-      location.href = loginUrl(school.slug);
+      showSelection(school);
     } catch (err) {
+      if (pendingRestore !== restore || !dialog.isConnected) return;
       const minutes = Math.ceil(err?.retryAfterSeconds / 60);
       codeErrorEl.textContent = err?.status === 429
         ? `Too many school code checks. Try again ${minutes > 0 ? `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "shortly"}.`
         : "Couldn't check that code right now - try again.";
     } finally {
-      restore();
+      if (pendingRestore === restore) {
+        restore();
+        pendingRestore = null;
+        codeInput.readOnly = false;
+      }
     }
   });
 

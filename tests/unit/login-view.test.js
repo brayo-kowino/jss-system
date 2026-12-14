@@ -85,7 +85,7 @@ describe("Login screen", () => {
     expect(select(".auth-card__header p").textContent).toBe("Sign in to your Example Academy account");
     expect(select(".auth-card__header img").getAttribute("src")).toBe("/example.png");
     expect(select(".auth-brand__top img").getAttribute("src")).toBe("/example.png");
-    expect(select("#login-school-picker").textContent).toBe("Switch school");
+    expect(select(".school-picker-label").textContent).toBe("Switch school");
     expect(select(".auth-brand__top-name").textContent).toBe("Example Academy");
     expect(select(".auth-brand__top-tag").textContent).toBe("Learn with purpose");
     expect(select("#learner-pupil-l")).not.toBeNull();
@@ -104,8 +104,9 @@ describe("Login screen", () => {
     await mount();
     expect(select(".auth-brand__top-tag").textContent).toBe("School Management System");
     const picker = select("#login-school-picker");
-    expect(picker.textContent).toBe("Enter school code");
+    expect(select(".school-picker-label").textContent).toBe("Find your school");
     picker.click();
+    expect(select("#school-dialog").open).toBe(true);
     const input = select("#school-code-input");
     expect(document.activeElement).toBe(input);
     expect(picker.getAttribute("aria-expanded")).toBe("true");
@@ -118,8 +119,49 @@ describe("Login screen", () => {
     codeForm.requestSubmit(codeForm.querySelector('[type="submit"]'));
     await vi.waitFor(() => expect(mocks.school).toHaveBeenLastCalledWith(`ees-${"a".repeat(36)}`));
     select("#school-code-cancel").click();
-    expect(codeForm.hidden).toBe(true);
+    expect(select("#school-dialog").open).toBe(false);
     expect(document.activeElement).toBe(picker);
+  });
+
+  it("previews the school before confirmation and keeps typed credentials", async () => {
+    await mount();
+    select("#email").value = "staff@example.test";
+    select("#password").value = "typed";
+    mocks.school.mockResolvedValue({ slug: "ees-demo", schoolName: "Demo Academy", logoUrl: "/demo.png" });
+    select("#login-school-picker").click();
+    select("#school-code-input").value = "demo";
+    select("#school-code-form").requestSubmit();
+    await vi.waitFor(() => expect(select("#school-result").hidden).toBe(false));
+    expect(select("#school-result p").textContent).toBe("Demo Academy");
+    expect(select(".school-dialog__badge img").getAttribute("src")).toBe("/demo.png");
+    expect(location.search).toBe("");
+    select("#school-code-confirm").click();
+    expect(location.search).toBe("?school=ees-demo");
+    expect(select("#school-dialog").open).toBe(false);
+    expect(select(".auth-brand__top-name").textContent).toBe("Demo Academy");
+    expect(select("#email").value).toBe("staff@example.test");
+    expect(select("#password").value).toBe("typed");
+    select("#login-school-picker").click();
+    select("#clear-login-school").click();
+    expect(location.search).toBe("");
+    expect(select(".auth-brand__top-name").textContent).toBe("Eeskia");
+  });
+
+  it("ignores a dismissed lookup even if the dialog reopens", async () => {
+    await mount();
+    let finish;
+    mocks.school.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    select("#login-school-picker").click();
+    select("#school-code-input").value = "demo";
+    select("#school-code-form").requestSubmit();
+    expect(select("#school-code-form button[type=submit]").disabled).toBe(true);
+    select("#school-dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+    select("#login-school-picker").click();
+    finish({ slug: "ees-demo", schoolName: "Old result" });
+    await Promise.resolve();
+    expect(select("#school-result").hidden).toBe(true);
+    expect(select("#school-code-input").readOnly).toBe(false);
+    expect(location.search).toBe("");
   });
 
   it("preserves a shared school link during throttling and keeps sign-in available", async () => {
