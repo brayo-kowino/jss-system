@@ -213,6 +213,7 @@
 .tt-plan-scope { display: grid; gap: 4px; }
 .tt-plan-scope label { color: var(--color-ink); font-size: var(--fs-sm); font-weight: 700; }
 .tt-plan-scope-hint { margin: 0; color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.tt-plan-bell-hint { margin: 0; color: var(--color-primary-700); font-size: var(--fs-xs); font-weight: 650; }
 .tt-plan-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tt-plan-help {
   display: flex;

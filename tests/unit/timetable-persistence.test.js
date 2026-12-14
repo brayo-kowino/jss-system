@@ -168,9 +168,14 @@ describe("Publishing a timetable draft", () => {
     expect(editor().textContent).not.toContain("Junior lesson");
     card("lowerPrimary").click();
     expect(editor().textContent).toContain("Using the shared schedule");
+    expect(editor().textContent).not.toMatch(/\bnull\b/);
     expect(card("lowerPrimary").textContent).toContain("30 min");
     const button = (label, root = document) => [...root.querySelectorAll("button")]
       .find(el => el.textContent.trim() === label);
+    [...editor().querySelectorAll("button")].find(el => el.textContent.includes("Add Custom Period")).click();
+    const periodDialog = document.querySelector(".modal");
+    expect(periodDialog.textContent).not.toMatch(/\bnull\b/);
+    periodDialog.querySelector(".modal__close").click();
     const starter = [...editor().querySelectorAll("button")].find(el => el.textContent.includes("Load starter schedule"));
     starter.click();
     button("Load schedule", document.querySelector(".modal")).click();
@@ -389,6 +394,47 @@ describe("Publishing a timetable draft", () => {
     button("Preview timetable").click();
     await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("75 of 75 requested lessons placed"));
     expect(firestore.docs.get("timetable_slots/school__timetable_state").plan).toEqual(shared);
+  });
+
+  it("shows separate class plans and publishes each allocation against the matching bells", async () => {
+    listClasses.mockResolvedValueOnce([
+      { grade: "Grade 2", streams: [] }, { grade: "Grade 5", streams: [] }, { grade: "Grade 7", streams: ["Blue"] },
+    ]);
+    firestore.docs.set("periods/lower", { schoolId: "school", name: "Period 1",
+      startTime: "08:00", endTime: "08:30", curriculumStage: "lowerPrimary" });
+    firestore.docs.set("periods/junior", { schoolId: "school", name: "Period 1",
+      startTime: "08:40", endTime: "09:20", curriculumStage: "junior" });
+    await listPeriods(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const button = label => [...document.querySelectorAll("button")].find(node => node.textContent.includes(label));
+    button("Generate timetable").click();
+    await vi.waitFor(() => expect(button("Preview timetable")).toBeDefined());
+    const picker = document.querySelector("#tt-plan-scope");
+    const plans = [
+      ["Grade 2", "Lower Primary", "Lower Primary", 2, "lower"],
+      ["Grade 5", "Upper Primary", "Shared bell schedule", 3, "p1"],
+      ["Grade 7 Blue", "Junior School (JSS)", "Junior School (JSS)", 4, "junior"],
+    ];
+    for (const [name, group, bell, count] of plans) {
+      const option = [...picker.options].find(node => node.textContent === name);
+      expect(option.parentElement.label).toBe(group);
+      picker.value = option.value;
+      picker.dispatchEvent(new Event("change"));
+      expect(document.querySelector(".tt-plan-bell-hint").textContent).toBe(`${bell} · 5 teaching periods per week`);
+      const input = document.querySelector('[aria-label="Weekly periods for Mathematics"]');
+      input.value = String(count);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    button("Preview timetable").click();
+    await vi.waitFor(() => expect(button("Replace saved timetable")).toBeDefined());
+    button("Replace saved timetable").click();
+    await vi.waitFor(async () => {
+      const slots = await getMasterTimetable(true);
+      expect(slots).toHaveLength(9);
+      for (const [, , , count, period] of plans) {
+        expect(slots.filter(slot => slot.periodId === period)).toHaveLength(count);
+      }
+    });
   });
 
   it("filters manual lesson choices and class plan rows by curriculum", async () => {

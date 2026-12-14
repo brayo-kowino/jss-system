@@ -1809,6 +1809,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     const gradeBell = periodsForGrade(bell, grade);
     const teaching = gradeBell.filter((period) => !isBreakPeriod(period));
     return [grade, {
+      label: bellLabel(gradeBell[0]?.curriculumStage || ""),
       capacity: weeklyTeachingCapacity(gradeBell, DAYS),
       ids: new Set(teaching.map(({ id }) => id)),
       canDouble: DAYS.some((day) => gradeBell.filter((p) => !p.weekday || p.weekday === day)
@@ -1857,6 +1858,7 @@ async function openAutoGenerateModal(profile, onComplete) {
   const allocationHint = el("small");
   const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint]);
   const scopeHint = el("p", { class: "tt-plan-scope-hint", id: "tt-plan-scope-hint" });
+  const bellHint = el("p", { class: "tt-plan-bell-hint", id: "tt-plan-bell-hint" });
   const error = el("p", { class: "tt-plan-error", role: "alert" });
   const rows = planSubjects.map((subject, index) => {
     const initial = schoolPlan[index];
@@ -1906,11 +1908,15 @@ async function openAutoGenerateModal(profile, onComplete) {
     },
   }, "Reset to school-wide plan");
   const scopeSelect = el("select", {
-    id: "tt-plan-scope", "aria-describedby": scopeHint.id,
+    id: "tt-plan-scope", "aria-describedby": `${scopeHint.id} ${bellHint.id}`,
     onChange: (event) => selectScope(event.currentTarget.value),
   }, [
     el("option", { value: "" }, "Shared weekly plan"),
-    ...cohorts.map((cohort, index) => el("option", { value: index }, cohort.label)),
+    ...Object.keys(CURRICULUM_STAGES).map(stage => {
+      const options = cohorts.flatMap(({ grade, label }, index) =>
+        stageForGrade(grade) === stage ? [el("option", { value: index }, label)] : []);
+      return options.length ? el("optgroup", { label: bellLabel(stage) }, options) : null;
+    }),
   ]);
   function selectScope(value) {
     rememberPlan();
@@ -1964,6 +1970,12 @@ async function openAutoGenerateModal(profile, onComplete) {
     scopeHint.textContent = scope
       ? `Changes here apply only to ${cohorts[Number(scope)].label}.`
       : "Classes using the shared plan pick up counts for their own learning areas.";
+    if (scope) {
+      const { label, capacity } = bellsByGrade.get(cohorts[Number(scope)].grade);
+      bellHint.textContent = `${label} · ${capacity} teaching periods per week`;
+    } else {
+      bellHint.textContent = "Each class uses its level’s bell schedule, or the shared bell schedule when its level has none.";
+    }
     suggestButton.textContent = scope ? `Use ${cohorts[Number(scope)].grade} suggestions` :
       suggested.cohortPlans.length ? "Use grade suggestions" : "Use suggested counts";
     allocationTotal.textContent = blocked
@@ -1995,6 +2007,7 @@ async function openAutoGenerateModal(profile, onComplete) {
         el("label", { for: scopeSelect.id }, "Weekly plan for"),
         scopeSelect,
         scopeHint,
+        bellHint,
       ]),
       el("div", { class: "tt-plan-tools" }, [
         useSchoolPlan,
@@ -2704,15 +2717,17 @@ function renderPeriods(container, profile) {
           onClick: () => handleResetStandardSchedule(profile, container)
         }, [icon("restore", "text-xs"), "Load starter schedule"]),
       ]) : null,
-    ]),
-    schedule.length ? el("div", {
+    ])
+  );
+  if (schedule.length) {
+    editor.append(el("div", {
       class: "callout callout--info",
       style: "margin-bottom:16px; font-size:12px; display:flex; align-items:flex-start; gap:10px;",
     }, [
       icon("info", "text-sm", "style: flex-shrink:0; margin-top:2px;"),
       "Mark breaks and lunch as Break to keep them free when generating the timetable.",
-    ]) : null
-  );
+    ]));
+  }
 
   if (!schedule.length) {
     editor.append(
@@ -3204,7 +3219,9 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
         "This is a non-instructional break / lunch period (protected from lessons)",
       ]),
     ]),
-    canShift ? el("div", {
+  );
+  if (canShift) {
+    body.append(el("div", {
       class: "field",
       style: "background:#f0fdf4; border:1px solid #bbf7d0; padding:10px 12px; border-radius:var(--radius-md); margin-top:8px;",
     }, [
@@ -3215,7 +3232,9 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
       el("p", { style: "margin:4px 0 0 22px; font-size:11px; color:#15803d; line-height:1.4;" },
         "When checked, all periods starting after this time will shift forward by the new period's duration, keeping the school schedule contiguous."
       ),
-    ]) : null,
+    ]));
+  }
+  body.append(
     el("div", { style: "margin-top:16px;" }, [
       el("button", {
         type: "submit",
