@@ -46,6 +46,17 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
+  it("replaces login immediately while checking access and clears the status on entry", async () => {
+    const app = document.getElementById("app");
+    app.innerHTML = '<form id="login-form"></form>';
+    state.school.mockReturnValue({ id: "school" });
+    const render = renderRoute();
+    expect(app.querySelector("#login-form")).toBeNull();
+    expect(app.querySelector('[role="status"]').textContent).toContain("Preparing your workspace");
+    await render;
+    expect(app.textContent).toBe("Support tickets");
+  });
+
   it("shows the sign-in recovery gate before rendering a protected view", async () => {
     const gate = { type: "registration_error", needsSignIn: true };
     state.gate.mockResolvedValue(gate);

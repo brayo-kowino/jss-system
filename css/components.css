@@ -10413,3 +10413,50 @@ input[type="search"]::-webkit-search-cancel-button:hover {
 
 
 
+.workspace-loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at top, #105b98, #003568 75%);
+}
+.workspace-loading__card {
+  display: grid;
+  justify-items: center;
+  gap: 1.25rem;
+  padding: 2rem clamp(1rem, 6vw, 3rem);
+  margin: 1rem;
+  border-radius: 1.25rem;
+  background: white;
+  color: #003568;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 16px 48px #001a3640;
+}
+.workspace-loading__seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+}
+.workspace-loading__seal img {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+.workspace-loading__seal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid #e4eef8;
+  border-top-color: #edb51a;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-loading__seal::after { animation: workspace-spin 1s linear infinite; }
+}
+@keyframes workspace-spin { to { transform: rotate(360deg); } }
+
