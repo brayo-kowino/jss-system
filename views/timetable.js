@@ -13,6 +13,8 @@ import {
   deletePeriod,
   batchUpdatePeriods,
   resetToStandardPeriods,
+  starterBellSchedule,
+  starterLessonMinutes,
   timeToMinutes,
   minutesToTime,
   addMinutesToTime,
@@ -46,7 +48,7 @@ import { buildTimetableGrid, getTimetableSubjectCategory, timetableLetterhead } 
 import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isMathematics, isMorningPeriod, morningEnd,
   namedTimetableRoom, periodsForGrade, timetableDisplayPeriods, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
 import { copyDeepLink } from "../js/services/deep-link.service.js";
 import { rememberWorkspaceSelection, restoreWorkspaceSelection, workspaceCohort, workspaceOption } from "../js/services/workspace-selection.js";
@@ -54,13 +56,14 @@ import { workspaceResults } from "../js/components/workspace-results.js";
 
 const CAN_MANAGE = ["admin", "academic_master"];
 const CAN_SEE_ALL_TEACHERS = ["admin", "academic_master", "principal", "deputy_principal"];
-const MASTER_VIEW_LABELS = { junior: "JSS", primary: "Below JSS", combined: "Combined" };
+const MASTER_VIEW_LABELS = { junior: "JSS", primary: "Primary", combined: "Combined" };
+const SHARED_BELL_LABEL = "Shared bell schedule";
 
 let classes = [];
 let subjects = [];
 let teachers = [];
 let periods = [];
-let periodStage = "";
+let periodStage = null;
 let masterScope = "combined";
 let schoolSettings = {};
 let namedRoomsEnabled = false;
@@ -520,6 +523,7 @@ export async function render({ profile, params = {} }) {
   const defaultTab = canManage ? "master" : "classes";
   activeTab = workspaceOption(["classes", "teachers", ...(canManage ? ["master", "periods"] : [])],
     linkedTab ?? remembered.tab ?? defaultTab) || defaultTab;
+  periodStage = params.bell ?? remembered.periodStage ?? null;
   masterDayFilter = workspaceOption(["All", ...DAYS], params.day) || "All";
   masterViewMode = workspaceOption(["wall", "cards"], params.view) || "wall";
   const scopes = masterScopeOptions(getAllCohorts());
@@ -557,7 +561,7 @@ export async function render({ profile, params = {} }) {
           "aria-pressed": String(activeTab === tab.id),
           onClick: () => {
             activeTab = tab.id;
-            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
+            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope, periodStage });
             renderTabs();
             switchTab(activeTab);
           },
@@ -571,7 +575,7 @@ export async function render({ profile, params = {} }) {
   globalGoToTab = (tabId) => {
     if (!tabsConfig.some(({ id }) => id === tabId)) return;
     activeTab = tabId;
-    rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
+    rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope, periodStage });
     renderTabs();
     switchTab(activeTab);
   };
@@ -653,7 +657,7 @@ async function renderMasterTab(container, profile) {
           "aria-pressed": String(masterScope === scope),
           onClick: () => {
             masterScope = scope;
-            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope });
+            rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope, periodStage });
             refreshMaster();
             mount.querySelector('[aria-label="Master timetable scope"] [aria-pressed="true"]')?.focus();
           },
@@ -2545,8 +2549,6 @@ async function exportMasterToExcel(e, view) {
 
 // ------------------------------------------------------------------ Periods --
 
-// ------------------------------------------------------------------ Periods --
-
 function getPeriodIcon(name, isBreak) {
   if (!isBreak) return "school";
   const lower = (name || "").toLowerCase();
@@ -2556,33 +2558,79 @@ function getPeriodIcon(name, isBreak) {
   return "coffee";
 }
 
-function renderPeriods(container, profile) {
-  container.innerHTML = "";
-  const availableStages = new Set([
-    ...CURRICULUM_MODES[curriculumModeFor(schoolSettings, classes)].stages,
+const BELL_GROUPS = [
+  { title: "Primary", stages: ["lowerPrimary", "upperPrimary"] },
+  { title: "Junior Secondary", stages: ["junior"] },
+  { title: "School-wide", stages: ["", "custom"] },
+];
+const BELL_LABELS = { "": SHARED_BELL_LABEL, junior: "Junior School (JSS)" };
+const BELL_ICONS = { "": "schedule", lowerPrimary: "menu_book", upperPrimary: "school", junior: "science", custom: "tune" };
+
+function bellLabel(stage) {
+  return BELL_LABELS[stage] || CURRICULUM_STAGES[stage]?.label;
+}
+
+function renderBellPicker(container, profile, schedules) {
+  const mode = curriculumModeFor(schoolSettings, classes);
+  const available = new Set([
+    "", ...CURRICULUM_MODES[mode].stages,
     ...classes.map(({ grade }) => stageForGrade(grade)),
-    ...periods.map(({ curriculumStage }) => curriculumStage).filter(Boolean),
+    ...schedules.keys(),
   ]);
-  if (!availableStages.has(periodStage)) periodStage = "";
-  const stageSelect = el("select", {
-    id: "tt-period-stage", onChange: (event) => {
-      periodStage = event.currentTarget.value;
-      renderPeriods(container, profile);
-    },
-  }, [
-    el("option", { value: "" }, "Shared bell schedule"),
-    ...Object.entries(CURRICULUM_STAGES).filter(([key]) => availableStages.has(key))
-      .map(([value, { label }]) => el("option", { value }, label)),
-  ]);
-  stageSelect.value = periodStage;
-  const schedule = periods.filter((p) => (p.curriculumStage || "") === periodStage);
-  container.append(el("div", { class: "field" }, [
-    el("label", { for: stageSelect.id }, "Bell schedule for"),
-    stageSelect,
-    el("p", { class: "text-muted text-xs" }, periodStage
-      ? "Periods saved here apply to this level. A level without its own periods uses the shared bell schedule."
-      : "The shared schedule applies to levels without their own periods."),
+  if (!available.has(periodStage) || !bellLabel(periodStage)) {
+    periodStage = mode === "primary" ? "lowerPrimary" : "junior";
+  }
+  const sharedCount = schedules.get("")?.length || 0;
+  const groups = BELL_GROUPS.map(({ title, stages }) => {
+    const buttons = stages.filter(stage => available.has(stage)).map(stage => {
+      const selected = stage === periodStage;
+      const count = schedules.get(stage)?.length || 0;
+      const grades = CURRICULUM_STAGES[stage]?.grades;
+      const starter = starterBellSchedule(stage).filter(p => !isBreakPeriod(p) && !p.weekday).length;
+      const description = !stage ? "Fallback for levels without their own bell times"
+        : grades?.length ? `Grades ${grades[0].split(" ").at(-1)}–${grades.at(-1).split(" ").at(-1)} · ${starter} starter lessons · ${starterLessonMinutes(stage)} min`
+        : "Classes outside the listed curriculum levels";
+      const status = count ? `${count} saved ${count === 1 ? "period" : "periods"}`
+        : stage && sharedCount ? "Uses shared schedule" : "No periods";
+      return el("button", {
+        type: "button", class: "tt-bell-card",
+        "data-bell-stage": stage, "aria-pressed": String(selected), "aria-controls": "tt-bell-editor",
+        onClick: () => {
+          periodStage = stage;
+          rememberWorkspaceSelection(profile, "timetable", { tab: activeTab, masterScope, periodStage });
+          renderPeriods(container, profile);
+          [...container.querySelectorAll("[data-bell-stage]")].find(button => button.dataset.bellStage === stage)?.focus();
+        },
+      }, [
+        el("span", { class: "tt-bell-card__icon", "aria-hidden": "true" }, icon(BELL_ICONS[stage])),
+        el("span", { class: "tt-bell-card__copy" }, [
+          el("strong", {}, bellLabel(stage)), el("span", {}, description),
+          el("small", {}, status),
+        ]),
+        selected ? icon("check_circle", { "aria-hidden": "true" }) : null,
+      ]);
+    });
+    return buttons.length ? el("div", { class: "tt-bell-group", role: "group", "aria-label": title }, [
+      el("h4", {}, title), el("div", { class: "tt-bell-group__cards" }, buttons),
+    ]) : null;
+  });
+  container.append(el("section", { class: "tt-bell-picker", "aria-labelledby": "tt-bell-heading" }, [
+    el("h3", { id: "tt-bell-heading" }, "Bell schedules"),
+    el("div", { class: "tt-bell-picker__groups" }, groups),
   ]));
+}
+
+function renderPeriods(container, profile) {
+  container.replaceChildren();
+  const schedules = new Map();
+  for (const period of periods) {
+    const scope = period.curriculumStage || "";
+    if (!schedules.has(scope)) schedules.set(scope, []);
+    schedules.get(scope).push(period);
+  }
+  renderBellPicker(container, profile, schedules);
+  const schedule = schedules.get(periodStage) || [];
+  const usesShared = !!periodStage && !schedule.length && !!schedules.get("")?.length;
 
   const roomSwitch = el("input", {
     type: "checkbox",
@@ -2604,7 +2652,7 @@ function renderPeriods(container, profile) {
       }
     },
   });
-  container.append(el("div", { class: "field" }, [
+  container.append(el("div", { class: "tt-bell-room" }, [
     el("label", { class: "checklist-item" }, [roomSwitch, "Use named rooms"]),
     el("p", { id: "tt-room-mode-help", class: "text-muted text-xs" },
       "Lessons use the class’s usual classroom by default. Enable this to name specific rooms or venues and check their bookings."),
@@ -2624,18 +2672,20 @@ function renderPeriods(container, profile) {
   const totalDayHours = `${Math.floor(totalDayMins / 60)}h ${totalDayMins % 60}m`;
   const daySpan = schedule.length ? `${schedule[0].startTime} to ${schedule.at(-1).endTime} (${totalDayHours})` : "None";
 
-  container.append(
+  const editor = el("section", { id: "tt-bell-editor", "aria-labelledby": "tt-bell-editor-heading" });
+  container.append(editor);
+  editor.append(
     el("div", {
       style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;"
     }, [
       el("div", {}, [
-        el("h3", { style: "margin:0 0 2px; color:var(--color-primary-900); font-family:var(--font-display);" }, "Instructional Periods & Bell Times"),
+        el("h3", { id: "tt-bell-editor-heading", style: "margin:0 0 2px; color:var(--color-primary-900);" }, bellLabel(periodStage)),
         el("p", { class: "text-muted text-xs", style: "margin:0;" },
-          schedule.some((p) => p.weekday) ? `${weeklyTeachingCapacity(schedule, DAYS)} teaching periods per week` :
+          !schedule.length ? "" : schedule.some((p) => p.weekday) ? `${weeklyTeachingCapacity(schedule, DAYS)} teaching periods per week` :
             `${lessonCount} Lessons (${lessonTotalMins} min) · ${breakCount} Breaks (${breakTotalMins} min) · School Day: ${daySpan}`
         ),
       ]),
-      el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; align-items:center;" }, [
+      schedule.length ? el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; align-items:center;" }, [
         el("button", {
           type: "button",
           class: "btn btn--primary btn--sm",
@@ -2653,27 +2703,26 @@ function renderPeriods(container, profile) {
           title: "Replace periods for the selected schedule with editable starter times",
           onClick: () => handleResetStandardSchedule(profile, container)
         }, [icon("restore", "text-xs"), "Load starter schedule"]),
-      ]),
+      ]) : null,
     ]),
-    el("div", {
+    schedule.length ? el("div", {
       class: "callout callout--info",
       style: "margin-bottom:16px; font-size:12px; display:flex; align-items:flex-start; gap:10px;",
     }, [
       icon("info", "text-sm", "style: flex-shrink:0; margin-top:2px;"),
-      el("div", {}, [
-        el("b", {}, "How Bell Times & Breaks Work in the Scheduler: "),
-        "The automated scheduler assigns lessons exclusively into 'Lesson' periods. Mark your Short Break, Second Break, and Lunch as 'Break' so the scheduler protects those slots and leaves them completely free. Use the ▲ / ▼ arrows to move periods, or '+ Insert Before' to add lessons before any break.",
-      ]),
-    ])
+      "Mark breaks and lunch as Break to keep them free when generating the timetable.",
+    ]) : null
   );
 
   if (!schedule.length) {
-    container.append(
+    editor.append(
       el("div", { class: "card", style: "text-align:center; padding:36px 20px; max-width:540px; margin:20px auto;" }, [
         icon("schedule", "text-lg", "style: font-size:40px; color:var(--color-ink-soft); margin-bottom:12px;"),
-        el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, "No Periods Configured"),
-        el("p", { class: "text-muted text-xs", style: "margin-bottom:18px;" }, "Set the lesson and break times for this schedule, or start with editable suggested times."),
-        el("div", { style: "display:flex; justify-content:center; gap:8px;" }, [
+        el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, usesShared ? "Using the shared schedule" : "No periods configured"),
+        el("p", { class: "text-muted text-sm", style: "margin-bottom:18px;" }, usesShared
+          ? "This level uses the shared bell times until you save its own periods."
+          : "Add your own lesson and break times or load an editable starter schedule."),
+        el("div", { style: "display:flex; justify-content:center; flex-wrap:wrap; gap:8px;" }, [
           el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => handleResetStandardSchedule(profile, container) }, [icon("restore", "text-xs"), "Load starter schedule"]),
           el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => openPeriodModal(profile, null, container) }, [icon("add", "text-xs"), "Add Custom Period"]),
         ]),
@@ -2833,7 +2882,7 @@ function renderPeriods(container, profile) {
 
   table.append(tbody);
   tableWrap.append(table);
-  container.append(tableWrap);
+  editor.append(tableWrap);
 }
 
 // ------------------------------------------------ Moving & Retiming Periods --
@@ -2879,9 +2928,11 @@ async function handleRenumberPeriods(profile, container) {
   const lessonPeriods = periods.filter((p) => (p.curriculumStage || "") === periodStage && !isBreakPeriod(p));
   if (!lessonPeriods.length) return toast("No lesson periods to renumber.", "error");
 
-  if (!confirm(`Renumber ${lessonPeriods.length} instructional periods sequentially as "Period 1", "Period 2"... in chronological order? (Breaks will keep their custom names).`)) {
-    return;
-  }
+  if (!await confirmAction({
+    title: "Renumber lessons?",
+    message: `Rename ${lessonPeriods.length} lessons in ${bellLabel(periodStage)} in chronological order. Break names stay the same.`,
+    label: "Renumber lessons",
+  })) return;
 
   const updated = lessonPeriods.map((p, index) => ({ ...p, name: `Period ${index + 1}` }));
 
@@ -2897,10 +2948,15 @@ async function handleRenumberPeriods(profile, container) {
 
 async function handleResetStandardSchedule(profile, container) {
   const stage = periodStage;
-  const label = CURRICULUM_STAGES[stage]?.label || "Shared bell schedule";
-  if (!confirm(`Load starter periods for ${label}? This replaces the periods in the selected schedule.`)) {
-    return;
+  const label = bellLabel(stage);
+  const hasOwnPeriods = periods.some(period => (period.curriculumStage || "") === stage);
+  let message = `Replace the saved bell times for ${label} with editable starter times?`;
+  if (!hasOwnPeriods) {
+    message = stage
+      ? `Use separate bell times for ${label} when planning timetables and assigning new lessons?`
+      : "Set up default bell times for levels without their own schedule?";
   }
+  if (!await confirmAction({ title: "Load starter schedule?", message, label: "Load schedule", danger: hasOwnPeriods })) return;
   try {
     await resetToStandardPeriods(profile.uid, stage);
     periods = await listPeriods(true);
@@ -2914,9 +2970,9 @@ async function handleResetStandardSchedule(profile, container) {
 // ---------------------------------------------------- Add/Insert/Edit Modal --
 
 function openPeriodModal(profile, existing, container, insertContext = null) {
-  const curriculumStage = existing?.curriculumStage || periodStage;
+  const curriculumStage = existing ? existing.curriculumStage || "" : periodStage;
   const schedule = periods.filter((period) => (period.curriculumStage || "") === curriculumStage);
-  const lessonDuration = ["prePrimary", "lowerPrimary"].includes(curriculumStage) ? 30 : 40;
+  const lessonDuration = starterLessonMinutes(curriculumStage);
   const isEdit = !!existing;
   const body = el("form", {});
 
@@ -3117,6 +3173,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     : "Add New Period";
 
   body.append(
+    el("p", { class: "modal__summary" }, bellLabel(curriculumStage)),
     typeToggleWrap,
     el("div", { class: "field" }, [
       el("label", { for: weekday.id }, "Teaching day"), weekday,
@@ -3167,7 +3224,7 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
     ])
   );
 
-  const close = openModal(modalTitle, body);
+  const close = openModal({ title: modalTitle, body, symbol: "schedule" });
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3232,7 +3289,11 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
 }
 
 async function handleDeletePeriod(profile, period, container) {
-  if (!confirm(`Delete "${period.name}" (${period.startTime}–${period.endTime}) from this bell schedule?`)) return;
+  if (!await confirmAction({
+    title: "Delete period?",
+    message: `Remove ${period.name} (${period.startTime}–${period.endTime}) from ${bellLabel(period.curriculumStage || "")}?`,
+    label: "Delete period", danger: true,
+  })) return;
   try {
     await deletePeriod(profile.uid, period.id);
     periods = await listPeriods(true);

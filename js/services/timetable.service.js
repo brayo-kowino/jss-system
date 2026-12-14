@@ -224,10 +224,14 @@ export async function batchUpdatePeriods(userId, updatedPeriods) {
   if (updatedPeriods?.length) await savePeriodChanges(userId, updatedPeriods, "batch_update_periods");
 }
 
-function periodTemplate(stage) {
-  if (!["prePrimary", "lowerPrimary", "upperPrimary"].includes(stage)) return DEFAULT_PERIODS;
-  const minutes = stage === "upperPrimary" ? 40 : 30;
-  const count = stage === "prePrimary" ? 5 : stage === "lowerPrimary" ? 6 : 7;
+export function starterLessonMinutes(stage) {
+  return stage === "lowerPrimary" ? 30 : 40;
+}
+
+export function starterBellSchedule(stage) {
+  if (stage !== "lowerPrimary" && stage !== "upperPrimary") return DEFAULT_PERIODS;
+  const minutes = starterLessonMinutes(stage);
+  const count = stage === "lowerPrimary" ? 6 : 7;
   let time = 8 * 60;
   const makePeriod = (name, duration, isBreak = false) => {
     const startTime = minutesToTime(time);
@@ -247,12 +251,12 @@ function periodTemplate(stage) {
 export async function resetToStandardPeriods(userId, curriculumStage = "") {
   const schoolId = getCurrentSchoolId();
   if (!schoolId) return;
+  if (curriculumStage && !Object.hasOwn(CURRICULUM_STAGES, curriculumStage)) throw new Error("Choose a curriculum level.");
   const [snap, schedule] = await Promise.all([
     getDocsFromServer(query(collection(db, "periods"), where("schoolId", "==", schoolId))),
     readSchedule(schoolId, { fromServer: true }),
   ]);
-  if (curriculumStage && !Object.hasOwn(CURRICULUM_STAGES, curriculumStage)) throw new Error("Choose a curriculum level.");
-  const template = periodTemplate(curriculumStage);
+  const template = starterBellSchedule(curriculumStage);
   const current = snap.docs.filter((item) => (item.data().curriculumStage || "") === curriculumStage);
   const currentIds = new Set(current.map(({ id }) => id));
   const standard = new Map(template.map((period) => [

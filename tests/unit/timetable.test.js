@@ -128,7 +128,7 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
 
   it("generates a mixed-school timetable using the learning areas and counts for each grade", () => {
     const subjects = starterLearningAreas("both");
-    const cohorts = ["PP2", "Grade 2", "Grade 5", "Grade 7"].map((grade) => ({ grade }));
+    const cohorts = ["Grade 2", "Grade 5", "Grade 7"].map((grade) => ({ grade }));
     const draft = createTimetableDraft({ cohorts, subjects, instructionalPeriods: standardBell, attempts: 2 });
     expect(draft.scheduled).toBe(draft.target);
     expect(draft.issues.every((issue) => !issue.unscheduled && !issue.missingDouble)).toBe(true);
@@ -139,7 +139,6 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
     expect(creative).toHaveLength(7);
     expect(creative.filter(({ isDouble }) => isDouble)).toHaveLength(4);
     expect(new Set(creative.map(({ day }) => day)).size).toBe(5);
-    expect(draft.slots.filter(({ grade, subjectCode }) => grade === "PP2" && subjectCode === "PP-CREATIVE")).toHaveLength(6);
     expect(draft.slots.filter(({ grade, subjectCode }) => grade === "Grade 5" && subjectCode === "SCI-TECH")).toHaveLength(4);
     expect(draft.slots.filter(({ grade, subjectCode }) => grade === "Grade 7" && subjectCode === "SCI")).toHaveLength(5);
   });

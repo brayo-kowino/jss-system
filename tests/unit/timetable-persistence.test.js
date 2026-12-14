@@ -140,26 +140,46 @@ describe("Publishing a timetable draft", () => {
     await assignSlot("admin", junior);
     await expect(updatePeriod("admin", "lower", { name: "Period 1", endTime: "08:40" })).rejects.toThrow(/double-booked/);
     expect(firestore.docs.get("periods/lower").endTime).toBe("08:30");
-    await resetToStandardPeriods("admin", "prePrimary");
+    await expect(resetToStandardPeriods("admin", "prePrimary")).rejects.toThrow("Choose a curriculum level.");
+    await resetToStandardPeriods("admin", "upperPrimary");
     expect(await listPeriods(true)).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "junior", curriculumStage: "junior", endTime: "09:15" }),
       expect.objectContaining({ id: "lower", curriculumStage: "lowerPrimary", endTime: "08:30" }),
-      expect.objectContaining({ name: "Period 1", curriculumStage: "prePrimary", startTime: "08:00", endTime: "08:30" }),
+      expect.objectContaining({ name: "Period 1", curriculumStage: "upperPrimary", startTime: "08:00", endTime: "08:40" }),
     ]));
   });
 
-  it("shows only the selected level's periods while editing bell times", async () => {
+  it("groups the bell schedules and loads lower-primary times without changing JSS or the shared schedule", async () => {
+    listClasses.mockResolvedValueOnce([{ grade: "Grade 3", streams: [] }, { grade: "Grade 7", streams: [] }]);
     firestore.docs.set("periods/upper", { schoolId: "school", name: "Upper lesson", startTime: "08:30", endTime: "09:10", curriculumStage: "upperPrimary" });
     firestore.docs.set("periods/junior", { schoolId: "school", name: "Junior lesson", startTime: "08:00", endTime: "08:40", curriculumStage: "junior" });
+    firestore.docs.set("periods/old-pp", { schoolId: "school", name: "Old period", startTime: "07:30", endTime: "08:00", curriculumStage: "prePrimary" });
     await listPeriods(true);
     const context = { profile: { role: "admin", uid: "admin" }, params: { tab: "periods" } };
     document.body.append(await timetableView.render(context));
-    const select = document.querySelector("#tt-period-stage");
-    select.value = "upperPrimary";
-    select.dispatchEvent(new Event("change"));
-    const table = document.querySelector(".reports-table");
-    expect(table.textContent).toContain("Upper lesson");
-    expect(table.textContent).not.toContain("Junior lesson");
+    const card = stage => document.querySelector(`[data-bell-stage="${stage}"]`);
+    const editor = () => document.querySelector("#tt-bell-editor");
+    expect(card("upperPrimary").closest('[role="group"]').getAttribute("aria-label")).toBe("Primary");
+    expect(card("junior").closest('[role="group"]').getAttribute("aria-label")).toBe("Junior Secondary");
+    expect(card("prePrimary")).toBeNull();
+    expect(editor().textContent).toContain("Junior lesson");
+    card("upperPrimary").click();
+    expect(editor().textContent).toContain("Upper lesson");
+    expect(editor().textContent).not.toContain("Junior lesson");
+    card("lowerPrimary").click();
+    expect(editor().textContent).toContain("Using the shared schedule");
+    expect(card("lowerPrimary").textContent).toContain("30 min");
+    const button = (label, root = document) => [...root.querySelectorAll("button")]
+      .find(el => el.textContent.trim() === label);
+    const starter = [...editor().querySelectorAll("button")].find(el => el.textContent.includes("Load starter schedule"));
+    starter.click();
+    button("Load schedule", document.querySelector(".modal")).click();
+    await vi.waitFor(() => expect(card("lowerPrimary").textContent).toContain("8 saved periods"));
+    const lower = (await listPeriods(true)).filter(({ curriculumStage }) => curriculumStage === "lowerPrimary");
+    expect(lower.find(period => period.name === "Period 1").endTime).toBe("08:30");
+    expect(firestore.docs.get("periods/p1").endTime).toBe("08:40");
+    expect(firestore.docs.get("periods/junior").name).toBe("Junior lesson");
+    expect(firestore.docs.has("periods/old-pp")).toBe(true);
   });
 
   it("counts the revised teacher workload on manual edits and rejects overloaded drafts", async () => {
@@ -326,10 +346,10 @@ describe("Publishing a timetable draft", () => {
     expect(scope("JSS").getAttribute("aria-pressed")).toBe("true");
     expect(rows()).toEqual(["Grade 7 Blue"]);
 
-    scope("Below JSS").click();
-    expect(rows()).toEqual(["PP2", "Grade 3", "Grade 6"]);
+    scope("Primary").click();
+    expect(rows()).toEqual(["Grade 3", "Grade 6"]);
     [...document.querySelectorAll("button")].find((button) => button.textContent.includes("Export Excel (.xlsx)")).click();
-    await vi.waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(expect.any(Blob), expect.stringContaining("Below_JSS")));
+    await vi.waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(expect.any(Blob), expect.stringContaining("Primary")));
     const [blob] = triggerBlobDownload.mock.calls[0];
     const XLSX = await import("xlsx/xlsx.mjs");
     const workbook = XLSX.read(await blob.arrayBuffer());

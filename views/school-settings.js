@@ -26,7 +26,7 @@ const SETTINGS_GROUPS = [
     { id: "leadership", label: "Leadership & signatures", icon: "badge", description: "Manage leadership details and signatures for school documents.", terms: "principal head teacher deputy designations signatories report cards signature upload" },
   ] },
   { label: "Academics", sections: [
-    { id: "curriculum", label: "Curriculum", icon: "school", description: "Choose the CBC levels your school offers.", terms: "primary junior JSS pre-primary grades learning areas pathways school type" },
+    { id: "curriculum", label: "Curriculum", icon: "school", description: "Choose the CBC levels your school offers.", terms: "primary junior JSS grades learning areas pathways school type" },
     { id: "calendar", label: "Academic calendar", icon: "event", description: "Set the active academic period and term dates.", terms: "year term opening closing reopening school dates schedule" },
     { id: "grading", label: "Grading scale", icon: "grading", description: "Set percentage bands, points and remarks used in saved results.", terms: "CBC grade range minimum maximum levels competency marks assessment points remarks" },
   ] },

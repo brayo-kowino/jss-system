@@ -1,3 +1,59 @@
+.tt-bell-picker { margin-bottom: var(--sp-4); }
+.tt-bell-picker__groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: var(--sp-4);
+}
+.tt-bell-picker h3 { margin: 0 0 var(--sp-3); color: var(--color-primary-900); }
+.tt-bell-group h4 { margin: 0 0 var(--sp-2); color: var(--color-ink-soft); font: 700 var(--fs-sm)/1.4 var(--font-body); }
+.tt-bell-group__cards { display: grid; gap: var(--sp-2); }
+.tt-bell-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-primary-900);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tt-bell-card:hover { border-color: var(--color-primary-600); }
+.tt-bell-card[aria-pressed="true"] {
+  border-color: var(--color-primary-600);
+  background: color-mix(in srgb, var(--color-primary-100) 40%, var(--color-surface));
+  box-shadow: inset 3px 0 var(--color-gold);
+}
+.tt-bell-card__icon {
+  display: grid;
+  flex: 0 0 32px;
+  height: 32px;
+  place-items: center;
+  color: var(--color-primary-700);
+  background: var(--color-primary-100);
+  border-radius: var(--radius-md);
+}
+.tt-bell-card__copy { display: grid; gap: 2px; flex: 1; min-width: 0; line-height: 1.4; }
+.tt-bell-card__copy strong { font-size: var(--fs-sm); }
+.tt-bell-card__copy > span, .tt-bell-card__copy small { color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.tt-bell-card__copy small { font-weight: 650; }
+.tt-bell-card > .icon { color: var(--color-primary-700); font-size: 18px; }
+.tt-bell-room {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-4);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+}
+.tt-bell-room label, .tt-bell-room p { margin: 0; }
+
 /* Timetable sheets */
 .tt-chart {
   --tt-paper: #fff;

@@ -16,9 +16,6 @@ const UPPER_PRIMARY_WEEKLY = {
 const LOWER_PRIMARY_WEEKLY = {
   IND: 2, ENG: 5, KIS: 4, KSL: 4, MATH: 5, RE: 3, CRE: 3, IRE: 3, HRE: 3, ENV: 4, CREATIVE: 7, PPI: 1,
 };
-const PRE_PRIMARY_WEEKLY = {
-  LANG: 5, MATH: 5, CREATIVE: 6, ENV: 5, RE: 3, CRE: 3, IRE: 3, HRE: 3, PPI: 1,
-};
 
 const AREA_CODES = new Map([
   ["english", "ENG"], ["integrated science", "SCI"], ["creative arts and sports", "CRA"],
@@ -28,8 +25,8 @@ const AREA_CODES = new Map([
   ["science and technology", "SCT"], ["creative arts", "CRA"],
   ["indigenous language activities", "IND"], ["indigenous language", "IND"], ["indigenous languages", "IND"],
   ["english language activities", "ENG"], ["kiswahili language activities", "KIS"], ["kenya sign language activities", "KSL"],
-  ["language activities", "LANG"], ["mathematical activities", "MATH"], ["environmental activities", "ENV"],
-  ["creative activities", "CREATIVE"], ["psychomotor and creative activities", "CREATIVE"],
+  ["mathematical activities", "MATH"], ["environmental activities", "ENV"],
+  ["creative activities", "CREATIVE"],
   ["religious activities", "RE"], ["religious education activities", "RE"],
   ["pastoral religious instruction programme", "PPI"],
 ]);
@@ -40,7 +37,6 @@ function timetableStage(grade) {
 }
 
 const planDefaults = {
-  prePrimary: { weekly: PRE_PRIMARY_WEEKLY, double: "CREATIVE" },
   lowerPrimary: { weekly: LOWER_PRIMARY_WEEKLY, double: "CREATIVE" },
   upperPrimary: { weekly: UPPER_PRIMARY_WEEKLY, double: "CRA" },
   junior: { weekly: DEFAULT_WEEKLY, double: "SCI" },
