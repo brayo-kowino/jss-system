@@ -48,13 +48,17 @@ afterEach(() => {
 describe("Routing during startup", () => {
   it("replaces login immediately while checking access and clears the status on entry", async () => {
     const app = document.getElementById("app");
-    app.innerHTML = '<form id="login-form"></form>';
+    app.innerHTML = '<div class="login-formside"><img class="seal__img"><form id="login-form"></form></div>';
+    const logo = app.querySelector("img");
     state.school.mockReturnValue({ id: "school" });
     const render = renderRoute();
     expect(app.querySelector("#login-form")).toBeNull();
     expect(app.querySelector('[role="status"]').textContent).toContain("Preparing your workspace");
+    expect(app.querySelector(".ws-brand img")).toBe(logo);
+    expect(app.querySelectorAll(".ws-stage svg .ws-head")).toHaveLength(2);
     await render;
     expect(app.textContent).toBe("Support tickets");
+    expect(app.querySelector(".workspace-loading")).toBeNull();
   });
 
   it("shows the sign-in recovery gate before rendering a protected view", async () => {

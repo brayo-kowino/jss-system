@@ -1,7 +1,7 @@
 // Both builders face inward. Mirror the second so the tools share a pivot.
 function builder(right) {
   return `
-    <g transform="${right ? "translate(520 0) scale(-1 1)" : "translate(0 0)"}">
+    <g class="${right ? "ws-right" : "ws-left"}" transform="${right ? "translate(520 0) scale(-1 1)" : "translate(0 0)"}">
       <ellipse cx="87" cy="224" rx="46" ry="6" fill="#011735" opacity=".55"/>
       <path d="M71 196v18m31-18v18" stroke="#648dbb" stroke-width="13"/>
       <path d="M56 221q0-15 15-15t15 15zm34 0q0-15 15-15t15 15z" fill="url(#ws-metal)"/>
