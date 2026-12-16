@@ -13,7 +13,7 @@
 //    with a "try again" button, and the sidebar/nav stay usable.
 // ==========================================================================
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
-import { renderShell, stopIdleTimeoutWatcher } from "./components/shell.js";
+import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
 import { showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
@@ -264,6 +264,7 @@ export async function renderRoute() {
         }
         return navigate(resolvePostLoginDestination(profile, routes, getDefaultRoute));
       }
+      stopShellListeners();
       const view = await loadView(path, route);
       if (isStale()) return;
       const content = await view.render({ profile, params });
@@ -276,6 +277,7 @@ export async function renderRoute() {
     }
 
     if (!profile) {
+      stopShellListeners();
       document.querySelectorAll(".signout-modal-backdrop").forEach((el) => el.remove());
       const target = rawHash || (typeof location !== "undefined" ? location.hash : "");
       if (target && !["#/login", "#/", "#", ""].includes(target.trim())) {

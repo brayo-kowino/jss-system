@@ -87,7 +87,7 @@ export async function createLoginApproval(uid, deviceInfo) {
  * @param {Function} callback - Called on every change with the approval document data
  * @returns {Function} - The unsubscribe function to detach the listener
  */
-export function watchLoginApproval(uid, approvalId, callback) {
+export function watchLoginApproval(uid, approvalId, callback, onError = () => {}) {
   const docRef = doc(db, "users", uid, "login_approvals", approvalId);
   return onSnapshot(docRef, (snap) => {
     if (snap.exists()) {
@@ -95,7 +95,7 @@ export function watchLoginApproval(uid, approvalId, callback) {
     } else {
       callback(null);
     }
-  });
+  }, onError);
 }
 
 /**
@@ -106,13 +106,13 @@ export function watchLoginApproval(uid, approvalId, callback) {
  * @param {Function} callback - Called on every change with an array of pending approvals
  * @returns {Function} - The unsubscribe function to detach the listener
  */
-export function watchPendingApprovals(uid, callback) {
+export function watchPendingApprovals(uid, callback, onError = () => {}) {
   const approvalsRef = collection(db, "users", uid, "login_approvals");
   const q = query(approvalsRef, where("status", "==", "pending"));
   return onSnapshot(q, (snap) => {
     const pendingApprovals = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     callback(pendingApprovals);
-  });
+  }, onError);
 }
 
 /**

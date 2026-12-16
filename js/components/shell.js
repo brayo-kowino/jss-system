@@ -346,6 +346,15 @@ function teardownNotifListeners() {
   latestAnnouncements = [];
 }
 
+export function stopShellListeners() {
+  teardownNotifListeners();
+  if (window.__jssApprovalUnsub) {
+    window.__jssApprovalUnsub();
+    window.__jssApprovalUnsub = null;
+  }
+  document.getElementById("jss-approval-modal")?.remove();
+}
+
 function startNotifListeners(profile, badgeEl, ticketBadgeEl) {
   notifBadgeEl = badgeEl;
   supportBadgeEl = ticketBadgeEl;
@@ -767,7 +776,7 @@ export function stopIdleTimeoutWatcher() {
 }
 
 export function renderShell(app, profile, activePath, initialContent) {
-  teardownNotifListeners();
+  stopShellListeners();
   getCommandPalette().then((m) => m.initCommandPalette(profile)).catch(() => {});
   // The whole shell rebuilds on every navigation, which would otherwise
   // reset the sidebar's scroll position back to the top each time.
@@ -1248,6 +1257,8 @@ export function renderShell(app, profile, activePath, initialContent) {
       // Show the most recent pending approval from an unapproved device
       const req = unapproved[0];
       showApprovalModal(req, profile);
+    }, (error) => {
+      if (shell.isConnected) console.warn("Login approval updates unavailable:", error);
     });
   }
 

@@ -1,32 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
+  profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
   supportView: vi.fn(), fatalError: vi.fn(),
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
-  getCurrentProfile: () => ({ uid: "staff", role: "admin", schoolId: "school" }),
+  getCurrentProfile: state.profile,
   getCurrentSchool: state.school,
   refreshCurrentSchool: state.refreshSchool,
   getAuthGateStatus: state.gate,
 }));
-vi.mock("../../js/components/shell.js", () => ({ renderShell: state.mountShell, stopIdleTimeoutWatcher: vi.fn() }));
+vi.mock("../../js/components/shell.js", () => ({ renderShell: state.mountShell, stopIdleTimeoutWatcher: vi.fn(), stopShellListeners: vi.fn() }));
 vi.mock("../../js/components/auth-gate.js", () => ({
   renderApprovalGate: vi.fn(), renderTwoFactorGate: vi.fn(), renderDeviceLimitGate: vi.fn(), renderRegistrationErrorGate: vi.fn(),
 }));
 vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: () => ({ active: true }) }));
 vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatalError, renderInlineError: vi.fn() }));
-vi.mock("../../views/login.js", () => ({}));
+vi.mock("../../views/login.js", () => ({ render: () => document.createElement("form") }));
 vi.mock("../../views/support.js", () => ({ render: state.supportView }));
 
 import { renderRoute } from "../../js/router.js";
 import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";
+import { stopShellListeners } from "../../js/components/shell.js";
 
 beforeEach(() => {
   vi.resetAllMocks();
   history.replaceState(null, "", "/app/#/support");
   document.body.innerHTML = '<div id="app"></div>';
+  state.profile.mockReturnValue({ uid: "staff", role: "admin", schoolId: "school" });
   state.gate.mockResolvedValue(null);
   state.mountShell.mockImplementation((app, profile, path, initialContent) => {
     const main = document.createElement("main");
@@ -46,6 +48,13 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
+  it("stops authenticated shell listeners when showing login", async () => {
+    state.profile.mockReturnValue(null);
+    history.replaceState(null, "", "/app/#/login");
+    await renderRoute();
+    expect(stopShellListeners).toHaveBeenCalledOnce();
+    expect(state.mountShell).not.toHaveBeenCalled();
+  });
   it("replaces login immediately while checking access and clears the status on entry", async () => {
     const app = document.getElementById("app");
     app.innerHTML = '<div class="login-formside"><img class="seal__img"><form id="login-form"></form></div>';

@@ -211,6 +211,12 @@ export function renderApprovalGate(gate, onDone) {
         window.location.hash = "#/login";
       }, 3000);
     }
+  }, () => {
+    if (!wrap.isConnected) return;
+    statusEl.replaceChildren(
+      el("p", { class: "approval-wait__denied", role: "alert" },
+        "Could not check the approval request. Refresh to try again, or cancel and sign out."),
+    );
   });
 
   cancelBtn.addEventListener("click", async () => {
