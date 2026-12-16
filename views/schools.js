@@ -251,7 +251,11 @@ function openSchoolActions(profile, school, trial, trigger) {
     ]),
     el("section", { class: "platform-admin__manage-group" }, [
       el("h4", {}, "Account access"),
-      action("Recover administrator account", "shield", () => openAccountRecoveryModal(school.id, school.adminEmail, profile)),
+      action("Open support snapshot", "manage_search", async () => {
+        const { navigateWithParams } = await import("../js/router.js");
+        navigateWithParams("/platform-tickets", { lookup: school.id });
+      }),
+      action("Recover administrator account", "shield", () => openAccountRecoveryModal(school.id, null, profile)),
       action(suspended ? "Reactivate school" : "Suspend school", suspended ? "play_circle" : "pause_circle", () => toggleStatus(profile, school, trigger), !suspended),
     ]),
   ]);

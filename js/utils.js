@@ -10,6 +10,8 @@ export function toast(message, type = "info", ms = 4000) {
   }
   const el = document.createElement("div");
   el.className = `toast${type !== "info" ? ` toast--${type}` : ""}`;
+  el.setAttribute("role", type === "error" ? "alert" : "status");
+  el.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
   el.textContent = message;
   root.appendChild(el);
 

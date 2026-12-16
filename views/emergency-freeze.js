@@ -97,15 +97,17 @@ export async function render() {
           "Two-factor authentication and device approvals cleared"
         ]),
         el("div", { style: "display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #0f172a;" }, [
-          icon("check_circle", "text-success text-sm"),
-          `High-priority security incident ticket #${(data.ticketId || "EMERGENCY").slice(0, 8)} opened`
+          icon(data.ticketId ? "check_circle" : "warning", data.ticketId ? "text-success text-sm" : "text-warning text-sm"),
+          data.ticketId ? `High-priority security incident ticket #${data.ticketId.slice(0, 8)} opened` : "Security ticket could not be confirmed"
         ]),
       ]),
 
       el("div", { style: "background: #fffbeb; border: 1px solid #fef3c7; border-radius: 10px; padding: 14px; margin-bottom: 24px; text-align: left;" }, [
         el("div", { style: "font-weight: 600; color: #92400e; font-size: 13px; margin-bottom: 4px;" }, "What happens next?"),
         el("p", { style: "font-size: 12px; color: #78350f; margin: 0; line-height: 1.5;" },
-          "Our platform security desk has been alerted. An engineer will verify your identity via the official school administration phone lines before re-issuing clean temporary credentials."
+          data.ticketId
+            ? "Our platform security desk has been alerted. An engineer will verify your identity via the official school administration phone lines before re-issuing clean temporary credentials."
+            : "Your account is frozen, but we could not confirm a support ticket. Call +254 702 495 776 now for identity verification and recovery."
         ),
       ]),
 

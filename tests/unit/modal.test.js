@@ -101,11 +101,28 @@ describe("Modal Component (js/components/modal.js)", () => {
     const submit = el("button", { type: "submit" }, "Save");
     const form = el("form", {}, [el("input"), submit]);
     const close = openModal("Edit", form);
+    expect(document.activeElement).toBe(form.querySelector("input"));
     expect(form.querySelector(".modal__footer button")).toBe(submit);
     expect(submit.form).toBe(form);
     expect(form.querySelector(".modal__fields input")).toBeTruthy();
     close();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps keyboard focus inside the top dialog", () => {
+    const outside = el("button", {}, "Outside");
+    document.body.append(outside);
+    const form = el("form", {}, [el("input"), el("button", { type: "submit" }, "Save")]);
+    const close = openModal("Edit", form);
+    const controls = [...document.querySelectorAll(".modal button, .modal input")];
+    controls.forEach(control => { control.getClientRects = () => [{}]; });
+    outside.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(controls[0]);
+    controls.at(-1).focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(controls[0]);
+    close();
   });
 
   it("dismisses only the top confirmation and requires an explicit yes", async () => {

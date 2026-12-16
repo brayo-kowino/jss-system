@@ -136,10 +136,13 @@ export function openModal(titleOrConfig, bodyNode, extraClass = "") {
     if (e.defaultPrevented || dialogs.at(-1) !== backdrop) return;
     if (e.key === "Escape") {
       close();
-    } else if (e.key === "Tab" && modal.contains(document.activeElement)) {
+    } else if (e.key === "Tab") {
       const controls = [...modal.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=true]")]
-        .filter(node => node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length);
-      if (controls.length && document.activeElement === (e.shiftKey ? controls[0] : controls.at(-1))) {
+        .filter(node => node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[hidden],[inert]") && node.getClientRects().length);
+      if (controls.length && !modal.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+      } else if (controls.length && document.activeElement === (e.shiftKey ? controls[0] : controls.at(-1))) {
         e.preventDefault();
         (e.shiftKey ? controls.at(-1) : controls[0]).focus();
       }
@@ -154,7 +157,9 @@ export function openModal(titleOrConfig, bodyNode, extraClass = "") {
     if (e.target === backdrop) close();
   });
   document.body.append(backdrop);
-  const initial = modal.querySelector(".modal__footer .btn--ghost") || header.querySelector("button");
+  const initial = modal.querySelector("[autofocus]") ||
+    (body?.tagName === "FORM" ? modal.querySelector("input:not([type='hidden']):not(:disabled), select:not(:disabled), textarea:not(:disabled)") : null) ||
+    modal.querySelector(".modal__footer .btn--ghost") || header.querySelector("button");
   initial.focus({ preventScroll: true });
 
   let isClosing = false;

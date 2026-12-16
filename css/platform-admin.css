@@ -98,6 +98,12 @@
 .platform-admin__contact { display: grid; gap: var(--sp-1); }
 .platform-admin__contact .icon { flex: none; font-size: 1rem; color: var(--color-ink-soft); }
 .platform-admin__announcement { display: grid; gap: var(--sp-1); max-width: 54ch; }
+.support-queue-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.support-queue-metrics .platform-admin__metric:last-child .platform-admin__metric-icon { color: var(--color-red); background: color-mix(in srgb, var(--color-red) 12%, transparent); }
+.platform-admin__error-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.platform-admin__severity { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 750; letter-spacing: .02em; background: var(--color-surface-alt); color: var(--color-ink-soft); }
+.platform-admin__severity--critical { background: color-mix(in srgb, var(--color-red) 14%, var(--color-white)); color: var(--color-red); }
+.platform-admin__severity--warning { background: color-mix(in srgb, var(--color-gold) 25%, var(--color-white)); color: var(--color-ink); }
 
 .platform-admin__manage-list { display: grid; gap: var(--sp-3); }
 .platform-admin__manage-group { display: grid; gap: var(--sp-1); }
@@ -130,8 +136,60 @@
 .platform-admin__trace { max-height: 300px; margin: 0; white-space: pre-wrap; overflow: auto; }
 .platform-admin__stack { display: grid; gap: var(--sp-3); min-width: 0; }
 
+.support-account__form .field { flex: 1 1 340px; max-width: 560px; }
+.support-account .platform-admin__section-head p { margin: var(--sp-1) 0 0; }
+.support-account__body { display: grid; gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
+.support-account__heading { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--color-line); }
+.support-account__heading h3 { margin: 0; font-size: var(--fs-lg); }
+.support-account__heading p { margin-top: var(--sp-1); }
+.support-account__facts, .support-account__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--sp-2); margin: 0; }
+.support-account__facts > div, .support-account__metric { min-width: 0; padding: var(--sp-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface-alt); }
+.support-account__facts dt, .support-account__metric dt { color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.support-account__facts dd, .support-account__metric dd { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; font-weight: 700; }
+.support-account__metric dd { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+.support-account__panel { min-width: 0; border: 1px solid var(--color-line); border-radius: var(--radius-md); overflow: hidden; }
+.support-account__panel h4 { margin: 0; padding: var(--sp-3); background: var(--color-surface-alt); font-size: var(--fs-sm); }
+.support-account__panel > p { padding: var(--sp-3); }
+.support-account__list { margin: 0; padding: 0; list-style: none; }
+.support-account__row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-3); border-top: 1px solid var(--color-line); overflow-wrap: anywhere; }
+.support-account__row > div { display: grid; gap: var(--sp-1); min-width: 0; }
+.support-account__verify { display: flex; align-items: start; gap: var(--sp-2); padding: var(--sp-3); color: var(--color-ink-soft); font-size: var(--fs-sm); }
+.support-account__verify input { flex: none; margin-top: 3px; }
+.support-account__notice { margin: 0; padding: var(--sp-3); border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-red) 10%, var(--color-white)); color: var(--color-red); }
+.recovery-step-up { display: grid; gap: var(--sp-3); }
+.recovery-step-up > p { margin: 0; }
+.recovery-step-up .field { margin: 0; }
+.recovery-step-up__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); padding-top: var(--sp-3); border-top: 1px solid var(--color-line); }
+.recovery-panel, .recovery-result { display: grid; gap: var(--sp-4); min-width: 0; width: min(100%, 560px); }
+.recovery-panel__state { display: grid; justify-items: center; gap: var(--sp-2); padding: var(--sp-6) var(--sp-3); text-align: center; }
+.recovery-panel__state .spinner { width: 36px; height: 36px; }
+.recovery-panel__state h4, .recovery-panel__state p { margin: 0; }
+.recovery-panel__state > .icon { font-size: 36px; }
+.recovery-panel__status { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface-alt); }
+.recovery-panel__status--suspended { border-color: var(--color-red); }
+.recovery-panel__identity { display: flex; align-items: center; gap: var(--sp-2); color: var(--color-ink); font-weight: 700; overflow-wrap: anywhere; }
+.recovery-panel__reason { margin-top: var(--sp-1); color: var(--color-red); font-size: var(--fs-xs); font-weight: 650; }
+.recovery-panel__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.recovery-panel__stat { min-width: 0; padding: var(--sp-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface); }
+.recovery-panel__stat-value { margin-top: var(--sp-1); color: var(--color-ink); font-size: var(--fs-md); font-weight: 750; overflow-wrap: anywhere; }
+.recovery-panel__alert { padding: var(--sp-3); border: 1px solid var(--color-red); border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-red) 8%, var(--color-surface)); color: var(--color-ink); font-size: var(--fs-sm); line-height: 1.5; }
+.recovery-panel__actions { display: grid; gap: var(--sp-2); padding-top: var(--sp-3); border-top: 1px solid var(--color-line); }
+.recovery-panel__actions h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); }
+.recovery-panel__actions .btn { justify-content: center; gap: var(--sp-2); white-space: normal; text-align: center; }
+.recovery-result__success { display: grid; justify-items: center; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--color-green); border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-green) 8%, var(--color-surface)); text-align: center; }
+.recovery-result__success h4, .recovery-result__success p { margin: 0; }
+.recovery-result__icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--color-green) 18%, var(--color-surface)); color: var(--color-green); }
+.recovery-result__icon .icon { font-size: 26px; }
+.recovery-result__credentials { display: grid; gap: var(--sp-4); padding: var(--sp-4); border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface-alt); }
+.recovery-result__email { margin-top: var(--sp-1); font-family: var(--font-mono); font-weight: 700; overflow-wrap: anywhere; }
+.recovery-result__password { display: flex; gap: var(--sp-2); margin-top: var(--sp-1); }
+.recovery-result__password input { flex: 1; min-width: 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--fs-sm); }
+.recovery-result__note { padding: var(--sp-3); border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-gold) 12%, var(--color-surface)); color: var(--color-ink); font-size: var(--fs-sm); line-height: 1.5; }
+@media (max-width: 480px) { .recovery-panel__stats { grid-template-columns: 1fr; } .recovery-result__password { flex-wrap: wrap; } .recovery-result__password .btn { flex: 1 0 100%; } }
+
 @container (max-width: 800px) {
   .platform-admin__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .support-queue-metrics > :last-child { grid-column: 1 / -1; }
   .platform-admin__settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 

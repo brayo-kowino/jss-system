@@ -26,9 +26,9 @@ describe("Support ticket permissions", () => {
     });
   });
 
-  it("allows staff to submit open tickets and read support updates from their school", async () => {
+  it("requires the server workflow to create tickets and lets staff read their school tickets", async () => {
     const db = authedDb(env, "school-admin");
-    await assertSucceeds(setDoc(doc(db, "support_tickets", "new"), { ...ticket, raisedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, "support_tickets", "new"), { ...ticket, raisedAt: serverTimestamp() }));
     const tickets = await assertSucceeds(getDocs(query(collection(db, "support_tickets"), where("schoolId", "==", SCHOOL_A_ID))));
     expect(tickets.size).toBe(2);
     await assertFails(getDoc(doc(authedDb(env, "other-school"), "support_tickets", "existing")));

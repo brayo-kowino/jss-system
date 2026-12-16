@@ -21,7 +21,10 @@ vi.mock("../../js/services/audit.service.js", () => ({
   fetchLogsSince: data.logsSince, fetchRecentLogs: data.recentLogs,
   describeLog: ({ action }) => ({ label: action === "login" ? "Login" : "Record payment", icon: "history", color: "blue" }),
 }));
-vi.mock("../../js/services/auth.service.js", () => ({ listSchoolUsers: async () => [{ uid: "operator", fullName: "Sample Operator", role: "admin" }] }));
+vi.mock("../../js/services/auth.service.js", () => ({
+  listSchoolUsers: async () => [{ uid: "operator", fullName: "Sample Operator", role: "admin" }],
+  getCurrentSchool: () => ({ slug: "ees-example", adminEmail: "admin@example.test" }),
+}));
 
 import { render as renderAudit } from "../../views/audit.js";
 import { render as renderIssues } from "../../views/student-issues.js";
@@ -129,7 +132,7 @@ describe("Contact Support", () => {
   it("shows a submitted ticket as open and lets the school read its status", async () => {
     await mountSupport();
     const created = { id: "new001", status: "open", subject: "[Academic & Grading] Term grades", message: "Please check the export." };
-    data.raiseTicket.mockImplementation(async () => { data.tickets.mockResolvedValue([created, ticket]); });
+    data.raiseTicket.mockImplementation(async () => { data.tickets.mockResolvedValue([created, ticket]); return created.id; });
     button("New ticket").click();
     edit("#ticket-subject", "Term grades");
     edit("#ticket-message", created.message);

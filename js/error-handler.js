@@ -19,7 +19,10 @@ import { startConnectivityMonitor } from "./services/connectivity.js";
 export { confirmOnline } from "./services/connectivity.js";
 
 const STORAGE_KEY = "jss_error_log";
+const PENDING_KEY = "jss_error_pending";
+const PENDING_NOTES_KEY = "jss_error_notes_pending";
 const MAX_STORED_ERRORS = 20;
+const MAX_PENDING_ERRORS = 100;
 
 // ---------------------------------------------------------------------------
 // Error codes - short, shareable, not a security token. Just something a
@@ -65,7 +68,7 @@ export function classifyError(err) {
   if (raw instanceof RangeError || raw instanceof TypeError || raw instanceof ReferenceError) {
     return { kind: "script", icon: "bug_report", title: "Something went wrong", message: "" };
   }
-  return { kind: "generic", icon: "error", title: "Something went wrong", message: "That wasn't supposed to happen. Nothing has been lost and your data is safe." };
+  return { kind: "generic", icon: "error", title: "Something went wrong", message: "That action may not have completed. Check the page and try again if needed." };
 }
 
 function authMessage(code) {
@@ -86,7 +89,7 @@ export function friendlyMessage(err) {
 // never itself throw or block the UI response to the error.
 // ---------------------------------------------------------------------------
 function readLog() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); 
+  try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(value) ? value : [];
     
   } catch { return []; }
 }
@@ -94,6 +97,53 @@ function writeLog(list) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-MAX_STORED_ERRORS)));
 
    } catch { /* storage full or blocked - fine, console still has it */ }
+}
+
+function readPending() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PENDING_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function writePending(entries) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(entries.slice(-MAX_PENDING_ERRORS))); }
+  catch { /* Local storage may be disabled. Console still receives the report. */ }
+}
+
+function readPendingNotes() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PENDING_NOTES_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function writePendingNotes(entries) {
+  try { localStorage.setItem(PENDING_NOTES_KEY, JSON.stringify(entries)); return true; }
+  catch { return false; }
+}
+
+let flushing = null;
+export function flushPendingErrors() {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    for (const entry of readPending()) {
+      try {
+        await persistRemote(entry);
+        writePending(readPending().filter((item) => item.code !== entry.code));
+      } catch (error) {
+        // Authentication and connectivity can recover later. Keep the report.
+        if ((typeof navigator !== "undefined" && navigator.onLine === false) || ["permission-denied", "not-authenticated"].includes(error?.code)) break;
+      }
+    }
+    for (const item of readPendingNotes()) {
+      try {
+        await persistNote(item);
+        writePendingNotes(readPendingNotes().filter((note) => note.code !== item.code));
+      } catch { break; }
+    }
+  })().finally(() => { flushing = null; });
+  return flushing;
 }
 
 export function getStoredErrors() {
@@ -109,19 +159,26 @@ export function getStoredErrors() {
 export function reportError(err, context = {}) {
   const code = generateErrorCode();
   const info = classifyError(err);
+  const safeContext = {};
+  for (const [key, value] of Object.entries(context || {}).slice(0, 20)) {
+    safeContext[key.slice(0, 80)] = typeof value === "string" ? value.slice(0, 300) :
+      typeof value === "number" || typeof value === "boolean" ? value : String(value?.message || value).slice(0, 300);
+  }
   const entry = {
     code,
     kind: info.kind,
-    message: (err && err.message) || String(err ?? "Unknown error"),
+    message: String((err && err.message) || err || "Unknown error").slice(0, 8192),
     stack: err && err.stack ? String(err.stack).slice(0, 2000) : null,
-    path: (typeof location !== "undefined" && location.hash) || "/",
-    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+    path: String((typeof location !== "undefined" && location.hash) || "/").slice(0, 500),
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 500) : "",
     time: new Date().toISOString(),
-    context,
+    context: safeContext,
+    severity: context.severity === "warning" ? "warning" : context.severity === "fatal" ? "critical" : "error",
   };
   console.error(`[${code}]`, err, context);
   writeLog([...readLog(), entry]);
-  persistRemote(entry).catch(() => {});
+  writePending([...readPending(), entry]);
+  void flushPendingErrors();
   return code;
 }
 
@@ -133,15 +190,21 @@ async function persistRemote(entry) {
     import("./firebase-config.js"),
     import("./services/auth.service.js").catch(() => null),
   ]);
+  const profile = authSvc?.getCurrentProfile?.();
+  if (!profile?.uid) throw Object.assign(new Error("Waiting for sign-in"), { code: "not-authenticated" });
+  let context = "{}";
+  try { context = JSON.stringify(entry.context || {}).slice(0, 1000); } catch { context = "{\"unavailable\":true}"; }
   await addDoc(collection(cfg.db, "error_logs"), {
     code: entry.code,
     kind: entry.kind,
-    message: entry.message,
+    message: entry.message.slice(0, 8192),
     stack: entry.stack,
     path: entry.path,
     userAgent: entry.userAgent,
-    userId: authSvc?.getCurrentProfile?.()?.uid || null,
+    userId: profile.uid,
     schoolId: authSvc?.getCurrentSchoolId?.() || null,
+    severity: entry.severity || "error",
+    context,
     createdAt: serverTimestamp(),
   });
 }
@@ -151,13 +214,20 @@ async function persistRemote(entry) {
 async function attachNote(code, note) {
   const list = readLog().map((e) => (e.code === code ? { ...e, note } : e));
   writeLog(list);
-  try {
-    const [{ collection, addDoc, serverTimestamp }, cfg] = await Promise.all([
-      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
-      import("./firebase-config.js"),
-    ]);
-    await addDoc(collection(cfg.db, "error_reports"), { code, note, createdAt: serverTimestamp() });
-  } catch { /* stored locally at minimum */ }
+  const saved = writePendingNotes([...readPendingNotes().filter((item) => item.code !== code), { code, note }]);
+  if (!saved) return false;
+  await flushPendingErrors();
+  return !readPendingNotes().some((item) => item.code === code);
+}
+
+async function persistNote({ code, note }) {
+  const [{ collection, addDoc, serverTimestamp }, cfg, authSvc] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
+    import("./firebase-config.js"),
+    import("./services/auth.service.js").catch(() => null),
+  ]);
+  if (!authSvc?.getCurrentProfile?.()?.uid) throw new Error("Waiting for sign-in");
+  await addDoc(collection(cfg.db, "error_reports"), { code, note, createdAt: serverTimestamp() });
 }
 
 // ---------------------------------------------------------------------------
@@ -196,17 +266,17 @@ function openReportModal(code, info) {
     sendBtn.addEventListener("click", async () => {
       sendBtn.disabled = true;
       sendBtn.textContent = "Sending…";
-      await attachNote(code, note.value.trim().slice(0, 1000));
+      const sent = await attachNote(code, note.value.trim().slice(0, 1000));
       close();
-      toast("Thanks - your report was sent.", "success");
+      toast(sent ? "Thanks - your report was sent." : "Report saved on this device. We’ll send it when connected.", sent ? "success" : "info");
     });
   });
 }
 
 function reassuranceLine() {
   return el("p", { class: "error-card__reassure" }, [
-    icon("verified_user", "text-gold"),
-    "That was an error but your data is safe. Nothing was lost.",
+    icon("info", "text-gold"),
+    "This action may not have completed. Check the page before trying again.",
   ]);
 }
 
@@ -374,6 +444,22 @@ let installed = false;
 export function initErrorHandling() {
   if (installed) return;
   installed = true;
+  // Capture diagnostics that a feature handles locally and only writes to
+  // the console. The reportError console line is excluded to avoid recursion.
+  for (const level of ["warn", "error"]) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => {
+      original(...args);
+      if (typeof args[0] === "string" && /^\[EKA-[A-Z0-9-]+\]$/.test(args[0])) return;
+      if (flushing && typeof args[0] === "string" && /(?:@firebase|firestore)/i.test(args[0])) return;
+      const source = args.find((arg) => arg instanceof Error);
+      const message = typeof args[0] === "string" ? args[0] : source?.message || `Console ${level}`;
+      reportError(source || new Error(message.slice(0, 8192)), { where: `console.${level}`, severity: level === "warn" ? "warning" : "error" });
+    };
+  }
+  window.addEventListener("online", () => { void flushPendingErrors(); });
+  window.setInterval(() => { if (readPending().length || readPendingNotes().length) void flushPendingErrors(); }, 60_000);
+  void flushPendingErrors();
 
   window.addEventListener("error", (event) => {
     // Broken resource loads (script/img/link) surface here with no message.

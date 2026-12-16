@@ -1086,6 +1086,7 @@
   border: 1px solid transparent;
   font-weight: 600;
   font-size: var(--fs-sm);
+  min-height: 40px;
   cursor: pointer;
   transition: background var(--transition), border-color var(--transition), opacity var(--transition), transform 0.12s ease;
 }
@@ -1099,6 +1100,7 @@
 .btn--block { width: 100%; }
 .btn--sm { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); }
 .btn--xs {
+  min-height: 32px;
   padding: 4px 10px;
   font-size: 11px;
   font-weight: 600;
@@ -1130,6 +1132,7 @@
   border-radius: var(--radius-sm);
   background: var(--color-white);
   color: var(--color-ink);
+  min-height: 42px;
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 .field input:focus, .field select:focus, .field textarea:focus {
@@ -2023,6 +2026,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   max-height: 30dvh;
   overflow: auto;
 }
+.modal--standard .modal__header:focus-within { border-bottom-color: var(--color-primary-700); }
 .modal--standard .modal__title {
   flex: 1;
   font: 700 var(--fs-lg)/1.25 var(--font-display);
@@ -2115,6 +2119,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   .modal--standard .modal__header { gap: var(--sp-2); padding-block: 10px; }
   .modal--columns .modal__fields { grid-template-columns: minmax(0,1fr); }
   .modal--standard .field :is(input, textarea, select) { font-size: 16px; }
+  .modal--standard .modal__footer > .btn { flex: 1 1 120px; }
   .modal__assignments { display: grid; gap: var(--sp-2); }
   .modal__assignments select { width: 100%; }
 }
@@ -2127,6 +2132,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   display: flex; flex-direction: column; gap: var(--sp-2);
   z-index: 200;
   pointer-events: none;
+  width: min(420px, calc(100vw - 2 * var(--sp-4)));
 }
 .toast {
   pointer-events: auto;
@@ -2140,6 +2146,8 @@ tbody tr:hover { background: var(--color-primary-100); }
   animation: toastSlideIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
   transition: opacity 0.2s ease, transform 0.2s ease;
   cursor: pointer;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .toast--hiding {
   opacity: 0;
@@ -2148,6 +2156,10 @@ tbody tr:hover { background: var(--color-primary-100); }
 }
 .toast--error { border-left-color: var(--color-red); }
 .toast--success { border-left-color: var(--color-green); }
+
+@media (max-width: 640px) {
+  #toast-root { right: var(--sp-4); bottom: max(var(--sp-4), env(safe-area-inset-bottom)); }
+}
 
 @keyframes toastSlideIn {
   from {

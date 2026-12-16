@@ -6,6 +6,7 @@
   "scripts": {
     "verify:production": "node scripts/verify-production-release.cjs",
     "release:rules": "node scripts/verify-production-release.cjs --app-only && firebase deploy --only firestore:rules --project jss-management-system --non-interactive && npm run verify:production",
+    "release:indexes": "firebase deploy --only firestore:indexes --project jss-management-system --non-interactive",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

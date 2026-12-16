@@ -26,9 +26,9 @@
   --hero-gradient: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
 
   /* Typography */
-  --font-display: 'Georgia', 'Times New Roman', Times, serif;
-  --font-body: 'Arial', 'Helvetica Neue', Helvetica, sans-serif;
-  --font-mono: 'Courier New', Courier, monospace;
+  --font-display: 'Manrope', 'Arial', sans-serif;
+  --font-body: 'Manrope', 'Arial', sans-serif;
+  --font-mono: 'Consolas', 'Courier New', monospace;
 
   --fs-xs: 0.75rem;
   --fs-sm: 0.875rem;
@@ -49,9 +49,9 @@
   --sp-8: 64px;
 
   /* Shape */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
   --radius-seal: 50%;
 
   /* Elevation */

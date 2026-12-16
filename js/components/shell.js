@@ -13,6 +13,7 @@ import { is2FAEnabled, verify2FAForStepUp } from "../services/two-factor.service
 import { subscribeToNotifications, getNotificationsLastSeen, countUnreadNotifications } from "../services/notification.service.js";
 import { subscribeToActiveAnnouncements, countUndismissedAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
 import { registerFCMToken } from "../services/fcm.service.js";
+import { subscribeToPlatformTickets } from "../services/support.service.js";
 import { mountTrialBanner } from "./trial-banner.js";
 import { getEffectiveTheme, getTheme, toggleTheme, setTheme } from "../theme.js";
 import { applyThemeVariables, updateThemeColor, shade, tint } from "../theme-engine.js";
@@ -266,7 +267,12 @@ function offlineStatusPill() {
 // ---------------------------------------------------------------------------
 let unsubNotifications = null;
 let unsubAnnouncements = null;
+let unsubPlatformTickets = null;
 let notifBadgeEl = null; // reference to the live DOM node — patched in-place
+let supportBadgeEl = null;
+let platformTicketsInitialized = false;
+let knownPlatformTicketIds = new Set();
+let platformWatchStartedAt = 0;
 
 // Timestamp of when this shell session started — used to gate OS push
 // notifications so we don't re-fire for notifications that already existed
@@ -307,7 +313,7 @@ function updateBadge(uid) {
   }
 }
 
-function fireOsPush(title, body) {
+function fireOsPush(title, body, path = "/notifications") {
   if (typeof Notification === "undefined") return;
   if (Notification.permission !== "granted") return;
   try {
@@ -318,7 +324,7 @@ function fireOsPush(title, body) {
     });
     n.addEventListener("click", () => {
       window.focus();
-      navigate("/notifications");
+      navigate(path);
     });
   } catch {
     // Some browsers restrict Notification() in certain contexts — non-fatal.
@@ -333,14 +339,41 @@ function requestOsPushPermission(uid, schoolId) {
 function teardownNotifListeners() {
   if (unsubNotifications) { unsubNotifications(); unsubNotifications = null; }
   if (unsubAnnouncements) { unsubAnnouncements(); unsubAnnouncements = null; }
+  if (unsubPlatformTickets) { unsubPlatformTickets(); unsubPlatformTickets = null; }
   notifBadgeEl = null;
+  supportBadgeEl = null;
   latestSchoolNotifs = [];
   latestAnnouncements = [];
 }
 
-function startNotifListeners(profile, badgeEl) {
+function startNotifListeners(profile, badgeEl, ticketBadgeEl) {
   notifBadgeEl = badgeEl;
+  supportBadgeEl = ticketBadgeEl;
   shellSessionStart = Date.now();
+
+  if (profile.role === "super_admin") {
+    if (!platformWatchStartedAt) platformWatchStartedAt = Date.now();
+    unsubPlatformTickets = subscribeToPlatformTickets((tickets) => {
+      const open = tickets.filter((ticket) => ticket.status === "open");
+      if (supportBadgeEl) {
+        supportBadgeEl.textContent = open.length >= 100 ? "100+" : String(open.length);
+        supportBadgeEl.hidden = !open.length;
+      }
+      const ids = new Set(tickets.map((ticket) => ticket.id));
+      if (platformTicketsInitialized) {
+        for (const ticket of tickets) {
+          if (knownPlatformTicketIds.has(ticket.id) || ticket.status !== "open") continue;
+          const raised = ticket.raisedAt?.toMillis?.() || (ticket.raisedAt?.seconds || 0) * 1000;
+          if (raised < platformWatchStartedAt) continue;
+          toast(`New support ticket from ${ticket.schoolName || "a school"}`, "info", 7000);
+          fireOsPush("New support ticket", ticket.subject || "Open the support queue", `/platform-tickets?ticket=${encodeURIComponent(ticket.id)}`);
+        }
+        document.getElementById("platform-queue-heading")?.closest(".platform-admin")?.dispatchEvent(new Event("platform-support-changed"));
+      }
+      knownPlatformTicketIds = ids;
+      platformTicketsInitialized = true;
+    }, (error) => console.warn("Support queue live updates unavailable", error.code || error.name));
+  }
 
   // --- School notifications listener ---
   if (profile.schoolId) {
@@ -797,6 +830,7 @@ export function renderShell(app, profile, activePath, initialContent) {
 
   const collapsedGroups = getCollapsedGroups();
   let mainNavBadge = null;
+  let supportNavBadge = null;
 
   for (const group of NAV) {
     const visibleLinks = group.links.filter((l) =>
@@ -827,6 +861,10 @@ export function renderShell(app, profile, activePath, initialContent) {
       if (link.path === "/notifications") {
         mainNavBadge = el("span", { class: "nav-notif-badge", hidden: "true" }, "");
         iconWrap.append(mainNavBadge);
+      }
+      if (link.path === "/platform-tickets") {
+        supportNavBadge = el("span", { class: "nav-notif-badge", hidden: "true" }, "");
+        iconWrap.append(supportNavBadge);
       }
 
       const linkEl = el(
@@ -1217,7 +1255,7 @@ export function renderShell(app, profile, activePath, initialContent) {
   // Start the notification badge / OS push listener orchestration
   // -------------------------------------------------------------------------
   requestOsPushPermission(profile.uid, profile.schoolId);
-  startNotifListeners(profile, mainNavBadge);
+  startNotifListeners(profile, mainNavBadge, supportNavBadge);
   startIdleTimeoutWatcher();
 
   return main;

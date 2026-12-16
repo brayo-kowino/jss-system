@@ -96,6 +96,7 @@ describe("Platform support workflow", () => {
     expect(eventsFor(ticketId).map(({ type }) => type)).toEqual(["create", "reply", "resolve"]);
     expect(updatesFor("reporter")).toEqual(["received", "replied", "resolved"]);
     expect(updatesFor("staff")).toEqual([]);
+    expect([...documents.values()].filter((entry) => entry.ticketId === ticketId && entry.platform && entry.kind === "received")).toHaveLength(1);
     expect(documents.get(`support_tickets/${ticketId}`)).toMatchObject({ status: "resolved", resolutionNote: "Template corrected", firstResponseAt: expect.any(Date) });
     expect([...documents.values()].filter((entry) => entry.recipientId === "reporter")).toHaveLength(3);
   });
@@ -132,6 +133,15 @@ describe("Support deadlines", () => {
 });
 
 describe("Scheduled support follow-up", () => {
+  it("keeps the admin alert pending when immediate email delivery fails", async () => {
+    documents.set("platform_settings/email", { smtpUser: "test@example.test", smtpPass: "synthetic" });
+    store.send.mockRejectedValueOnce(new Error("SMTP unavailable"));
+    const created = await call("reporter", "create", { subject: "Urgent access issue", message: "Cannot sign in" });
+    expect(created.status).toBe(200);
+    const alert = [...documents.entries()].find(([path, record]) => path.startsWith("support_delivery/") && record.platform && record.ticketId === created.ticketId);
+    expect(alert?.[1]).toMatchObject({ status: "pending", attempts: 1, kind: "received" });
+  });
+
   it("sends a receipt to the reporter and sends each overdue reminder only once", async () => {
     documents.set("platform_settings/email", { smtpUser: "test@example.test", smtpPass: "synthetic", senderName: "Platform Desk", replyTo: "support@example.test" });
     documents.set("users/reporter", { role: "admin", schoolId: "school1", email: "reporter@example.test" });
@@ -139,17 +149,20 @@ describe("Scheduled support follow-up", () => {
     const created = await call("reporter", "create", { subject: "Export issue", message: "Test" });
     expect(created.status).toBe(200);
     const { ticketId } = created;
+    expect(store.send).toHaveBeenCalledTimes(1);
+    expect(store.send.mock.calls[0][0]).toMatchObject({ to: "iskify360.tech@gmail.com" });
+    expect(store.send.mock.calls[0][0].text).toContain(`ticket=${ticketId}`);
     const firstRun = await followups();
     expect(firstRun.status).toBe(200);
     expect(await firstRun.text()).toContain("processed 3 email updates");
     expect((await followups()).status).toBe(200);
-    expect(store.send).toHaveBeenCalledTimes(3);
+    expect(store.send).toHaveBeenCalledTimes(4);
     const receipts = store.send.mock.calls.map(([email]) => email).filter((email) => email.to === "reporter@example.test");
     expect(receipts).toHaveLength(1);
     expect(receipts[0]).toMatchObject({ from: { name: "Platform Desk", address: "test@example.test" }, replyTo: "support@example.test" });
     expect(receipts[0].text).toContain(`ticket=${ticketId}`);
     expect(receipts[0].html).toContain("View ticket");
     expect([...documents.entries()].filter(([path, record]) => path.startsWith("support_delivery/") && record.status === "sent").map(([, record]) => record.ticketId))
-      .toEqual([ticketId, "older", "older"]);
+      .toEqual([ticketId, ticketId, "older", "older"]);
   });
 });

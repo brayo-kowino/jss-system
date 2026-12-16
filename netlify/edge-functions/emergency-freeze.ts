@@ -16,6 +16,7 @@ import {
   jsonResponse,
 } from "./lib/firestore-rest.ts";
 import { checkRateLimit, rateLimitedResponse, clientIp } from "./lib/rate-limit.ts";
+import { createCriticalSupportTicket, recordCriticalSupportFailure } from "./lib/critical-support.ts";
 
 function base64UrlDecode(input: string): Uint8Array {
   const padded = input.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(input.length / 4) * 4, "=");
@@ -192,7 +193,7 @@ export default async (request: Request, context: Context) => {
   // 5. Raise critical incident ticket
   let ticketId = "";
   try {
-    const ticketRes = await addFsDoc(accessToken, "support_tickets", {
+    ticketId = await createCriticalSupportTicket(accessToken, {
       schoolId: payload.schoolId || "unassigned",
       schoolName,
       subject: "🚨 EMERGENCY: Admin Account Quarantined (Reported Password Compromise)",
@@ -201,11 +202,10 @@ export default async (request: Request, context: Context) => {
       priority: "critical",
       category: "security_breach",
       raisedBy: uid,
-      raisedAt: new Date(),
     });
-    ticketId = ticketRes?.name ? ticketRes.name.split("/").pop() : "";
   } catch (err) {
     console.error("emergency-freeze: ticket creation failed", err);
+    await recordCriticalSupportFailure(accessToken, err, "emergency-freeze/create").catch(() => {});
   }
 
   // 6. Log audit action

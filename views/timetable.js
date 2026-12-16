@@ -473,7 +473,12 @@ export function openShareTimetableModal({
     linkBox.append(el("button", {
       type: "button", class: "btn btn--ghost btn--sm",
       onClick: async event => {
-        if (!window.confirm("Revoke this timetable link?")) return;
+        if (!await confirmAction({
+          title: "Revoke timetable link?",
+          message: "Anyone using this link will lose access to the shared timetable. You can generate a new link later.",
+          label: "Revoke link",
+          danger: true,
+        })) return;
         const restore = busyButton(event.currentTarget, "Revoking…");
         try {
           await revokeSharedTimetable(currentShareResult.shareId);

@@ -545,13 +545,7 @@ service cloud.firestore {
 
     match /support_tickets/{docId} {
       allow read: if isSuperAdmin() || (isStaff() && ownsExisting());
-      allow create: if isStaff() && ownsIncoming()
-        && request.resource.data.raisedBy == request.auth.uid
-        && request.resource.data.raisedAt == request.time
-        && request.resource.data.status == 'open'
-        && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.subject.size() <= 220
-        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 6000
-        && request.resource.data.keys().hasOnly(['schoolId', 'schoolName', 'raisedBy', 'raisedAt', 'status', 'subject', 'message']);
+      allow create: if false;
       // Workflow mutations use the authenticated server function so updates,
       // their conversation history, and notifications commit together.
       allow update: if false;
@@ -856,9 +850,11 @@ service cloud.firestore {
     match /error_logs/{docId} {
       allow read: if isSuperAdmin();
       allow create: if isUserActive() && request.resource.data.createdAt == request.time
-        && request.resource.data.keys().hasOnly(['code','kind','message','stack','path','userAgent','userId','schoolId','createdAt'])
+        && request.resource.data.keys().hasOnly(['code','kind','message','stack','path','userAgent','userId','schoolId','severity','context','createdAt'])
         && request.resource.data.userId == request.auth.uid && request.resource.data.schoolId == mySchoolId()
-        && request.resource.data.message is string && request.resource.data.message.size() <= 8192;
+        && request.resource.data.message is string && request.resource.data.message.size() <= 8192
+        && (!('severity' in request.resource.data) || request.resource.data.severity in ['warning', 'error', 'critical'])
+        && (!('context' in request.resource.data) || (request.resource.data.context is string && request.resource.data.context.size() <= 1000));
       allow update, delete: if false;
     }
 

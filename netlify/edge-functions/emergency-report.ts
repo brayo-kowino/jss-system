@@ -12,6 +12,7 @@ import {
   jsonResponse,
 } from "./lib/firestore-rest.ts";
 import { checkRateLimit, rateLimitedResponse, clientIp } from "./lib/rate-limit.ts";
+import { createCriticalSupportTicket, recordCriticalSupportFailure } from "./lib/critical-support.ts";
 
 export default async (request: Request, context: Context) => {
   if (request.method !== "POST") {
@@ -73,7 +74,7 @@ export default async (request: Request, context: Context) => {
 
   let ticketId = "";
   try {
-    const ticketDoc = await addFsDoc(accessToken, "support_tickets", {
+    ticketId = await createCriticalSupportTicket(accessToken, {
       schoolId,
       schoolName,
       subject: `🚨 CRITICAL: Account Compromised / Locked Out Report (${email})`,
@@ -85,22 +86,23 @@ export default async (request: Request, context: Context) => {
       contactPhone,
       reporterName: reporterName || "Administrator",
       raisedBy: "public_emergency_portal",
-      raisedAt: new Date(),
     });
-    ticketId = ticketDoc?.name ? ticketDoc.name.split("/").pop() : `INC-${Date.now().toString(36).toUpperCase()}`;
 
-    // Audit log
+  } catch (err) {
+    console.error("emergency-report: failed to create incident ticket", err);
+    await recordCriticalSupportFailure(accessToken, err, "emergency-report/create").catch(() => {});
+    return jsonResponse({ error: "Could not file emergency incident. Please reach out via phone support." }, 500);
+  }
+
+  try {
     await addFsDoc(accessToken, "audit_logs", {
-      userId: "public_emergency_reporter",
-      action: "emergency_compromise_reported",
-      entity: "support_tickets",
-      entityId: ticketId,
-      timestamp: new Date(),
+      userId: "public_emergency_reporter", action: "emergency_compromise_reported",
+      entity: "support_tickets", entityId: ticketId, timestamp: new Date(),
       details: { affectedEmail: email, schoolId },
     });
   } catch (err) {
-    console.error("emergency-report: failed to create incident ticket", err);
-    return jsonResponse({ error: "Could not file emergency incident. Please reach out via phone support." }, 500);
+    console.warn("emergency-report: audit write failed", err);
+    await recordCriticalSupportFailure(accessToken, err, "emergency-report/audit").catch(() => {});
   }
 
   return jsonResponse({
