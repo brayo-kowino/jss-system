@@ -18,6 +18,11 @@ export const MODIFIER_LABEL = isMac ? "⌘" : "Ctrl";
 
 let paletteBackdrop = null;
 let currentProfile = null;
+export function resetCommandPalette() {
+  currentProfile = null;
+  cachedStudents = cachedTeachers = cachedClasses = null;
+  if (paletteBackdrop) closeCommandPalette();
+}
 let cachedStudents = null;
 let cachedClasses = null;
 let cachedTeachers = null;
@@ -228,10 +233,10 @@ async function prefetchEntities(profile) {
   if (profile?.role === "super_admin") return;
   try {
     const promises = [];
-    if (!cachedStudents) promises.push(listStudents().then((s) => { cachedStudents = s; }).catch(() => {}));
-    if (!cachedClasses) promises.push(listClasses().then((c) => { cachedClasses = c; }).catch(() => {}));
-    if (!cachedTeachers && ["admin", "principal", "deputy_principal"].includes(profile?.role)) {
-      promises.push(listTeachers().then((t) => { cachedTeachers = t; }).catch(() => {}));
+    promises.push(listStudents().then((s) => { if (profile === currentProfile) cachedStudents = s; }).catch(() => {}));
+    promises.push(listClasses().then((c) => { if (profile === currentProfile) cachedClasses = c; }).catch(() => {}));
+    if (["admin", "principal", "deputy_principal"].includes(profile?.role)) {
+      promises.push(listTeachers().then((t) => { if (profile === currentProfile) cachedTeachers = t; }).catch(() => {}));
     }
     await Promise.allSettled(promises);
   } catch {}
@@ -1223,13 +1228,15 @@ export function executeShortcutLetter(letter, profile = currentProfile) {
  */
 let isListenerAttached = false;
 export function initCommandPalette(profile) {
+  if (profile !== currentProfile) resetCommandPalette();
   currentProfile = profile;
-  prefetchEntities(profile);
 
   if (isListenerAttached || typeof window === "undefined") return;
   isListenerAttached = true;
+  window.addEventListener("shell-closed", resetCommandPalette);
 
   window.addEventListener("keydown", (e) => {
+    if (!currentProfile) return;
     const isCmdOrCtrl = e.metaKey || e.ctrlKey;
     const isAlt = e.altKey;
     const isK = e.key === "k" || e.key === "K";

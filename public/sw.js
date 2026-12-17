@@ -6,37 +6,9 @@
 // where public/ files land unhashed post-build (see netlify.toml), it never
 // controls the marketing site at "/".
 //
-// Strategy (deliberately NOT a build-time precache manifest / Workbox):
-// this app's build already changes tooling enough (see the obfuscator plugin
-// in vite.config.js); adding a precache-manifest step on top would mean this
-// file has to be regenerated every build. Instead this is a runtime cache
-// that fills itself in as the person actually uses the app:
-//
-//   - The very first time someone opens /app/ *online*, every screen they
-//     visit gets its JS/CSS chunk cached as it's fetched.
-//   - After that, reopening the app - even with zero connectivity - serves
-//     the shell and every previously-visited screen straight from cache.
-//     A screen that was genuinely never opened while online won't be
-//     available until it has been.
-//   - Content-hashed build output (/assets/*-<hash>.js/.css) is cached
-//     cache-first, forever - the hash changes if the content ever does, so
-//     there's no staleness risk and no need to ever re-fetch it.
-//   - The HTML shell and unhashed assets (logo, manifest) are network-first
-//     so a new deploy is picked up immediately when online, falling back to
-//     cache only when offline.
-//   - Firebase/Auth/Firestore/App Check API calls are never intercepted -
-//     Firestore already has its own offline write queue and local cache
-//     (see persistentLocalCache in js/firebase-config.js); this service
-//     worker only ever touches static files, never app data.
-// ==========================================================================
-
-// IMPORTANT: bump this any time netlify.toml's CSP changes. A service
-// worker's own fetch() calls (see staleWhileRevalidate below) are bound to
-// the CSP that was live when that worker instance was installed - not the
-// page's current CSP - and browsers only reinstall a worker when its script
-// bytes change. Without a version bump here, anyone who installed the SW
-// before a CSP change keeps enforcing the old policy indefinitely (only a
-// forced/hard reload bypasses the SW long enough to hide the symptom).
+// Install a complete, versioned application before retiring the previous
+// worker. Never mix network HTML from a new deploy into the offline shell.
+const BUILD_ASSETS = [];
 const CACHE_VERSION = "eeskia-v4.0.0";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
@@ -76,29 +48,31 @@ const CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([
   // already were. Nothing loads from Google Fonts anymore.
 ]);
 
-self.addEventListener("install", (event) => {
-  // Don't wait for old tabs to close before taking over - see the
-  // controllerchange handling in app.js for how an already-open tab is
-  // told a new version is ready rather than being silently swapped under it.
-  self.skipWaiting();
-  event.waitUntil(
-    (async () => {
-      const [shellCache, staticCache] = await Promise.all([
-        caches.open(SHELL_CACHE),
-        caches.open(STATIC_CACHE),
-      ]);
-      // Precache app shell HTML
-      await shellCache.add(APP_SHELL_URL).catch(() => {});
-
-      // Precache essential static assets & fonts so offline cold start has zero missing fonts/icons
-      await Promise.allSettled(
-        CORE_PRECACHE_ASSETS.filter((url) => url !== APP_SHELL_URL).map(async (url) => {
-          if (url.startsWith("/fonts/") && await staticCache.match(url)) return;
-          await staticCache.add(new Request(url, { priority: "low" }));
-        })
-      );
-    })()
-  );
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const shell = await caches.open(SHELL_CACHE);
+    const assets = await caches.open(STATIC_CACHE);
+    const page = await fetch(APP_SHELL_URL, { cache: "reload", credentials: "omit" });
+    if (!page.ok || !page.headers.get("content-type")?.includes("text/html")) throw new Error("Missing app shell");
+    const html = await page.clone().text();
+    const entry = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+    if (BUILD_ASSETS.length && !BUILD_ASSETS.includes(entry)) throw new Error("Shell and assets belong to different releases");
+    const urls = [...new Set([...CORE_PRECACHE_ASSETS, ...BUILD_ASSETS])].filter(url => url !== APP_SHELL_URL);
+    // Bound concurrent downloads on mobile connections.
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (urls.length) {
+        const url = urls.pop();
+        const response = await fetch(url, { cache: "no-cache", credentials: "omit" });
+        const mime = response.headers.get("content-type") || "";
+        if (!response.ok || mime.includes("text/html") || (/\.js$/.test(url) && !mime.includes("javascript"))) {
+          throw new Error("Missing offline asset " + url);
+        }
+        await assets.put(url, response);
+      }
+    }));
+    await shell.put(APP_SHELL_URL, page);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("message", (event) => {
@@ -119,7 +93,7 @@ self.addEventListener("activate", (event) => {
     (async () => {
       const names = await caches.keys();
       await Promise.all(
-        names.filter((name) => !ALL_CACHES.includes(name)).map((name) => caches.delete(name))
+        names.filter(name => /^eeskia-.*-(shell|static|runtime)$/.test(name) && !ALL_CACHES.includes(name)).map((name) => caches.delete(name))
       );
       await self.clients.claim();
     })()
@@ -131,21 +105,16 @@ function isNavigationRequest(request) {
 }
 
 async function networkFirst(request, cacheName) {
-  const cache = await caches.open(cacheName);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
   try {
-    const response = await fetch(request);
-    if (response && response.ok) cache.put(request, response.clone());
-    return response;
+    const response = await fetch(request, { signal: controller.signal });
+    if (response.status < 500) return response;
   } catch {
-    const cached = await cache.match(request, { ignoreVary: true, ignoreSearch: true });
-    if (cached) return cached;
-    if (isNavigationRequest(request)) {
-      const shellFallback = await cache.match(APP_SHELL_URL);
-      if (shellFallback) return shellFallback;
-      return offlineFirstVisitResponse();
-    }
-    throw new Error("network-first: no network and nothing cached");
-  }
+    // A network outage must never replace or evict the last complete build.
+  } finally { clearTimeout(timer); }
+  const cache = await caches.open(cacheName);
+  return (await cache.match(APP_SHELL_URL, { ignoreVary: true })) || offlineFirstVisitResponse();
 }
 
 function isImageRequest(request, url) {
@@ -265,7 +234,11 @@ self.addEventListener("fetch", (event) => {
       event.respondWith(fetch(request, { cache: "no-store" }).catch(() => offlineAvatarFallbackResponse()));
       return;
     }
-    if (CACHEABLE_CROSS_ORIGIN_HOSTS.has(url.hostname)) {
+    if (BUILD_ASSETS.includes(url.href)) {
+      event.respondWith(cacheFirst(request, STATIC_CACHE));
+      return;
+    }
+    if (CACHEABLE_CROSS_ORIGIN_HOSTS.has(url.hostname) && (url.pathname.startsWith("/firebasejs/") || url.pathname.startsWith("/npm/"))) {
       event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
     }
     return;
@@ -292,13 +265,15 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isNavigationRequest(request)) {
+  if (isNavigationRequest(request) && url.pathname.startsWith("/app/")) {
     event.respondWith(networkFirst(request, SHELL_CACHE));
     return;
   }
 
+  if (url.pathname.startsWith("/app/")) return;
   // Content-hashed build output and local fonts - immutable, served cache-first forever.
   if (
+    CORE_PRECACHE_ASSETS.includes(url.pathname) || BUILD_ASSETS.includes(url.pathname) ||
     (url.pathname.startsWith("/assets/") && /-[a-zA-Z0-9_-]{6,}\.(js|css|png|woff2)$/.test(url.pathname)) ||
     url.pathname.startsWith("/fonts/")
   ) {

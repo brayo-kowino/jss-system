@@ -195,19 +195,12 @@
       showBootFallback(
         "A required file failed to load. This is usually a connection issue.",
         "Eeskia couldn't start",
-        forceReloadWithCachePurge
+        reloadLatestBuild
       );
     }
   }, true);
 
-  function forceReloadWithCachePurge() {
-    try {
-      if (window.caches) {
-        caches.keys().then(function(keys) {
-          keys.forEach(function(k) { caches.delete(k); });
-        });
-      }
-    } catch (e) {}
+  function reloadLatestBuild() {
     try {
       var url = new URL(location.href);
       url.searchParams.set("_v", Date.now().toString(36));

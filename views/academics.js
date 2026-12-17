@@ -302,8 +302,8 @@ function renderGrid(container, profile) {
 
 async function refresh(profile) {
   [classes, students] = await Promise.all([
-    listClasses(true),
-    listStudents(true).catch(() => []),
+    listClasses(),
+    listStudents().catch(() => []),
   ]);
   const container = document.getElementById("academics-grid-wrap");
   if (container) renderGrid(container, profile);

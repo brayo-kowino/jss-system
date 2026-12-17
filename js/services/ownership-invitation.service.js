@@ -1,5 +1,5 @@
 import { getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js";
-import { collection, doc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, doc, runTransaction, serverTimestamp } from "./firestore.js";
 import { db, firebaseApp, attachAppCheck } from "../firebase-config.js";
 
 export async function requestOwnershipInvitation(user, payload) {

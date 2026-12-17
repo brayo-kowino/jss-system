@@ -19,7 +19,7 @@
 import {
   doc, getDoc, getDocs, setDoc,
   collection, query, where, serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db, auth } from "../firebase-config.js";
 
 const DEVICE_SALT_KEY = 'jss_device_salt';

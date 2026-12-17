@@ -1,6 +1,7 @@
 import {
-  collection, doc, getDoc, getDocFromServer, getDocs, query, runTransaction, serverTimestamp, where,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  collection, doc, getDocFromServer, getDocs, query, runTransaction, serverTimestamp, where,
+} from "./firestore.js";
+import { confirmedRows, confirmedRead, currentRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { toDate } from "../utils.js";
@@ -43,20 +44,23 @@ export async function listAlumni() {
   const schoolId = officeSchool();
   const bySchool = where("schoolId", "==", schoolId);
   const [archive, roster] = await Promise.all([
-    getDocs(query(collection(db, "alumni"), bySchool)),
-    getDocs(query(collection(db, "students"), bySchool, where("status", "==", "graduated"))),
+    confirmedRows("alumni", ["archive"], query(collection(db, "alumni"), bySchool)),
+    confirmedRows("alumni", ["graduates"], query(collection(db, "students"), bySchool, where("status", "==", "graduated"))),
   ]);
-  const rows = (snapshot) => snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
-  return mergeGraduateRecords(rows(archive), rows(roster));
+  return mergeGraduateRecords(archive, roster);
 }
 
-export async function loadGraduationRecord(student) {
+export async function loadGraduationRecord(student, { fresh = false } = {}) {
   const history = [...(student.statusHistory || [])].reverse().find(({ status }) => status === "graduated");
   let archive;
   if (!student.graduationYear || !student.graduationTerm) {
-    const snapshots = await getDocs(query(collection(db, "alumni"),
-      where("schoolId", "==", getCurrentSchoolId()), where("originalStudentId", "==", student.id)));
-    archive = mergeGraduateRecords(snapshots.docs.map((item) => ({ ...item.data(), id: item.id })), [])[0];
+    const ref = query(collection(db, "alumni"),
+      where("schoolId", "==", getCurrentSchoolId()), where("originalStudentId", "==", student.id));
+    const all = fresh ? null : currentRows("alumni", ["archive"]);
+    const rows = all ? all.filter(row => row.originalStudentId === student.id)
+      : fresh ? (await getDocs(ref)).docs.map(item => ({ ...item.data(), id: item.id }))
+      : await confirmedRows("alumni", ["record", student.id], ref);
+    archive = mergeGraduateRecords(rows, [])[0];
   }
   const previousYear = history?.reason?.match(/\b(?:academic year\s+(\d{4})|(\d{4})\s+academic year)\b/i);
   return {
@@ -72,7 +76,7 @@ export async function loadGraduationRecord(student) {
 export async function listAlumniCertificates(studentId) {
   const schoolId = officeSchool();
   const certificates = await Promise.all(Object.keys(CERTIFICATE_TYPES).map((type) =>
-    getDoc(certificateRef(schoolId, studentId, type))));
+    confirmedRead("certificates", [studentId, type], certificateRef(schoolId, studentId, type))));
   return certificates.filter((snapshot) => snapshot.exists()).map((snapshot) => snapshot.data());
 }
 
@@ -116,5 +120,8 @@ export async function issueAlumniCertificate(graduate, type) {
       entity: "students", entityId: studentId, timestamp: serverTimestamp(),
     });
   });
+  releaseReads("certificates");
+  releaseReads("audit-feed");
+  releaseReads(JSON.stringify(["activity", "students", studentId]));
   return (await getDocFromServer(reference)).data();
 }

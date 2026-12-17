@@ -32,6 +32,10 @@ export function applyBranding(settings) {
 }
 
 if (typeof window !== "undefined") {
+  window.addEventListener("read-cache-reset", () => {
+    if (cachedSettings) applyBranding({});
+    cachedSettings = null;
+  });
   window.addEventListener("themechange", () => {
     applyBranding(cachedSettings || {});
   });

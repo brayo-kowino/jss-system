@@ -79,7 +79,7 @@ describe("Version Service", () => {
     Object.defineProperty(navigator, "onLine", { value: originalOnLine, configurable: true });
   });
 
-  it("clears caches and triggers reload on forceHardRefresh", async () => {
+  it("preserves the working offline shell and triggers reload on forceHardRefresh", async () => {
     const mockDelete = vi.fn().mockResolvedValue(true);
     window.caches = {
       keys: vi.fn().mockResolvedValue(["cache-v1", "cache-v2"]),
@@ -96,8 +96,7 @@ describe("Version Service", () => {
 
     const refreshed = await forceHardRefresh({ reason: "test", targetVersion: "v2" });
     expect(refreshed).toBe(true);
-    expect(mockDelete).toHaveBeenCalledWith("cache-v1");
-    expect(mockDelete).toHaveBeenCalledWith("cache-v2");
+    expect(mockDelete).not.toHaveBeenCalled();
     expect(replaceSpy).toHaveBeenCalledTimes(1);
     expect(replaceSpy.mock.calls[0][0]).toContain("_v=");
   });

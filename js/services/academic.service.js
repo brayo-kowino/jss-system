@@ -19,11 +19,12 @@ import {
   where,
   runTransaction,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
 import { scopedId } from "../utils.js";
+import { disconnected } from "./offline-store.js";
 import { cached, invalidate } from "./query-cache.js";
 import { listStudents } from "./student.service.js";
 import { listTeachers } from "./teacher.service.js";
@@ -58,7 +59,7 @@ export async function listClasses(forceRefresh = false) {
   // skip straight past a still-fresh cache entry instead of waiting out
   // the TTL.
   if (forceRefresh) invalidate(classesCacheKey());
-  return cached(classesCacheKey(), 60 * 60_000, async () => {
+  return cached(classesCacheKey(), 5 * 60_000, async () => {
     const snap = await getDocs(query(collection(db, "classes"), where("schoolId", "==", getCurrentSchoolId())));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.grade || "").localeCompare(b.grade || ""));
   });
@@ -187,7 +188,7 @@ export async function listSubjects(forceRefresh = false) {
   // Same reasoning as listClasses() above - read everywhere, written only
   // from the Subjects page.
   if (forceRefresh) invalidate(subjectsCacheKey());
-  return cached(subjectsCacheKey(), 60 * 60_000, async () => {
+  return cached(subjectsCacheKey(), 5 * 60_000, async () => {
     const snap = await getDocs(query(collection(db, "subjects"), where("schoolId", "==", getCurrentSchoolId())));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   });
@@ -274,7 +275,7 @@ export async function seedDefaultsIfEmpty() {
   // just pending mutations until the network comes back), causing a confusing
   // mismatch where the seed "succeeded" but pickers still look empty. The
   // defaults will be written on the next online session instead.
-  const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+  const isOffline = disconnected();
   if (!isOffline && !(await listSubjects()).length) await addStarterLearningAreas();
 }
 

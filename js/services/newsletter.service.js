@@ -10,21 +10,19 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
-  getDocs,
   query,
   where,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
+import { confirmedRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
 
 export async function listNewsletters() {
-  const snap = await getDocs(query(collection(db, "newsletters"), where("schoolId", "==", getCurrentSchoolId())));
-  return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+  const rows = await confirmedRows("newsletters", [], query(collection(db, "newsletters"), where("schoolId", "==", getCurrentSchoolId())));
+  return rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
 }
 
 export async function createNewsletter(userId, { title, issue, body, heroImageUrl, principalMessage, sections }) {
@@ -41,6 +39,7 @@ export async function createNewsletter(userId, { title, issue, body, heroImageUr
     createdAt: serverTimestamp(),
     publishedAt: null,
   });
+  releaseReads("newsletters");
   await logAction(userId, "create_newsletter", "newsletters", ref_.id);
   return ref_.id;
 }
@@ -54,6 +53,7 @@ export async function updateNewsletter(userId, id, { title, issue, body, heroIma
     principalMessage: principalMessage || "",
     sections: sections || [],
   });
+  releaseReads("newsletters");
   await logAction(userId, "update_newsletter", "newsletters", id);
 }
 
@@ -68,10 +68,12 @@ export async function setNewsletterStatus(userId, id, status) {
     status,
     publishedAt: status === "published" ? serverTimestamp() : null,
   });
+  releaseReads("newsletters");
   await logAction(userId, status === "published" ? "publish_newsletter" : "unpublish_newsletter", "newsletters", id);
 }
 
 export async function deleteNewsletter(userId, id) {
   await deleteDoc(doc(db, "newsletters", id));
+  releaseReads("newsletters");
   await logAction(userId, "delete_newsletter", "newsletters", id);
 }

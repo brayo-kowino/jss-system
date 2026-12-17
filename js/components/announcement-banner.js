@@ -13,7 +13,7 @@
 // Dismissing one is per-browser (localStorage) and per-version.
 // ==========================================================================
 import { el, icon } from "../utils.js";
-import { listActiveAnnouncements, severityMeta, dismissKey } from "../services/platform-announcement.service.js";
+import { severityMeta, dismissKey } from "../services/platform-announcement.service.js";
 
 const DISMISSED_KEY = "jss_dismissed_announcements";
 
@@ -158,26 +158,17 @@ async function openAnnouncementModal(announcement, onDismiss) {
 // Returns an (initially empty) container. Populates itself asynchronously
 // once the fetch resolves - callers just need to mount the returned node
 // wherever the banner should appear and can otherwise ignore this.
-export function mountAnnouncementBanner() {
+export function mountAnnouncementBanner(announcements = []) {
   const stack = el("div", { class: "announcement-banner-stack" });
-
-  listActiveAnnouncements()
-    .then((announcements) => {
-      const dismissed = readDismissed();
-      const toShow = announcements.filter((a) => !dismissed.has(dismissKey(a)));
-      for (const a of toShow) {
-        const row = bannerRow(a, () => {
-          const set = readDismissed();
-          set.add(dismissKey(a));
-          persistDismissed(set);
-          row.remove();
-        });
-        stack.append(row);
-      }
-    })
-    .catch((err) => {
-      console.error("announcement-banner: failed to load", err);
+  const dismissed = readDismissed();
+  for (const item of announcements.filter(a => !dismissed.has(dismissKey(a)))) {
+    const row = bannerRow(item, () => {
+      const set = readDismissed();
+      set.add(dismissKey(item));
+      persistDismissed(set);
+      row.remove();
     });
-
+    stack.append(row);
+  }
   return stack;
 }

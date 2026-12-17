@@ -492,6 +492,11 @@ async function maybeLoad(profile, bodyMount) {
   const request = ++marksRequest;
   await flushDirtyMarks();
   if (request !== marksRequest) return;
+  if (dirty.size) {
+    selection = { ...loadedSelection };
+    toast("Save or discard the remaining scores before switching sheets.", "error");
+    return;
+  }
 
   const { classKey, subjectCode, assessmentId } = selection;
   if (!classKey || !subjectCode || !assessmentId) {
@@ -1022,7 +1027,7 @@ function renderRoster(container, profile) {
         id: `status-${student.id}`,
         style: "font-size:11px; font-weight:600;",
       },
-      existing ? "Saved" : "Not entered"
+      existing?.queued ? "On device" : existing ? "Saved" : "Not entered"
     );
 
     input.addEventListener("input", (event) => {
@@ -1149,6 +1154,28 @@ function startAutoSaveLoop() {
 }
 
 if (typeof window !== "undefined") {
+  window.addEventListener("shell-closed", () => {
+    marksRequest++;
+    clearInterval(autoSaveTimer);
+    autoSaveTimer = null;
+    currentProfile = null;
+    dirty.clear();
+    marksByStudent = {};
+    pendingValues = {};
+    roster = [];
+    loadedSelection = { classKey: "", subjectCode: "", assessmentId: "" };
+  });
+  window.addEventListener("classwork-synced", () => {
+    import("../js/services/offline-store.js").then(({ draftFor }) => {
+      const { assessmentId, subjectCode } = loadedSelection;
+      if (draftFor(`marks:${currentProfile?.schoolId}:${assessmentId}:${subjectCode}`)) return;
+      for (const [id, mark] of Object.entries(marksByStudent)) {
+        if (!mark.queued || dirty.has(id)) continue;
+        mark.queued = false;
+        markBadge(id, "badge--success", "Saved");
+      }
+    });
+  });
   window.addEventListener("eeskia-platform-lockdown", () => {
     if (autoSaveTimer) {
       clearInterval(autoSaveTimer);
@@ -1164,7 +1191,7 @@ async function flushDirtyMarks() {
   while (marksSaveInFlight) await marksSaveInFlight;
   marksSaveInFlight = savePendingMarks();
   try {
-    await marksSaveInFlight;
+    return await marksSaveInFlight;
   } finally {
     marksSaveInFlight = null;
   }
@@ -1204,7 +1231,7 @@ async function savePendingMarks() {
     const results = await bulkUpsertMarks(currentProfile.uid, assessmentId, subjectCode, entries);
     const failedIds = new Set((results.failed || []).map((f) => f.studentId));
     for (const { studentId: id, score } of entries) {
-      if (!failedIds.has(id)) savedMarks[id] = { ...savedMarks[id], score: Number(score) };
+      if (!failedIds.has(id)) savedMarks[id] = { ...savedMarks[id], score: Number(score), queued: !!results.queued };
       // A newer edit or a different sheet may be active when this write finishes.
       if (loadedSelection !== sheet || pendingValues[id] !== score) continue;
       if (failedIds.has(id)) {
@@ -1213,12 +1240,13 @@ async function savePendingMarks() {
       }
       dirty.delete(id);
       delete pendingValues[id];
-      markBadge(id, "badge--success", "Saved");
+      markBadge(id, results.queued ? "badge--warning" : "badge--success", results.queued ? "On device" : "Saved");
     }
     if (loadedSelection === sheet) {
       setDirty(dirty.size > 0, `Marks Entry (${dirty.size} unsaved student score${dirty.size === 1 ? "" : "s"})`);
     }
     autoSaveToastShown = false;
+    return results;
   } catch (err) {
     if (loadedSelection !== sheet) return;
     for (const id of validIds) {
@@ -1239,11 +1267,13 @@ function markBadge(studentId, className, text) {
 }
 
 async function saveAllDirty(profile, button) {
-  if (!dirty.size) return toast("All scores are already saved.", "info");
+  if (!dirty.size) return toast(Object.values(marksByStudent).some(row => row.queued)
+    ? "Scores are on this device. Check the sync indicator for pending edits." : "All scores are already saved.", "info");
   const restore = button ? busyButton(button, "Saving…") : () => {};
   const before = dirty.size;
   try {
-    await flushDirtyMarks();
+    const result = await flushDirtyMarks();
+    if (result?.queued) return toast(result.queued + " score(s) saved on this device. Waiting for cloud confirmation.", "info");
     const saved = before - dirty.size;
     toast(
       saved === before
@@ -1395,7 +1425,7 @@ function renderReviewPanel(container, profile, params = {}) {
     try {
       const [students, marks] = await Promise.all([
         listStudents(),
-        listMarksByAssessment(assessmentId),
+        listMarksByAssessment(assessmentId, true),
       ]);
       if (request !== reviewRequest) return;
       const assessment = allAssessments.find((a) => a.id === assessmentId);
@@ -1614,7 +1644,7 @@ function openQuickEditModal({ student, subject, assessment, classKey, currentSco
 
     const restore = busyButton(saveBtn, "Saving…");
     try {
-      await upsertMark(currentProfile.uid, {
+      const result = await upsertMark(currentProfile.uid, {
         assessmentId: assessment.id,
         subjectCode: subject.code,
         studentId: student.id,
@@ -1622,7 +1652,8 @@ function openQuickEditModal({ student, subject, assessment, classKey, currentSco
         stream,
         score: n,
       });
-      toast(`Mark saved for ${student.fullName}: ${n}/${maxScore}`, "success");
+      if (result?.queued) toast("Saved on this device. Waiting for cloud confirmation.", "info");
+      else toast(`Mark saved for ${student.fullName}: ${n}/${maxScore}`, "success");
       close();
       if (typeof onSaved === "function") {
         onSaved(n);

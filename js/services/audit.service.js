@@ -8,9 +8,9 @@ import {
   where,
   orderBy,
   limit,
-  getDocs,
   Timestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
+import { confirmedRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 
@@ -24,6 +24,8 @@ export async function logAction(userId, action, entity, entityId) {
       entityId: entityId || null,
       timestamp: serverTimestamp(),
     });
+    releaseReads("audit-feed");
+    releaseReads(JSON.stringify(["activity", entity, entityId]));
   } catch (err) {
     // Never let audit logging break the primary user action.
     console.error("Audit log failed:", err);
@@ -39,15 +41,8 @@ export async function fetchRecentLogs(count = 50) {
   // thousand entries). Requires a composite index on
   // (schoolId ==, timestamp desc) - Firestore will surface a
   // console link to create it the first time this runs if missing.
-  const snap = await getDocs(
-    query(
-      collection(db, "audit_logs"),
-      where("schoolId", "==", schoolId),
-      orderBy("timestamp", "desc"),
-      limit(count)
-    )
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return confirmedRows("audit-feed", ["recent", count], query(collection(db, "audit_logs"),
+    where("schoolId", "==", schoolId), orderBy("timestamp", "desc"), limit(count)));
 }
 
 // Time-bounded fetch for the Audit Trail page. Pushes the "how far back"
@@ -61,16 +56,13 @@ export async function fetchRecentLogs(count = 50) {
 export async function fetchLogsSince(sinceMs, count = 500) {
   const schoolId = getCurrentSchoolId();
   if (!schoolId) return [];
-  const snap = await getDocs(
-    query(
-      collection(db, "audit_logs"),
-      where("schoolId", "==", schoolId),
-      where("timestamp", ">=", Timestamp.fromMillis(sinceMs)),
-      orderBy("timestamp", "desc"),
-      limit(count)
-    )
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // Keep the query stable for repeat visits within the same minute, then
+  // enforce the requested rolling cutoff exactly on the ordered results.
+  const minute = Math.floor(sinceMs / 60000) * 60000;
+  const rows = await confirmedRows("audit-feed", ["since", minute, count], query(
+    collection(db, "audit_logs"), where("schoolId", "==", schoolId),
+    where("timestamp", ">=", Timestamp.fromMillis(minute)), orderBy("timestamp", "desc"), limit(count)));
+  return rows.filter(row => row.timestamp.toMillis() >= sinceMs);
 }
 
 // One entity's history (e.g. every logged action against a single student),
@@ -78,17 +70,11 @@ export async function fetchLogsSince(sinceMs, count = 500) {
 export async function listLogsForEntity(entity, entityId, count = 30) {
   const schoolId = getCurrentSchoolId();
   if (!schoolId || !entityId) return [];
-  const snap = await getDocs(
-    query(
-      collection(db, "audit_logs"),
-      where("schoolId", "==", schoolId),
-      where("entity", "==", entity),
-      where("entityId", "==", entityId),
-      orderBy("timestamp", "desc"),
-      limit(count)
-    )
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return confirmedRows(JSON.stringify(["activity", entity, entityId]), [count], query(
+    collection(db, "audit_logs"), where("schoolId", "==", schoolId),
+    where("entity", "==", entity), where("entityId", "==", entityId),
+    orderBy("timestamp", "desc"), limit(count)
+  ));
 }
 
 // ---------------------------------------------------------------------------

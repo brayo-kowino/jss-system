@@ -22,7 +22,8 @@ import {
   writeBatch,
   updateDoc,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
+import { confirmedRows, currentRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { listSubjects, slugify } from "./academic.service.js";
@@ -521,6 +522,7 @@ export async function saveResults(userId, { grade, academicYear, term, reportMod
     }, { merge: true });
   }
   await batch.commit();
+  releaseReads("results");
   await logAction(userId, "compute_results", "results", `${grade}_${academicYear}_${term}`);
 }
 
@@ -534,16 +536,9 @@ export async function saveResults(userId, { grade, academicYear, term, reportMod
 // whichever position matches what was asked for: classPosition when a
 // stream was requested, overallPosition otherwise.
 export async function listResultsByPeriod({ grade, stream, academicYear, term, reportMode }) {
-  const snap = await getDocs(
-    query(
-      collection(db, "results"),
-      where("schoolId", "==", getCurrentSchoolId()),
-      where("grade", "==", grade),
-      where("academicYear", "==", academicYear),
-      where("term", "==", term)
-    )
-  );
-  let docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const ref = query(collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()),
+    where("grade", "==", grade), where("academicYear", "==", academicYear), where("term", "==", term));
+  let docs = await confirmedRows("results", ["period", grade, academicYear, term], ref);
   if (stream) docs = docs.filter((d) => (d.stream || "") === stream);
   if (reportMode) docs = docs.filter((d) => (d.reportMode || "average") === reportMode);
   const positionField = stream ? "classPosition" : "overallPosition";
@@ -582,13 +577,21 @@ export function summarizeSavedModes(results) {
   return REPORT_MODES.map((mode) => groups[mode]).filter(Boolean);
 }
 
+async function studentPeriod(studentId, grade, academicYear, term) {
+  const existing = currentRows("results", ["period", grade, academicYear, term]) ??
+    currentRows("results", ["student", studentId]);
+  if (existing) return existing.filter(r => r.studentId === studentId && r.grade === grade &&
+    r.academicYear === academicYear && r.term === term);
+  return confirmedRows("results", ["one-period", studentId, grade, academicYear, term], query(
+    collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()),
+    where("studentId", "==", studentId), where("grade", "==", grade),
+    where("academicYear", "==", academicYear), where("term", "==", term)));
+}
+
 export async function getSavedResult(studentId, academicYear, term, grade, reportMode = "average") {
   const id = resultId(academicYear, term, grade, studentId, reportMode);
-  const snap = await getDocs(
-    query(collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId))
-  );
-  const match = snap.docs.find((d) => d.id === id);
-  return match ? { id: match.id, ...match.data() } : null;
+  const rows = await studentPeriod(studentId, grade, academicYear, term);
+  return rows.find(row => row.id === id) || null;
 }
 
 export async function updateResultRemarks(userId, resultDocId, { teacherRemark, principalRemark }) {
@@ -596,6 +599,7 @@ export async function updateResultRemarks(userId, resultDocId, { teacherRemark, 
   if (teacherRemark !== undefined) patch.teacherRemark = teacherRemark;
   if (principalRemark !== undefined) patch.principalRemark = principalRemark;
   await updateDoc(doc(db, "results", resultDocId), patch);
+  releaseReads("results");
   await logAction(userId, "update_remarks", "results", resultDocId);
 }
 
@@ -608,12 +612,9 @@ export async function updateResultRemarks(userId, resultDocId, { teacherRemark, 
 // whichever pair matches the scope currently being viewed.
 export async function getPreviousResult(studentId, grade, academicYear, term, terms, reportMode = "average") {
   const { academicYear: prevYear, term: prevTerm } = previousPeriod(academicYear, term, terms);
-  const exact = await getSavedResult(studentId, prevYear, prevTerm, grade, reportMode);
+  const candidates = await studentPeriod(studentId, grade, prevYear, prevTerm);
+  const exact = candidates.find(r => r.id === resultId(prevYear, prevTerm, grade, studentId, reportMode));
   if (exact) return exact;
-  const all = await listResultsForStudent(studentId);
-  const candidates = all.filter(
-    (r) => r.academicYear === prevYear && r.term === prevTerm && r.grade === grade
-  );
   if (!candidates.length) return null;
   return candidates.find((r) => (r.reportMode || "average") === "average") || candidates[0];
 }
@@ -634,9 +635,26 @@ export function pickHeadlineResult(results) {
   return candidates.find((r) => (r.reportMode || "average") === "average") || candidates[0];
 }
 
-export async function listResultsForStudent(studentId) {
-  const snap = await getDocs(
-    query(collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId))
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+export async function listResultsForStudent(studentId, { fresh = false } = {}) {
+  const ref = query(collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId));
+  if (fresh) return (await getDocs(ref)).docs.map(doc => ({ ...doc.data(), id: doc.id }));
+  const history = currentRows("results", ([type, ids]) => type === "history" && ids.includes(studentId));
+  if (history) return history.filter(row => row.studentId === studentId);
+  return confirmedRows("results", ["student", studentId], ref);
+}
+
+// A bulk export needs the same history as individual cards. Batch the selected
+// IDs without reading other classes or discarding past transfers.
+export async function listReportHistories(studentIds) {
+  const schoolId = getCurrentSchoolId();
+  const ids = [...new Set(studentIds)].sort();
+  const groups = new Map(ids.map(id => [id, []]));
+  const batches = [];
+  for (let i = 0; i < ids.length; i += 30) {
+    const batch = ids.slice(i, i + 30);
+    batches.push(confirmedRows("results", ["history", batch], query(collection(db, "results"),
+      where("schoolId", "==", schoolId), where("studentId", "in", batch))));
+  }
+  for (const row of (await Promise.all(batches)).flat()) groups.get(row.studentId)?.push(row);
+  return studentIds.map(id => groups.get(id));
 }

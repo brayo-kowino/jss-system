@@ -17,8 +17,11 @@ import {
   query,
   where,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
+import { confirmedRows, currentRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
+import { draftFor, offlineState, disconnected } from "./offline-store.js";
+import { saveClasswork } from "./classwork-sync.js";
 import { slugify } from "./academic.service.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
@@ -41,9 +44,15 @@ function attendanceId(schoolId, grade, stream, date) {
 }
 
 export async function getAttendanceForClassDate(grade, stream, date) {
-  return cached(`attendance:${getCurrentSchoolId()}:${grade}:${stream}:${date}`, 5 * 60_000, async () => {
+  const key = `attendance:${getCurrentSchoolId()}:${grade}:${stream}:${date}`;
+  const draft = draftFor(key)?.changes[0];
+  if (draft) return { ...draft.data, id: draft.id, queued: true };
+  return cached(key, 5 * 60_000, async () => {
     const snap = await getDoc(doc(db, "attendance", attendanceId(getCurrentSchoolId(), grade, stream, date)));
     return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  }).catch(error => {
+    if (error.code === "unavailable" && disconnected() && offlineState().trusted) return { unverified: true };
+    throw error;
   });
 }
 
@@ -54,6 +63,12 @@ export async function getAttendanceForClassDate(grade, stream, date) {
 export async function saveAttendance(userId, { grade, stream, date, academicYear, term, records, teacherId = null, assignmentSubject = "" }) {
   const schoolId = getCurrentSchoolId();
   const id = attendanceId(schoolId, grade, stream, date);
+  if (offlineState().trusted) {
+    const data = { schoolId, grade, stream, date, academicYear: academicYear || "", term: term || "",
+      records: { ...records }, teacherId, assignmentSubject, markedBy: userId };
+    const queued = await saveClasswork("attendance", `attendance:${schoolId}:${grade}:${stream}:${date}`, userId, schoolId, [{ id, data }]);
+    return queued ? { queued, id } : id;
+  }
   await setDoc(
     doc(db, "attendance", id),
     {
@@ -72,24 +87,24 @@ export async function saveAttendance(userId, { grade, stream, date, academicYear
     { merge: true }
   );
   invalidate(`attendance:${schoolId}:${grade}:${stream}:${date}`);
-  await logAction(userId, "mark_attendance", "attendance", id);
+  releaseReads("attendance-period");
+  invalidate("attendance_today:" + schoolId);
+  void logAction(userId, "mark_attendance", "attendance", id);
   return id;
 }
 
 // Equality-only filters (no orderBy on a different field), same pattern used
 // elsewhere in this codebase to avoid needing a composite index.
 export async function listAttendanceForClassPeriod(grade, stream, academicYear, term) {
-  const snap = await getDocs(
-    query(
-      collection(db, "attendance"),
-      where("schoolId", "==", getCurrentSchoolId()),
-      where("grade", "==", grade),
-      where("stream", "==", stream),
-      where("academicYear", "==", academicYear),
-      ...(term === undefined ? [] : [where("term", "==", term)])
-    )
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const schoolId = getCurrentSchoolId();
+  const year = term === undefined ? null : currentRows("attendance-period", [grade, stream, academicYear, false, null]);
+  if (year) return year.filter(day => day.term === term).sort((a, b) => a.date.localeCompare(b.date));
+  const ref = query(collection(db, "attendance"),
+    where("schoolId", "==", schoolId), where("grade", "==", grade),
+    where("stream", "==", stream), where("academicYear", "==", academicYear),
+    ...(term === undefined ? [] : [where("term", "==", term)]));
+  const rows = await confirmedRows("attendance-period", [grade, stream, academicYear, term !== undefined, term], ref);
+  return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /**
@@ -141,6 +156,7 @@ export function summarizeForRoster(dayDocs, studentIds) {
  */
 export async function getTodayAttendanceStat() {
   try {
+    return await cached("attendance_today:" + getCurrentSchoolId(), 60000, async () => {
     const snap = await getDocs(
       query(collection(db, "attendance"), where("schoolId", "==", getCurrentSchoolId()), where("date", "==", todayStr()))
     );
@@ -154,6 +170,7 @@ export async function getTodayAttendanceStat() {
       }
     }
     return { marked, present, classesMarked: snap.docs.length };
+    });
   } catch {
     return { marked: 0, present: 0, classesMarked: 0, failed: true };
   }

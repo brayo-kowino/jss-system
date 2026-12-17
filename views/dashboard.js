@@ -28,7 +28,7 @@ async function safeCount(collectionName) {
   return cachedWithFallback(`dashboard:count:${collectionName}:${schoolId}`, async () => {
     const snap = await getCountFromServer(query(collection(db, collectionName), where("schoolId", "==", schoolId)));
     return snap.data().count;
-  }, 0);
+  }, null, 4000, 60000);
 }
 
 // Global cache so init() can grab the real data after render
@@ -413,7 +413,7 @@ export async function render({ profile }) {
     wrap.append(
       el("div", { class: "notice-banner" }, [
         el("span", { class: "material-symbols-rounded" }, "wifi_off"),
-        "Some figures below (staff count, revenue, fee balances) couldn't refresh just now and are showing the last data we had - they may not reflect today's changes.",
+        "Some staff and fee figures are unavailable or show the last confirmed totals. Reconnect to refresh them.",
       ])
     );
   }
@@ -422,7 +422,7 @@ export async function render({ profile }) {
   // A brand-new school has zero students, staff, and revenue recorded.
   // Instead of defeatist "No ... yet" text and dashes, show confident numeric values
   // with quick-action badges so administrators immediately have clear paths to take action.
-  const isNewSchool = !studentsCount && !teachers && !feesCollected;
+  const isNewSchool = !showingStaleData && !studentsCount && !teachers && !feesCollected;
 
   const kpiGrid = el("div", { class: "md3-kpi-grid" });
   const kpis = [
@@ -435,8 +435,8 @@ export async function render({ profile }) {
     },
     {
       label: "Active Staff",
-      rawNumber: teachers || 0,
-      displayValue: String(teachers || 0),
+      rawNumber: teachers ?? undefined,
+      displayValue: teachers == null ? "Unavailable" : String(teachers),
       icon: "badge",
       color: "gold",
     },
@@ -450,9 +450,9 @@ export async function render({ profile }) {
     {
       label: "Term Revenue",
       currency: "KES",
-      rawNumber: Number(feesCollected || 0),
+      rawNumber: feesCollected ?? undefined,
       decimals: 2,
-      displayValue: Number(feesCollected || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      displayValue: feesCollected == null ? "Unavailable" : Number(feesCollected).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       icon: "account_balance_wallet",
       color: "gold",
     },
@@ -632,7 +632,7 @@ export async function render({ profile }) {
         ? { icon: "event_available", color: "blue", text: `Next term starts ${formatDate(settings.openingDate)}` }
         : null,
 
-      !studentsWithBalancesCount && studentsCount
+      studentsWithBalancesCount === 0 && studentsCount
         ? {
             icon: "check_circle",
             color: "green",
@@ -816,8 +816,8 @@ export async function render({ profile }) {
     // "Revenue Trend" — clean actionable empty state when no fee payments recorded yet
     let chartCardContent;
     if (hasRevenueData) {
-      const clearedCount = Math.max(0, studentsCount - studentsWithBalancesCount);
-      const formattedTotal = formatKES(feesCollected || 0);
+      const clearedCount = studentsWithBalancesCount == null ? "Unknown" : Math.max(0, studentsCount - studentsWithBalancesCount);
+      const formattedTotal = feesCollected == null ? "Unavailable" : formatKES(feesCollected);
 
       chartCardContent = [
         el("div", { class: "md3-card__header" }, [
@@ -844,8 +844,8 @@ export async function render({ profile }) {
               }
             }, [
               el("span", { class: "md3-revenue-kpi-box__label" }, "Pending Balance"),
-              el("span", { class: "md3-revenue-kpi-box__val" }, `${studentsWithBalancesCount} Student(s)`),
-              el("span", { class: "md3-revenue-kpi-box__sub" }, studentsWithBalancesCount > 0 ? "Awaiting clearance ↗" : "All up to date"),
+              el("span", { class: "md3-revenue-kpi-box__val" }, studentsWithBalancesCount == null ? "Unavailable" : `${studentsWithBalancesCount} Student(s)`),
+              el("span", { class: "md3-revenue-kpi-box__sub" }, studentsWithBalancesCount == null ? "Reconnect to refresh" : studentsWithBalancesCount > 0 ? "Awaiting clearance ↗" : "All up to date"),
             ])
           ])
         ]),

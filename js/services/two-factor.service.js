@@ -1,6 +1,6 @@
 import {
   doc, getDoc,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 
 import { securityRequest as callFunction } from "./session-security.js";

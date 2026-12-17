@@ -23,7 +23,7 @@ import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { listStudents } from "../js/services/student.service.js";
 import { listParents } from "../js/services/parent.service.js";
-import { getFeeSummary } from "../js/services/fee.service.js";
+import { calculateBalances } from "../js/services/fee.service.js";
 import { downloadElementAsPdf, prewarmPdfLibs } from "../js/services/pdf.util.js";
 import { openModal } from "../js/components/modal.js";
 import { el, icon, toast, formatDate, busyButton, spinner } from "../js/utils.js";
@@ -353,26 +353,16 @@ function confirmDeleteNotification(profile, n) {
 
 // ---------------------------------------------------------- compose modal --
 
-async function computeFeeBalanceAudience() {
-  const active = students.filter((s) => s.status === "active");
-  const withBalance = [];
-  await Promise.all(
-    active.map(async (s) => {
-      if (!s.grade) return;
-      try {
-        const summary = await getFeeSummary({
-          studentId: s.id,
-          grade: s.grade,
-          academicYear: settings.currentAcademicYear || "",
-          term: settings.currentTerm || "",
-        });
-        if (summary.balance > 0) withBalance.push(s.id);
-      } catch {
-        // no fee structure set for this grade/term yet - skip
-      }
-    })
-  );
-  return withBalance;
+async function computeFeeBalanceAudience(verify = false) {
+  if (verify) students = await listStudents(true);
+  const active = students.filter(s => s.status === "active" && s.grade);
+  const { currentAcademicYear: year, currentTerm: term } = settings;
+  if (!year || !term) throw new Error("Set the current year and term before sending fee reminders.");
+  const balances = await calculateBalances(active, year, term);
+  if (active.some(s => !balances.has(s.id) || (balances.get(s.id).grade && balances.get(s.id).grade !== s.grade))) {
+    throw new Error("Fee summaries are incomplete. Ask the bursar to refresh them before sending.");
+  }
+  return active.filter(s => balances.get(s.id).balance > 0).map(s => s.id).sort();
 }
 
 async function openComposeModal(profile, opts = {}) {
@@ -382,7 +372,12 @@ async function openComposeModal(profile, opts = {}) {
   let presetStudentIds = null;
   if (isFees) {
     toast("Working out who has a fee balance…", "info", 2000);
-    presetStudentIds = await computeFeeBalanceAudience();
+    try {
+      presetStudentIds = await computeFeeBalanceAudience();
+    } catch (error) {
+      toast(error.message || "Could not confirm fee balances.", "error");
+      return;
+    }
   }
 
   const ctx = {
@@ -472,6 +467,24 @@ async function openComposeModal(profile, opts = {}) {
       return;
     }
     const audience = currentAudience();
+    if (isFees && audience.type === "individual") {
+      try {
+        const verified = await computeFeeBalanceAudience(true);
+        if (JSON.stringify(verified) !== JSON.stringify(presetStudentIds)) {
+          presetStudentIds = verified;
+          audienceSelect.querySelector('option[value="individual"]').textContent =
+            `Students with a fee balance (${verified.length})`;
+          refreshPreview();
+          toast("Balances changed. Review the updated audience before sending.", "info");
+          restore();
+          return;
+        }
+      } catch (error) {
+        toast(error.message || "Could not verify the recipients.", "error");
+        restore();
+        return;
+      }
+    }
     const recipients = resolveRecipients(audience, { students, parents });
     if (canReadGuardians(profile.role) && !recipients.length) {
       toast("No parents match this audience yet.", "error");

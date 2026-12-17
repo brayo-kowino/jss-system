@@ -334,7 +334,7 @@ export async function render() {
     hidden: navigator.onLine ? "" : null,
   }, [
     icon("wifi_off", { "aria-hidden": "true" }),
-    el("span", {}, "You are offline. An internet connection is required to sign in."),
+    el("span", {}, "Reconnect to sign in or renew offline access. A remembered, verified session will retry automatically."),
   ]);
 
   const form = el("form", { id: "login-form", "aria-labelledby": "login-title" });
@@ -352,11 +352,17 @@ export async function render() {
   ]);
 
   const rememberCheckbox = el("input", { type: "checkbox", id: "remember-me" });
+  const trust = el("input", { type: "checkbox", id: "trust-offline" });
+  trust.addEventListener("change", () => { if (trust.checked) rememberCheckbox.checked = true; });
+  rememberCheckbox.addEventListener("change", () => { if (!rememberCheckbox.checked) trust.checked = false; });
   form.append(
     emailField, passwordField,
     el("div", { class: "auth-row" }, [
       el("label", { for: "remember-me" }, [rememberCheckbox, "Remember me"]),
       el("button", { type: "button", id: "forgot-link", class: "login-text-action" }, "Forgot password?"),
+    ]),
+    el("label", { for: "trust-offline", class: "text-muted" }, [
+      trust, " Keep school data on this private device for offline marks and attendance (up to 24 hours).",
     ]),
     el("button", { type: "submit", class: "btn btn--primary btn--block login-submit" }, "Sign In"),
   );
@@ -597,7 +603,8 @@ export function init() {
     const restore = busyButton(btn, "Signing you in…");
     try {
       await setPersistence(auth, rememberCheckbox.checked ? browserLocalPersistence : browserSessionPersistence);
-      const result = await login(email, password);
+      const trusted = rememberCheckbox.checked && document.getElementById("trust-offline")?.checked;
+      const result = trusted ? await login(email, password, true) : await login(email, password);
 
       const safeNavigatePostLogin = (prof) => {
         // Always navigate after a gate clears (approval / 2FA). The old guard

@@ -12,6 +12,7 @@
 //    blank the whole app - it falls back to a friendly in-shell error card
 //    with a "try again" button, and the sidebar/nav stay usable.
 // ==========================================================================
+import { disconnected, offlineState } from "./services/offline-store.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
 import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
 import { showWorkspaceLoading } from "./components/workspace-loading.js";
@@ -323,6 +324,7 @@ export async function renderRoute() {
     }
     if (isStale()) return;
     if (gate) {
+      stopShellListeners();
       const onDone = () => navigate(path);
       if (gate.type === "approval") {
         renderApprovalGate(gate, onDone);
@@ -376,6 +378,7 @@ export async function renderRoute() {
       // This includes showing subscription-locked.js if trial is expired and grace period is also expired,
       // as well as during the grace period itself (subState.active is false in both cases).
       if (!subState.active) {
+        stopShellListeners();
         const subscriptionLockedView = await import("../views/subscription-locked.js");
         const content = await subscriptionLockedView.render({ profile, school, subState });
         if (isStale()) return;
@@ -422,14 +425,15 @@ export async function renderRoute() {
       // render call below - a slow/flaky connection fetching a route's
       // chunk for the first time should fail the same way a slow
       // Firestore read does, not hang the skeleton indefinitely.
-      // When offline, Firestore reads come straight from persistentLocalCache
-      // (disableNetwork() is called in firebase-config.js the moment the
-      // browser goes offline) so there's no server round-trip to time out
-      // on — skipping the timeout avoids a false "deadline-exceeded" error
-      // that would show the scary inline error card for a view that would
-      // have rendered just fine from cache a moment later.
-      const offline = typeof navigator !== "undefined" && !navigator.onLine;
-      const maybeTimeout = (p) => offline ? p : withTimeout(p, RENDER_TIMEOUT_MS);
+      const offline = disconnected() || offlineState().suspended;
+      if (offline && !["/marks", "/attendance", "/dashboard", "/timetable"].includes(path)) {
+        main.replaceChildren(el("div", { class: "card empty-state" }, [
+          icon("wifi_off"), el("h3", {}, "Reconnect to open this page"),
+          el("p", {}, "Use Marks Entry or Attendance for classes opened on this trusted device."),
+        ]));
+        return;
+      }
+      const maybeTimeout = (p) => withTimeout(p, offline ? 10000 : RENDER_TIMEOUT_MS);
       const view = await maybeTimeout(loadView(path, route));
       if (!ownsMain()) return;
       const content = await maybeTimeout(view.render({ profile, title: route.title, params }));
@@ -438,7 +442,7 @@ export async function renderRoute() {
       main.replaceChildren(content);
       lastSafeHash = typeof location !== "undefined" ? location.hash : "";
       clearDirtyTrackers();
-      await view.init?.({ profile, params, content });
+      await maybeTimeout(Promise.resolve(view.init?.({ profile, params, content })));
     } catch (viewErr) {
       if (!ownsMain()) return;
       renderInlineError(main, viewErr, {

@@ -6,12 +6,12 @@
 // fee_payments/{autoId}: { schoolId, studentId, studentName, grade, stream,
 //   academicYear, term, amount, method, reference, date, recordedBy, createdAt }
 import {
+  and,
+  or,
   collection,
   doc,
   setDoc,
-  deleteDoc,
   getDoc,
-  getDocs,
   getDocsFromServer,
   getAggregateFromServer,
   runTransaction,
@@ -19,7 +19,7 @@ import {
   query,
   where,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { slugify } from "./academic.service.js";
 import { logAction } from "./audit.service.js";
@@ -30,8 +30,8 @@ import { listStudents } from "./student.service.js";
 import { loadGraduationRecord } from "./alumni.service.js";
 import { buildGraduateFeeHistory } from "./graduate-fees.js";
 import { listResultsForStudent } from "./grading.service.js";
-import { getSchoolSettings } from "./settings.service.js";
-import { cached, cachedWithFallback, invalidate } from "./query-cache.js";
+import { confirmedRows, confirmedRead, currentRows, readIdentity, releaseReads } from "./navigation-reads.js";
+import { cachedWithFallback, invalidatePrefix } from "./query-cache.js";
 
 export const PAYMENT_METHODS = ["Cash", "M-Pesa", "Bank Transfer", "Cheque"];
 
@@ -49,20 +49,22 @@ function feeStatusId(schoolId, studentId, academicYear, term) {
   return scopedId(schoolId, studentId, slugify(academicYear), slugify(term));
 }
 
-function feeStructuresCacheKey() {
-  return `fees:${getCurrentSchoolId()}`;
+function resetBalances() {
+  releaseReads("fee-status");
+  invalidatePrefix("fees:active-balances-count:");
+}
+
+function resetPayments() {
+  releaseReads("receipts");
+  invalidatePrefix("fees:term-total:");
+  invalidatePrefix("fees:monthly-total:");
+  resetBalances();
 }
 
 export async function listFeeStructures(forceRefresh = false) {
-  if (forceRefresh) invalidate(feeStructuresCacheKey());
-  return cached(feeStructuresCacheKey(), 30 * 60_000, async () => {
-    const snap = await getDocs(query(collection(db, "fees"), where("schoolId", "==", getCurrentSchoolId())));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) =>
-        (a.academicYear + a.term + a.grade).localeCompare(b.academicYear + b.term + b.grade)
-      );
-  });
+  const ref = query(collection(db, "fees"), where("schoolId", "==", getCurrentSchoolId()));
+  const rows = await confirmedRows("structures", [], ref, { refresh: forceRefresh });
+  return rows.sort((a, b) => (a.academicYear + a.term + a.grade).localeCompare(b.academicYear + b.term + b.grade));
 }
 
 export async function saveFeeStructure(userId, { grade, academicYear, term, amount }) {
@@ -77,7 +79,8 @@ export async function saveFeeStructure(userId, { grade, academicYear, term, amou
     { schoolId, grade, academicYear, term, amount: n, updatedAt: serverTimestamp() },
     { merge: true }
   );
-  invalidate(feeStructuresCacheKey());
+  releaseReads("structures");
+  resetBalances();
   await logAction(userId, "set_fee_structure", "fees", id);
   // The fee structure changing means "expected" (and therefore balance) for
   // every student in this grade/term just moved - resync student_fee_status
@@ -88,9 +91,19 @@ export async function saveFeeStructure(userId, { grade, academicYear, term, amou
 }
 
 export async function deleteFeeStructure(userId, id) {
-  await deleteDoc(doc(db, "fees", id));
-  invalidate(feeStructuresCacheKey());
+  const ref = doc(db, "fees", id);
+  const removed = await runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
+    if (data.schoolId !== getCurrentSchoolId()) throw new Error("School changed.");
+    transaction.delete(ref);
+    return data;
+  });
+  releaseReads("structures");
+  resetBalances();
   await logAction(userId, "delete_fee_structure", "fees", id);
+  if (removed) await resyncFeeStatusForGrade(removed);
 }
 
 // -------------------------------------------------------------- Payments --
@@ -105,14 +118,15 @@ export async function recordPayment(userId, { studentId, studentName, grade, str
     const student = snapshot.data();
     if (!student || student.schoolId !== schoolId) throw new Error("The learner record could not be found.");
     const graduated = student.status === "graduated";
-    let placement = { studentName, grade, stream };
+    let placement = { studentName: student.fullName || studentName, grade, stream };
     if (graduated) {
       if (!pastCharge) throw new Error("Open the graduate’s Fees History and select a recorded past charge.");
       const learner = { ...student, id: studentId };
       const [graduation, reports, settings] = await Promise.all([
-        loadGraduationRecord(learner), listResultsForStudent(studentId), getSchoolSettings(schoolId),
+        loadGraduationRecord(learner, { fresh: true }), listResultsForStudent(studentId, { fresh: true }),
+        transaction.get(doc(db, "schools", schoolId)).then(snap => snap.data() || {}),
       ]);
-      const { rows } = await getGraduateFeeHistory(studentId, graduation, reports, settings.terms || []);
+      const { rows } = await getGraduateFeeHistory(studentId, graduation, reports, settings.terms || [], { fresh: true });
       const charge = rows.find((row) => String(row.academicYear) === String(academicYear) &&
         row.term === term && !row.needsReview && row.balance > 0);
       if (!charge) throw new Error("This period has no confirmed past balance. Refresh Fees History and try again.");
@@ -120,6 +134,8 @@ export async function recordPayment(userId, { studentId, studentName, grade, str
         (charge.grade === graduation.grade ? graduation.stream : "") };
     } else if (pastCharge) {
       throw new Error("The learner’s enrollment status changed. Reopen the profile before recording payment.");
+    } else if (student.status !== "active" || student.grade !== grade || (student.stream || "") !== (stream || "")) {
+      throw new Error("The learner's placement changed. Reload the class before recording payment.");
     }
     transaction.set(paymentRef, {
       schoolId, studentId, studentName: placement.studentName || "", grade: placement.grade || "", stream: placement.stream || "",
@@ -128,6 +144,7 @@ export async function recordPayment(userId, { studentId, studentName, grade, str
     });
     return graduated;
   });
+  resetPayments();
   await logAction(userId, "record_payment", "fee_payments", paymentRef.id);
   // Keep the balances summary current for this one student - the cheap,
   // common-case path (a single payment) vs. the grade-wide resync below.
@@ -143,37 +160,125 @@ export async function recordPayment(userId, { studentId, studentName, grade, str
   return paymentRef.id;
 }
 
-export async function listPaymentsForStudent(studentId) {
-  const snap = await getDocs(
-    query(collection(db, "fee_payments"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId))
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.date < b.date ? 1 : -1));
+function assertReceipts() {
+  if (!canReadReceipts(getCurrentProfile()?.role)) {
+    throw Object.assign(new Error("You cannot access payment receipts."), { code: "permission-denied" });
+  }
 }
 
-export async function getGraduateFeeHistory(studentId, graduation, reports, terms) {
+const newestFirst = (a, b) => (b.date || "").localeCompare(a.date || "");
+async function serverRows(ref) {
+  const owner = readIdentity();
+  const snap = await getDocsFromServer(ref);
+  if (owner !== readIdentity() || snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) {
+    throw new Error("Could not confirm current records. Refresh and retry.");
+  }
+  return snap.docs.map(item => ({ ...item.data(), id: item.id }));
+}
+
+export async function listPaymentsForStudent(studentId, { fresh = false } = {}) {
+  assertReceipts();
+  const ref = query(collection(db, "fee_payments"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId));
+  const rows = fresh ? await serverRows(ref) : await confirmedRows("receipts", ["student", studentId], ref);
+  return rows.sort(newestFirst);
+}
+
+export async function getGraduateFeeHistory(studentId, graduation, reports, terms, { fresh = false } = {}) {
+  assertReceipts();
+  const ref = query(collection(db, "student_fee_status"), where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId));
   const [summaries, payments] = await Promise.all([
-    getDocs(query(collection(db, "student_fee_status"),
-      where("schoolId", "==", getCurrentSchoolId()), where("studentId", "==", studentId))),
-    listPaymentsForStudent(studentId),
+    fresh ? serverRows(ref) : confirmedRows("fee-status", ["graduate", studentId], ref),
+    listPaymentsForStudent(studentId, { fresh }),
   ]);
-  return buildGraduateFeeHistory({ graduation, reports, terms, payments, summaries: summaries.docs.map((item) => item.data()) });
+  return buildGraduateFeeHistory({ graduation, reports, terms, payments, summaries });
 }
 
-export async function listPaymentsForClassPeriod(grade, stream, academicYear, term) {
-  const snap = await getDocs(
-    query(
-      collection(db, "fee_payments"),
-      where("schoolId", "==", getCurrentSchoolId()),
-      where("grade", "==", grade),
-      where("stream", "==", stream),
-      where("academicYear", "==", academicYear),
-      where("term", "==", term)
-    )
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.date < b.date ? 1 : -1));
+function periodFilters(schoolId, academicYear, term) {
+  return [where("schoolId", "==", schoolId), where("academicYear", "==", academicYear), where("term", "==", term)];
+}
+
+function totalsByStudent(payments) {
+  const sums = new Map();
+  for (const payment of payments) {
+    sums.set(payment.studentId, (sums.get(payment.studentId) || 0) + (Number(payment.amount) || 0));
+  }
+  return sums;
+}
+
+function balanceOf(expected, paid) {
+  return { expected, paid, balance: Math.max(expected - paid, 0) };
+}
+
+// Balances follow the learner. Receipt history follows the class on the
+// payment. Partition that class by learner ID so each receipt belongs to
+// exactly one query, including payments for pupils who have since left.
+let rangeIndexAvailable = true;
+async function ledgerPayments(students, { grade, stream, academicYear, term }, refresh) {
+  assertReceipts();
+  const owner = readIdentity();
+  const filters = periodFilters(getCurrentSchoolId(), academicYear, term);
+  const ids = [...new Set(students.map(s => s.id))].sort();
+  const size = 20; // Leave room for the class branch in the expanded filters.
+  async function readBatches(partition) {
+    const batches = [];
+    for (let i = 0; i < Math.max(ids.length, 1); i += size) {
+      const batch = ids.slice(i, i + size);
+      const lower = partition && i > 0 ? ids[i] : null;
+      const upper = partition ? ids[i + size] ?? null : null;
+      const classroom = and(where("grade", "==", grade), where("stream", "==", stream),
+        ...(lower ? [where("studentId", ">=", lower)] : []),
+        ...(upper ? [where("studentId", "<", upper)] : []));
+      const learners = batch.length ? where("studentId", "in", batch) : null;
+      const scope = !learners ? classroom : i && !partition ? learners : or(classroom, learners);
+      const ref = query(collection(db, "fee_payments"), and(...filters, scope));
+      const key = ["ledger", grade, stream, academicYear, term, i, batch, lower, upper];
+      batches.push(confirmedRows("receipts", key, ref, { refresh }));
+    }
+    const payments = new Map();
+    for (const row of (await Promise.all(batches)).flat()) payments.set(row.id, row);
+    return [...payments.values()];
+  }
+
+  if (ids.length <= size || !rangeIndexAvailable) return readBatches(false);
+  try {
+    return await readBatches(true);
+  } catch (error) {
+    // During an index rollout the first query can cover the entire class.
+    // Deduplicate overlapping payments and never mask an authorization error.
+    if (error.code !== "failed-precondition" || !/index/i.test(error.message) || owner !== readIdentity()) throw error;
+    rangeIndexAvailable = false;
+    return readBatches(false);
+  }
+}
+
+export async function getClassLedger(students, selection, { refresh = false } = {}) {
+  const { grade, stream, academicYear, term } = selection;
+  const schoolId = getCurrentSchoolId();
+  if (!canReadReceipts(getCurrentProfile()?.role)) {
+    const statuses = await listFeeStatusesForPeriod({ academicYear, term, grade }, { refresh });
+    const byId = new Map(statuses.map(row => [row.studentId, row]));
+    const rows = students.map(student => {
+      const status = byId.get(student.id);
+      if (!status) throw new Error("Some balances are unconfirmed. Ask the bursar to refresh fee summaries.");
+      const { expected, paid, balance } = status;
+      return { student, expected, paid, balance };
+    });
+    return { rows, payments: [] };
+  }
+  const [structures, payments] = await Promise.all([
+    listFeeStructures(refresh), ledgerPayments(students, selection, refresh),
+  ]);
+  const id = structureId(schoolId, grade, academicYear, term);
+  const expected = Number(structures.find(row => row.id === id)?.amount) || 0;
+  const totals = totalsByStudent(payments);
+  return {
+    rows: students.map(student => ({ student, ...balanceOf(expected, totals.get(student.id) || 0) })),
+    payments: payments.filter(row => row.grade === grade && row.stream === stream).sort(newestFirst),
+  };
 }
 
 export async function getPayment(id) {
+  assertReceipts();
   const snap = await getDoc(doc(db, "fee_payments", id));
   return snap.exists() ? { id, ...snap.data() } : null;
 }
@@ -197,7 +302,7 @@ export async function getTermCollectionTotal(academicYear, term) {
       { total: sum("amount") }
     );
     return snap.data().total || 0;
-  }, 0);
+  }, null, 4000, 60000);
   return { value, stale };
 }
 
@@ -239,7 +344,7 @@ export async function getMonthlyRevenueTrend(months = 6) {
           { total: sum("amount") }
         );
         return snap.data().total || 0;
-      }, 0);
+      }, null, 4000, 60000);
       return { label, total: value, stale };
     })
   );
@@ -263,7 +368,7 @@ export async function getStudentsWithBalancesCount(academicYear, term, roster = 
     const [snap, students] = await Promise.all([balances, roster]);
     const active = new Set(students.filter(({ status }) => status === "active").map(({ id }) => id));
     return new Set(snap.docs.map((item) => item.data().studentId).filter((id) => active.has(id))).size;
-  }, 0);
+  }, null, 4000, 60000);
   return { value, stale };
 }
 
@@ -276,42 +381,74 @@ export async function getStudentsWithBalancesCount(academicYear, term, roster = 
  * number/status since student_fee_status doesn't carry those. Same
  * freshness caveat as getStudentsWithBalancesCount(): only as current as
  * the last payment or fee-structure change that synced it. */
-export async function listFeeStatusesForPeriod({ grade, academicYear, term }) {
+export async function listFeeStatusesForPeriod({ grade, academicYear, term }, { refresh = false } = {}) {
   const schoolId = getCurrentSchoolId();
+  const all = !refresh && grade && currentRows("fee-status", ["period", academicYear, term, ""]);
+  if (all) return all.filter(row => row.grade === grade);
   const constraints = [
     where("schoolId", "==", schoolId),
     where("academicYear", "==", academicYear),
     where("term", "==", term),
   ];
   if (grade) constraints.push(where("grade", "==", grade));
-  const snap = await getDocs(query(collection(db, "student_fee_status"), ...constraints));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const ref = query(collection(db, "student_fee_status"), ...constraints);
+  return confirmedRows("fee-status", ["period", academicYear, term, grade || ""], ref, { refresh });
 }
 
-export async function getFeeSummary({ studentId, grade, academicYear, term }) {
+export async function getFeeSummary({ studentId, grade, academicYear, term }, { fresh = false } = {}) {
   const schoolId = getCurrentSchoolId();
   if (!canReadReceipts(getCurrentProfile()?.role)) {
-    const summary = await getDoc(doc(db, "student_fee_status", feeStatusId(schoolId, studentId, academicYear, term)));
+    const id = feeStatusId(schoolId, studentId, academicYear, term);
+    const ref = doc(db, "student_fee_status", id);
+    const summary = fresh ? await getDoc(ref) : await confirmedRead("fee-status", ["one", id], ref);
     if (!summary.exists()) throw new Error("The fee balance has not been confirmed for this term.");
     const { expected, paid, balance } = summary.data();
     return { expected, paid, balance };
   }
   const structDocId = structureId(schoolId, grade, academicYear, term);
-  const structureSnap = await getDoc(doc(db, "fees", structDocId));
-  const expected = structureSnap.exists() ? Number(structureSnap.data().amount) || 0 : 0;
+  const structure = doc(db, "fees", structDocId);
+  const receipts = query(collection(db, "fee_payments"), ...periodFilters(schoolId, academicYear, term),
+    where("studentId", "==", studentId));
+  const structures = fresh ? null : currentRows("structures", []);
+  // Each ledger batch includes every payment for its selected students,
+  // even if those payments were made in another stream.
+  const history = fresh ? null : currentRows("receipts", ["student", studentId]) ??
+    currentRows("receipts", ([kind, , , year, period, , ids]) =>
+      kind === "ledger" && year === academicYear && period === term && ids.includes(studentId));
+  const [charge, payments] = await Promise.all([
+    structures ? structures.find(row => row.id === structDocId) :
+      (fresh ? getDoc(structure) : confirmedRead("structures", [structDocId], structure)).then(snap => snap.data()),
+    history ? history.filter(row => row.studentId === studentId && row.academicYear === academicYear && row.term === term) :
+      fresh ? serverRows(receipts) : confirmedRows("receipts", ["one", studentId, academicYear, term], receipts),
+  ]);
+  const expected = Number(charge?.amount) || 0;
+  return balanceOf(expected, totalsByStudent(payments).get(studentId) || 0);
+}
 
-  const paymentsSnap = await getDocs(
-    query(
-      collection(db, "fee_payments"),
-      where("schoolId", "==", schoolId),
-      where("studentId", "==", studentId),
-      where("academicYear", "==", academicYear),
-      where("term", "==", term)
-    )
-  );
-  const paid = paymentsSnap.docs.reduce((total, d) => total + (Number(d.data().amount) || 0), 0);
-
-  return { expected, paid, balance: Math.max(expected - paid, 0) };
+// One server pass for an entire period, used for an explicit backfill or
+// reminder audience. Never infer a cleared balance from a failed lookup.
+export async function calculateBalances(students, academicYear, term, { grade } = {}) {
+  const schoolId = getCurrentSchoolId();
+  const filters = periodFilters(schoolId, academicYear, term);
+  if (!canReadReceipts(getCurrentProfile()?.role)) {
+    const status = await serverRows(query(collection(db, "student_fee_status"), ...filters));
+    return new Map(status.map(row => [row.studentId, row]));
+  }
+  const eligible = students.filter(s => s.status === "active" && s.grade && (!grade || s.grade === grade));
+  if (!eligible.length) return new Map();
+  const chargeRef = query(collection(db, "fees"), ...filters, ...(grade ? [where("grade", "==", grade)] : []));
+  const paymentRef = collection(db, "fee_payments");
+  const jobs = [];
+  if (grade) {
+    for (let i = 0; i < eligible.length; i += 20) {
+      const batch = eligible.slice(i, i + 20).map(s => s.id);
+      jobs.push(serverRows(query(paymentRef, ...filters, where("studentId", "in", batch))));
+    }
+  } else jobs.push(serverRows(query(paymentRef, ...filters)));
+  const [charges, ...payments] = await Promise.all([serverRows(chargeRef), ...jobs]);
+  const expected = new Map(charges.map(row => [row.id, Number(row.amount) || 0]));
+  const paid = totalsByStudent(payments.flat());
+  return new Map(eligible.map(s => [s.id, balanceOf(expected.get(structureId(schoolId, s.grade, academicYear, term)) || 0, paid.get(s.id) || 0)]));
 }
 
 // ---------------------------------------------------- student_fee_status --
@@ -327,7 +464,10 @@ export async function getFeeSummary({ studentId, grade, academicYear, term }) {
 export async function syncStudentFeeStatus({ studentId, grade, academicYear, term, summary }) {
   if (!studentId || !grade || !academicYear || !term) return;
   const schoolId = getCurrentSchoolId();
-  const { expected, paid, balance } = summary || (await getFeeSummary({ studentId, grade, academicYear, term }));
+  assertReceipts();
+  const owner = readIdentity();
+  const { expected, paid, balance } = summary || (await getFeeSummary({ studentId, grade, academicYear, term }, { fresh: true }));
+  if (readIdentity() !== owner) throw new Error("Account changed during balance refresh.");
   await setDoc(
     doc(db, "student_fee_status", feeStatusId(schoolId, studentId, academicYear, term)),
     {
@@ -343,6 +483,7 @@ export async function syncStudentFeeStatus({ studentId, grade, academicYear, ter
     },
     { merge: true }
   );
+  resetBalances();
 }
 
 /** Recomputes student_fee_status for every active student in a grade -
@@ -352,11 +493,21 @@ export async function syncStudentFeeStatus({ studentId, grade, academicYear, ter
  * action, not on every dashboard load. */
 async function resyncFeeStatusForGrade({ grade, academicYear, term }) {
   if (!grade || !academicYear || !term) return;
-  const students = await listStudents(true);
-  const activeInGrade = students.filter((s) => s.status === "active" && s.grade === grade);
-  await Promise.all(
-    activeInGrade.map((s) => syncStudentFeeStatus({ studentId: s.id, grade, academicYear, term }))
-  );
+  const students = await serverRows(query(collection(db, "students"), where("schoolId", "==", getCurrentSchoolId()),
+    where("grade", "==", grade), where("status", "==", "active")));
+  await syncRoster(students, academicYear, term, grade);
+}
+
+async function syncRoster(students, academicYear, term, grade) {
+  const owner = readIdentity();
+  assertReceipts();
+  const summaries = await calculateBalances(students, academicYear, term, { grade });
+  for (let i = 0; i < students.length; i += 20) {
+    if (readIdentity() !== owner) throw new Error("Account changed during balance refresh.");
+    await Promise.all(students.slice(i, i + 20).map(s => syncStudentFeeStatus({
+      studentId: s.id, grade: s.grade, academicYear, term, summary: summaries.get(s.id),
+    })));
+  }
 }
 
 /** One-time (or run-whenever-you-like) backfill: syncs student_fee_status
@@ -369,11 +520,11 @@ async function resyncFeeStatusForGrade({ grade, academicYear, term }) {
  * Returns how many students were synced. */
 export async function backfillAllFeeStatuses(academicYear, term) {
   if (!academicYear || !term) throw new Error("Academic year and term are required.");
-  const students = await listStudents(true);
+  assertReceipts();
+  const students = await serverRows(query(collection(db, "students"),
+    where("schoolId", "==", getCurrentSchoolId()), where("status", "==", "active")));
   const eligible = students.filter((s) => s.status === "active" && s.grade);
-  await Promise.all(
-    eligible.map((s) => syncStudentFeeStatus({ studentId: s.id, grade: s.grade, academicYear, term }))
-  );
+  await syncRoster(eligible, academicYear, term);
   return eligible.length;
 }
 

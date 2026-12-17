@@ -76,6 +76,7 @@ export function subscribeMaintenanceStatus(callback) {
     return onSnapshot(
       ref,
       (snap) => {
+        if (snap.metadata?.fromCache) return;
         if (snap.exists()) {
           activeState = { ...activeState, ...snap.data() };
         } else {
@@ -156,7 +157,7 @@ export function stopMaintenanceWatchdog() {
  */
 export function initMaintenanceWatchdog(getProfileFn) {
   currentProfileGetter = getProfileFn;
-  stopMaintenanceWatchdog();
+  if (watchdogUnsubscribe) return watchdogUnsubscribe;
 
   // If there is no authenticated profile, do NOT start an unauthenticated Firestore stream
   const profile = typeof currentProfileGetter === "function" ? currentProfileGetter() : null;
@@ -178,7 +179,28 @@ export function initMaintenanceWatchdog(getProfileFn) {
 /**
  * Enforces the maintenance policy on the current browser tab.
  */
+let recoveryListener;
+async function watchRestoration() {
+  const [{ initializeApp, deleteApp }, { getFirestore }, config] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
+    import("../firebase-config.js"),
+  ]);
+  const probe = initializeApp(config.firebaseApp.options, "maintenance-recovery");
+  config.attachAppCheck(probe);
+  const stop = onSnapshot(doc(getFirestore(probe), ...MAINTENANCE_DOC_PATH), { includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache || snap.data()?.active) return;
+    activeState = { active: false };
+    void applyClientMaintenancePolicy(activeState);
+  });
+  return () => { stop(); void deleteApp(probe); };
+}
+
 export async function applyClientMaintenancePolicy(state) {
+  if (!state.active && recoveryListener) {
+    recoveryListener.then(stop => stop?.());
+    recoveryListener = null;
+  }
   const profile = typeof currentProfileGetter === "function" ? currentProfileGetter() : null;
   const isSuperAdmin = profile?.role === "super_admin";
 
@@ -197,6 +219,7 @@ export async function applyClientMaintenancePolicy(state) {
       mountSuperAdminWarningBanner(state);
     } else {
       if (typeof window !== "undefined") window.__eeskiaEmergencyLockdown = true;
+      try { localStorage.setItem("eeskia_lockdown", "1"); } catch {}
       // Normal staff / students / anonymous visitors: SEVER NETWORK & LOCK SCREEN
       removeSuperAdminWarningBanner();
       if (!isNetworkDisabledByKillswitch) {
@@ -218,9 +241,15 @@ export async function applyClientMaintenancePolicy(state) {
       }
 
       mountLockdownOverlay(state);
+      // The main listener cannot observe recovery while its network is disabled.
+      // This public, read-only probe uses a separate Firebase instance.
+      if (!recoveryListener && !import.meta.env.TEST) {
+        recoveryListener = watchRestoration().catch(() => { recoveryListener = null; });
+      }
     }
   } else {
     // Normal operation
+    try { localStorage.removeItem("eeskia_lockdown"); } catch {}
     if (typeof window !== "undefined") window.__eeskiaEmergencyLockdown = false;
     removeSuperAdminWarningBanner();
     removeLockdownOverlay();

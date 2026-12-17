@@ -17,7 +17,7 @@ import {
   getDoc,
   getDocs,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db, auth, firebaseApp, attachAppCheck } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { DEFAULT_SETTINGS, slugify, isSlugAvailable, publishSchoolBranding } from "./settings.service.js";

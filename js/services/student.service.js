@@ -14,13 +14,14 @@ import {
   where,
   serverTimestamp,
   arrayUnion,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
 import { linkStudentToParent, unlinkStudentFromParent } from "./parent.service.js";
-import { cached, invalidate } from "./query-cache.js";
+import { releaseReads } from "./navigation-reads.js";
+import { cached, invalidate, invalidatePrefix } from "./query-cache.js";
 
 function studentsCacheKey() {
   return `students:${getCurrentSchoolId()}`;
@@ -32,6 +33,8 @@ function studentsCacheKey() {
 // without duplicating the cache-key logic.
 export function invalidateStudentsCache() {
   invalidate(studentsCacheKey());
+  invalidatePrefix("fees:active-balances-count:");
+  releaseReads("alumni");
 }
 
 export async function listStudents(forceRefresh = false) {
@@ -44,52 +47,8 @@ export async function listStudents(forceRefresh = false) {
   return cached(studentsCacheKey(), 3 * 60_000, async () => {
     const snap = await getDocs(query(collection(db, "students"), where("schoolId", "==", getCurrentSchoolId())));
     
-    // Background auto-heal for phantom streams and legacy PENDING admission numbers
-    let classMap = null;
-    let settings = null;
-    try {
-      const { listClasses } = await import("./academic.service.js");
-      const { getSchoolSettings } = await import("./settings.service.js");
-      const [classes, schoolSettings] = await Promise.all([listClasses(), getSchoolSettings()]);
-      classMap = new Map(classes.map(c => [c.grade, c]));
-      settings = schoolSettings;
-    } catch(e) {}
-
-    const prefix = settings?.schoolName 
-      ? settings.schoolName.split(/\s+/).map(w => w[0]?.toUpperCase()).filter(c => /[A-Z]/.test(c)).join('').substring(0, 4) 
-      : "NUM";
-
-    const results = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      let needsUpdate = false;
-      const updates = {};
-      
-      // 1. Scrub phantom streams from streamless classes
-      if (classMap) {
-        const cls = classMap.get(data.grade);
-        if (cls && (!cls.streams || cls.streams.length === 0) && data.stream) {
-          updates.stream = "";
-          data.stream = "";
-          needsUpdate = true;
-        }
-      }
-
-      // 2. Retroactively fix 'PENDING-' admission numbers to the new initial-based prefix
-      if (data.admissionNumber && data.admissionNumber.startsWith("PENDING-")) {
-        const newAdm = data.admissionNumber.replace("PENDING-", `${prefix}-`);
-        updates.admissionNumber = newAdm;
-        data.admissionNumber = newAdm;
-        needsUpdate = true;
-      }
-
-      if (needsUpdate) {
-        updateDoc(d.ref, updates).catch(() => null);
-      }
-
-      results.push({ id: d.id, ...data });
-    }
-
+    // Roster reads must never mutate admission numbers or class assignments.
+    const results = snap.docs.map(d => ({ ...d.data(), id: d.id }));
     return results.sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
   });
 }
@@ -109,14 +68,15 @@ export async function registerStudent(userId, data, photoFile) {
     createdAt: serverTimestamp(),
   };
   const ref_ = await addDoc(collection(db, "students"), payload);
+  invalidateStudentsCache();
   if (photoFile) {
     photoUrl = await uploadStudentPhoto(ref_.id, photoFile);
     await updateDoc(ref_, { photoUrl });
+    invalidateStudentsCache();
   }
   // Independent per-parent writes - no ordering dependency between them,
   // so fire them together instead of awaiting one at a time.
   await Promise.all((data.parentIds || []).map((pid) => linkStudentToParent(pid, ref_.id)));
-  invalidate(studentsCacheKey());
   await logAction(userId, "admit_student", "students", ref_.id);
   return ref_.id;
 }
@@ -130,6 +90,7 @@ export async function updateStudent(userId, id, data, photoFile, previousParentI
     payload.photoUrl = photoUrl;
   }
   await updateDoc(doc(db, "students", id), payload);
+  invalidateStudentsCache();
 
   const nextParentIds = data.parentIds || [];
   const added = nextParentIds.filter((p) => !previousParentIds.includes(p));
@@ -142,19 +103,18 @@ export async function updateStudent(userId, id, data, photoFile, previousParentI
     ...removed.map((pid) => unlinkStudentFromParent(pid, id)),
   ]);
 
-  invalidate(studentsCacheKey());
   await logAction(userId, "edit_student", "students", id);
 }
 
 export async function transferStudent(userId, id, newGrade, newStream) {
   await updateDoc(doc(db, "students", id), { grade: newGrade, stream: newStream });
-  invalidate(studentsCacheKey());
+  invalidateStudentsCache();
   await logAction(userId, "transfer_student", "students", id);
 }
 
 export async function promoteStudent(userId, id, newGrade, newStream) {
   await updateDoc(doc(db, "students", id), { grade: newGrade, stream: newStream });
-  invalidate(studentsCacheKey());
+  invalidateStudentsCache();
   await logAction(userId, "promote_student", "students", id);
 }
 
@@ -173,7 +133,7 @@ export async function setStudentStatus(userId, id, status, reason = "") {
       at: new Date().toISOString(),
     }),
   });
-  invalidate(studentsCacheKey());
+  invalidateStudentsCache();
   await logAction(userId, `${status}_student`, "students", id);
 }
 

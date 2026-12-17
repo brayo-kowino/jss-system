@@ -1,3 +1,4 @@
+import { setDirty, confirmNavigationIfDirty } from "../js/services/unsaved-changes.service.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listStudents } from "../js/services/student.service.js";
@@ -33,9 +34,21 @@ let selection = { classKey: "", date: "" };
 let roster = [];
 let currentStatuses = {}; // studentId -> status
 let registerRequest = 0;
+let registerEdit = 0;
+let openRegister;
+if (typeof window !== "undefined") {
+  window.addEventListener("shell-closed", () => {
+    registerRequest++;
+    registerEdit = 0;
+    openRegister = null;
+    currentStatuses = {};
+    roster = [];
+  });
+}
 
 export async function render({ profile, params = {} }) {
   registerRequest++;
+  registerEdit = 0;
   if (isStarterPlan(getCurrentSchool())) {
     return renderModuleUpgrade({
       profile,
@@ -214,6 +227,15 @@ function renderPicker(container, profile, bodyMount, summaryMount) {
 }
 
 async function maybeLoad(profile, bodyMount, summaryMount) {
+  if (registerEdit && openRegister && !confirmNavigationIfDirty()) {
+    selection = { ...openRegister };
+    document.getElementById("a-class").value = selection.classKey;
+    document.getElementById("a-date").value = selection.date;
+    return;
+  }
+  if (registerEdit) setDirty(false);
+  registerEdit = 0;
+  openRegister = { ...selection };
   const request = ++registerRequest;
   const { classKey, date } = selection;
   if (!classKey || !date) {
@@ -241,6 +263,9 @@ async function maybeLoad(profile, bodyMount, summaryMount) {
     currentStatuses = { ...(existing?.records || {}) };
 
     renderRoster(bodyMount, profile);
+    if (existing?.unverified) bodyMount.prepend(el("p", { class: "notice-banner" },
+      "This date is unavailable offline. You can prepare a new register. Any existing cloud entry will be protected."));
+    if (existing?.queued) bodyMount.prepend(el("p", { class: "text-muted" }, "This register includes edits waiting to sync."));
     await renderSummary(summaryMount, grade, stream, request).catch(() => {
       if (request === registerRequest) summaryMount.replaceChildren(workspaceResults("Term Summary", "Could not load this term’s attendance summary."));
     });
@@ -431,6 +456,8 @@ function buildStatusPills(studentId) {
 
     pill.addEventListener("click", () => {
       currentStatuses[studentId] = s.value;
+      registerEdit++;
+      setDirty(true, "Attendance register");
       input.checked = true;
 
       // Update active classes across all sibling pills in this row
@@ -448,6 +475,8 @@ function buildStatusPills(studentId) {
 }
 
 function markAll(container, status) {
+  registerEdit++;
+  setDirty(true, "Attendance register");
   for (const student of roster) {
     if (status) currentStatuses[student.id] = status;
     else delete currentStatuses[student.id];
@@ -489,7 +518,9 @@ async function handleSave(profile, container, button) {
 
   const restore = busyButton(button, "Saving…");
   try {
-    await saveAttendance(profile.uid, {
+    const before = registerEdit;
+    const request = registerRequest;
+    const result = await saveAttendance(profile.uid, {
       teacherId: registerTeacher?.id || null,
       assignmentSubject: registerTeacher?.teachingAssignments?.find(a => a.grade === grade && (a.stream || "") === stream)?.subjectCode || "",
       grade,
@@ -497,9 +528,14 @@ async function handleSave(profile, container, button) {
       date: selection.date,
       academicYear: settings.currentAcademicYear || "",
       term: settings.currentTerm || "",
-      records: currentStatuses,
+      records: { ...currentStatuses },
     });
-    toast("Attendance successfully saved.", "success");
+    if (registerEdit === before && registerRequest === request) {
+      registerEdit = 0;
+      setDirty(false);
+    }
+    if (result?.queued) toast("Attendance saved on this device. Waiting for cloud confirmation.", "info");
+    else toast("Attendance successfully saved.", "success");
   } catch (err) {
     toast(err.message || "Could not save attendance.", "error");
   } finally {

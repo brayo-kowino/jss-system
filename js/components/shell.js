@@ -1,4 +1,5 @@
-import { logout } from "../services/auth.service.js";
+import { offlineState, disconnected } from "../services/offline-store.js";
+import { logout, refreshSession } from "../services/auth.service.js";
 import { navigate } from "../router.js";
 import { el, icon, setFavicon, toast } from "../utils.js";
 import { ROLES } from "../services/auth.service.js";
@@ -27,6 +28,7 @@ function getCommandPalette() {
 }
 import {
   subscribeNetworkHealth,
+  triggerSyncCheck,
   getOfflineDurationInfo,
 } from "../services/network-health.service.js";
 
@@ -157,7 +159,7 @@ function showIosInstallHint() {
 // Network Status Pill (Cloud Sync indicator)
 //
 // Displays a sleek, non-intrusive compact icon indicator in the topbar:
-//   - "online":  Compact cloud icon with tooltip ("Connected • Cloud synchronized")
+//   - "online":  Compact cloud icon with tooltip ("Connected")
 //                without expanding text or dropdown popovers.
 //   - "syncing": Primary blue badge + spinning sync icon + "Syncing…"
 //   - "offline": Amber badge + "Offline" (with duration tooltip)
@@ -173,7 +175,7 @@ function networkHealthPill() {
     {
       class: "badge topbar__network-pill topbar__network-pill--online",
       "aria-label": "Network & Cloud Sync Status",
-      title: "Connected • Cloud synchronized",
+      title: "Connected",
     },
     [iconSlot, textLabel]
   );
@@ -203,16 +205,14 @@ function networkHealthPill() {
     if (state.status === "offline") {
       pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill topbar__network-pill--offline";
       iconSlot.append(icon("wifi_off"));
-      textLabel.textContent = "Offline";
+      textLabel.textContent = state.pending ? "Offline - " + state.pending + " pending" : "Offline";
       textLabel.style.display = "inline-block";
 
       const updateOfflineLabel = () => {
         const info = getOfflineDurationInfo(state.lastOnlineAt);
-        if (info.needsNudge) {
-          pillEl.title = `Offline ${info.readableDuration} - reconnect to sync. Local edits safe on this device.`;
-        } else {
-          pillEl.title = "Offline - edits are saved in local cache and will sync automatically when reconnected.";
-        }
+        pillEl.title = "Offline " + info.readableDuration + (state.trusted
+          ? ". Only marks and attendance labelled On device are queued."
+          : ". Reconnect to save or sign in with offline access on a private device.");
       };
 
       updateOfflineLabel();
@@ -220,6 +220,14 @@ function networkHealthPill() {
       return;
     }
 
+    if (state.status === "pending" || state.problem) {
+      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
+      iconSlot.append(icon("cloud_off"));
+      textLabel.textContent = state.problem ? "Sync failed - retry" : state.pending ? state.pending + " pending" : "Check sync";
+      textLabel.style.display = "inline-block";
+      pillEl.title = state.problem || "Click to retry synchronization.";
+      return;
+    }
     if (state.status === "syncing") {
       pillEl.className = "badge badge--primary topbar__network-pill topbar__offline-pill topbar__network-pill--syncing";
       const syncIcon = icon("sync", "icon-spin");
@@ -235,9 +243,24 @@ function networkHealthPill() {
     iconSlot.append(icon("cloud_done"));
     textLabel.textContent = "";
     textLabel.style.display = "none";
-    pillEl.title = "Connected • Cloud synchronized";
+    pillEl.title = "Connected";
   }
 
+  pillEl.tabIndex = 0;
+  pillEl.setAttribute("role", "button");
+  pillEl.addEventListener("click", async () => {
+    const { problem, pending } = offlineState();
+    if (pending) {
+      const { reviewDrafts } = await import("./sync-review.js");
+      return reviewDrafts(problem);
+    }
+    if (disconnected()) return toast(pillEl.title, "info");
+    if (offlineState().suspended) await refreshSession();
+    await triggerSyncCheck();
+  });
+  pillEl.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") pillEl.click();
+  });
   const unsub = subscribeNetworkHealth(applyState);
 
   if (offlinePillCleanup) offlinePillCleanup();
@@ -273,6 +296,7 @@ let supportBadgeEl = null;
 let platformTicketsInitialized = false;
 let knownPlatformTicketIds = new Set();
 let platformWatchStartedAt = 0;
+let latestTicketCount = 0;
 
 // Timestamp of when this shell session started — used to gate OS push
 // notifications so we don't re-fire for notifications that already existed
@@ -346,7 +370,19 @@ function teardownNotifListeners() {
   latestAnnouncements = [];
 }
 
+let shellOwner = null;
+let banner;
 export function stopShellListeners() {
+  shellOwner = null;
+  banner = null;
+  latestTicketCount = 0;
+  platformWatchStartedAt = 0;
+  platformTicketsInitialized = false;
+  knownPlatformTicketIds = new Set();
+  dismissedApprovals.clear();
+  invalidateSchoolSettingsCache();
+  window.dispatchEvent(new Event("shell-closed"));
+  offlinePillCleanup?.();
   teardownNotifListeners();
   if (window.__jssApprovalUnsub) {
     window.__jssApprovalUnsub();
@@ -364,6 +400,7 @@ function startNotifListeners(profile, badgeEl, ticketBadgeEl) {
     if (!platformWatchStartedAt) platformWatchStartedAt = Date.now();
     unsubPlatformTickets = subscribeToPlatformTickets((tickets) => {
       const open = tickets.filter((ticket) => ticket.status === "open");
+      latestTicketCount = open.length;
       if (supportBadgeEl) {
         supportBadgeEl.textContent = open.length >= 100 ? "100+" : String(open.length);
         supportBadgeEl.hidden = !open.length;
@@ -420,6 +457,9 @@ function startNotifListeners(profile, badgeEl, ticketBadgeEl) {
       }
     }
     latestAnnouncements = announcements;
+    const next = mountAnnouncementBanner(announcements);
+    banner?.replaceWith(next);
+    banner = next;
     updateBadge(profile.uid);
   });
 }
@@ -467,23 +507,30 @@ function saveSidebarCollapsed(collapsed) {
 // fetch them once and reuse the result (avoids a "School Portal" flash on
 // every route change).
 let cachedSettings = null;
-let settingsPromise = null;
-function loadSchoolSettingsOnce() {
-  if (cachedSettings) return Promise.resolve(cachedSettings);
-  if (!settingsPromise) {
-    settingsPromise = getSchoolSettings().then((settings) => {
-      cachedSettings = settings;
-      return settings;
-    });
-  }
-  return settingsPromise;
+let settingsGeneration = 0;
+let settingsUntil = 0;
+async function loadSchoolSettingsOnce() {
+  if (cachedSettings && settingsUntil > Date.now()) return cachedSettings;
+  const token = settingsGeneration;
+  const settings = await getSchoolSettings();
+  if (token !== settingsGeneration) throw new Error("School changed.");
+  cachedSettings = settings;
+  settingsUntil = Date.now() + 60000;
+  return settings;
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("read-cache-reset", invalidateSchoolSettingsCache);
+  window.addEventListener("school-changed", () => {
+    if (shellOwner) refreshSchoolChrome().catch(() => {});
+  });
 }
 // Called after School Settings saves changes, so the cached name/logo/
 // branding shown in the shell picks up the edit on the next navigation
 // instead of staying stale for the rest of the session.
 export function invalidateSchoolSettingsCache() {
   cachedSettings = null;
-  settingsPromise = null;
+  settingsGeneration++;
+  settingsUntil = 0;
 }
 
 // References to the currently-mounted topbar/sidebar chrome, kept live so
@@ -703,7 +750,7 @@ function showIdleWarning() {
   idleLogoutTimer = setTimeout(() => {
     overlay.remove();
     isIdleModalOpen = false;
-    handleLogout();
+    void logout({ idle: true }).catch(() => location.reload());
   }, IDLE_LOGOUT_MS);
   const modal = el("div", { class: "approval-modal", style: "text-align: center; max-width: 320px;" });
   
@@ -722,7 +769,9 @@ function showIdleWarning() {
   modal.append(
     mascotWrap,
     el("h3", { style: "margin-bottom: 8px; color: var(--color-ink);" }, "Are you still there?"),
-    el("p", { style: "color: var(--color-ink-soft); font-size: var(--fs-sm); margin-bottom: 24px; line-height: 1.5;" }, "For your security, you will be logged out in 2 minutes due to inactivity."),
+    el("p", { style: "color: var(--color-ink-soft); font-size: var(--fs-sm); margin-bottom: 24px; line-height: 1.5;" }, offlineState().pending
+      ? "In 2 minutes your drafts will lock. Sign back in online with offline access enabled before it expires to recover them."
+      : "For your security, you will be logged out in 2 minutes due to inactivity."),
     el("button", {
       class: "btn btn--primary",
       style: "width: 100%; justify-content: center;",
@@ -776,8 +825,12 @@ export function stopIdleTimeoutWatcher() {
 }
 
 export function renderShell(app, profile, activePath, initialContent) {
-  stopShellListeners();
-  getCommandPalette().then((m) => m.initCommandPalette(profile)).catch(() => {});
+  const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration]);
+  const reuse = shellOwner === owner;
+  if (!reuse) stopShellListeners();
+  shellOwner = owner;
+  if (settingsUntil <= Date.now()) cachedSettings = null;
+  getCommandPalette().then((m) => { if (shellOwner === owner) m.initCommandPalette(profile); }).catch(() => {});
   // The whole shell rebuilds on every navigation, which would otherwise
   // reset the sidebar's scroll position back to the top each time.
   const previousSidebar = app.querySelector(".sidebar");
@@ -1198,7 +1251,7 @@ export function renderShell(app, profile, activePath, initialContent) {
   const content = el("div", { class: "shell__content" }, [
     topbar,
     mountTrialBanner(profile),
-    mountAnnouncementBanner(),
+    (banner = mountAnnouncementBanner(latestAnnouncements)),
     main,
   ]);
   shell.append(content);
@@ -1232,13 +1285,7 @@ export function renderShell(app, profile, activePath, initialContent) {
   // new browser/device) is waiting for approval to complete their login.
   // Shows a non-dismissible modal with device details and Approve/Deny.
   // -----------------------------------------------------------------------
-  if (profile.role === "admin" || profile.role === "super_admin") {
-    // Tear down any previous listener (e.g. from a re-render of the shell
-    // on the same page without a full reload).
-    if (window.__jssApprovalUnsub) {
-      window.__jssApprovalUnsub();
-      window.__jssApprovalUnsub = null;
-    }
+  if (!reuse && (profile.role === "admin" || profile.role === "super_admin")) {
     window.__jssApprovalUnsub = watchPendingApprovals(profile.uid, async (pending) => {
       // Remove any existing approval modal before potentially showing a new one
       document.getElementById("jss-approval-modal")?.remove();
@@ -1265,8 +1312,18 @@ export function renderShell(app, profile, activePath, initialContent) {
   // -------------------------------------------------------------------------
   // Start the notification badge / OS push listener orchestration
   // -------------------------------------------------------------------------
-  requestOsPushPermission(profile.uid, profile.schoolId);
-  startNotifListeners(profile, mainNavBadge, supportNavBadge);
+  if (reuse) {
+    notifBadgeEl = mainNavBadge;
+    supportBadgeEl = supportNavBadge;
+    updateBadge(profile.uid);
+    if (supportBadgeEl) {
+      supportBadgeEl.hidden = !latestTicketCount;
+      supportBadgeEl.textContent = latestTicketCount >= 100 ? "100+" : String(latestTicketCount);
+    }
+  } else {
+    if (!disconnected()) requestOsPushPermission(profile.uid, profile.schoolId);
+    startNotifListeners(profile, mainNavBadge, supportNavBadge);
+  }
   startIdleTimeoutWatcher();
 
   return main;

@@ -18,7 +18,7 @@ import {
   setDoc,
   serverTimestamp,
   Timestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { slugify } from "./academic.service.js";

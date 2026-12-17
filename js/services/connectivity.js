@@ -92,6 +92,13 @@ export function startConnectivityMonitor(onRecovery) {
     else verify();
   }
 
+  const suspect = () => {
+    if (!checking && !failures && !disconnected && navigator.onLine) {
+      clearTimeout(retry);
+      void verify();
+    }
+  };
+  window.addEventListener("connection-suspect", suspect);
   window.addEventListener("offline", offline);
   window.addEventListener("online", online);
   window.addEventListener("version-reachable", connected);
@@ -101,6 +108,7 @@ export function startConnectivityMonitor(onRecovery) {
   return () => {
     generation++;
     clearTimeout(retry);
+    window.removeEventListener("connection-suspect", suspect);
     window.removeEventListener("offline", offline);
     window.removeEventListener("online", online);
     window.removeEventListener("version-reachable", connected);

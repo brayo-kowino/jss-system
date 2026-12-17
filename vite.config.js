@@ -21,6 +21,7 @@ const buildId = `${appVersion}.${gitCommit || buildTimestamp.toString(36)}`;
 const buildTime = new Date().toISOString();
 
 function versionTrackerPlugin() {
+  const offlineFiles = new Set();
   return {
     name: "version-tracker",
     configureServer(server) {
@@ -45,6 +46,22 @@ function versionTrackerPlugin() {
         next();
       });
     },
+    writeBundle(_options, bundle) {
+      // Follow the build graph for offline routes. Exclude unrelated screens
+      // and lazy export engines so a cold install stays small on mobile data.
+      const entries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service",
+        "dashboard", "attendance", "marks", "timetable", "sync-review", "command-palette", "classwork-sync",
+        "subscription.service", "subscription-locked", "signout-modal", "modal", "utils", "vendor-chart"]);
+      function include(file) {
+        const part = bundle[file];
+        if (!part || offlineFiles.has(file)) return;
+        offlineFiles.add(file);
+        if (part.type === "chunk") part.imports.forEach(include);
+      }
+      for (const [file, part] of Object.entries(bundle)) {
+        if (entries.has(part.name) || /\.(css|woff2)$/.test(file)) include(file);
+      }
+    },
     generateBundle() {
       this.emitFile({
         type: "asset",
@@ -67,8 +84,17 @@ function versionTrackerPlugin() {
         let swContent = readFileSync(swDistPath, "utf8");
         swContent = swContent.replace(
           /const CACHE_VERSION = ["'][^"']+["'];/,
-          `const CACHE_VERSION = "eeskia-${buildId}";`
+          `const CACHE_VERSION = "eeskia-${buildId}-${buildTimestamp}";`
         );
+        const assets = [...offlineFiles].map(file => {
+          if (!existsSync(resolve(root, "dist", file))) throw new Error("Missing offline file " + file);
+          return "/" + file;
+        });
+        if (!assets.some(file => file.startsWith("/assets/app-"))) throw new Error("Missing offline entry point");
+        const sdk = readFileSync(resolve(root, "js/firebase-config.js"), "utf8")
+          .match(/https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-[\w-]+\.js/g);
+        if (!assets.length || !sdk?.length) throw new Error("Offline precache manifest is empty");
+        swContent = swContent.replace("const BUILD_ASSETS = [];", "const BUILD_ASSETS = " + JSON.stringify([...assets, ...new Set(sdk)]) + ";");
         writeFileSync(swDistPath, swContent, "utf8");
       }
     },

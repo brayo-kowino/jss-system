@@ -30,7 +30,7 @@ describe("Support ticket permissions", () => {
     const db = authedDb(env, "school-admin");
     await assertFails(setDoc(doc(db, "support_tickets", "new"), { ...ticket, raisedAt: serverTimestamp() }));
     const tickets = await assertSucceeds(getDocs(query(collection(db, "support_tickets"), where("schoolId", "==", SCHOOL_A_ID))));
-    expect(tickets.size).toBe(2);
+    expect(tickets.size).toBe(1);
     await assertFails(getDoc(doc(authedDb(env, "other-school"), "support_tickets", "existing")));
   });
 
@@ -50,6 +50,7 @@ describe("Support ticket permissions", () => {
       await updateDoc(doc(context.firestore(), "support_tickets", "existing"), { status: "resolved", resolutionNote: "Template corrected" });
       await setDoc(doc(context.firestore(), "support_tickets", "existing", "events", "resolution"), { message: "Template corrected" });
     });
+    
     const resolved = await assertSucceeds(getDoc(schoolTicket));
     expect(resolved.data().resolutionNote).toBe("Template corrected");
     await assertFails(updateDoc(schoolTicket, { status: "open" }));

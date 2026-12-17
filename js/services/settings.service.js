@@ -8,11 +8,12 @@ import {
   setDoc,
   runTransaction, writeBatch,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { getCurrentSchoolId, getCurrentSchool } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
+import { disconnected, offlineState } from "./offline-store.js";
 import { cached, invalidate } from "./query-cache.js";
 import { clearOwnershipRequest } from "./ownership-invitation.service.js";
 
@@ -98,8 +99,13 @@ export async function getSchoolSettings(schoolId, forceRefresh = false) {
   // changes only from the School Settings page - cache for a few minutes
   // rather than re-fetching it on every navigation. forceRefresh lets a
   // caller that just saved settings skip past a still-fresh cache entry.
+  if (!forceRefresh && (disconnected() || offlineState().suspended) && getCurrentSchool()?.id === id) {
+    return { ...DEFAULT_SETTINGS, ...getCurrentSchool() };
+  }
   if (forceRefresh) invalidate(`school_settings:${id}`);
-  return cached(`school_settings:${id}`, 60 * 60_000, async () => {
+  return cached(`school_settings:${id}`, 5 * 60_000, async () => {
+    const school = !forceRefresh && getCurrentSchool();
+    if (school?.id === id) return { ...DEFAULT_SETTINGS, ...school };
     const snap = await getDoc(schoolDocRef(id));
     // Merge over the defaults so any field never actually saved to Firestore
     // still comes back populated, instead of silently returning as undefined.

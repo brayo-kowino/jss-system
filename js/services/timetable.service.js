@@ -17,7 +17,7 @@ import {
   where,
   writeBatch,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { listSubjects, slugify } from "./academic.service.js";
 import { CURRICULUM_STAGES, subjectAppliesToGrade } from "./curriculum.js";
@@ -74,7 +74,7 @@ export async function listPeriods(forceRefresh = false) {
   // period editor - same cache-with-forceRefresh pattern as
   // listClasses()/listSubjects() in academic.service.js.
   if (forceRefresh) invalidate(periodsCacheKey());
-  return cached(periodsCacheKey(), 60 * 60_000, async () => {
+  return cached(periodsCacheKey(), 5 * 60_000, async () => {
     const snap = await getDocs(query(collection(db, "periods"), where("schoolId", "==", getCurrentSchoolId())));
     const all = snap.docs.map((d) => {
       const data = d.data();
@@ -314,7 +314,7 @@ export async function getMasterTimetable(forceRefresh = false) {
   const schoolId = getCurrentSchoolId();
   const key = masterTimetableCacheKey();
   if (forceRefresh) invalidate(key);
-  return cached(key, 60 * 60_000, async () => (await readSchedule(schoolId)).slots);
+  return cached(key, 5 * 60_000, async () => (await readSchedule(schoolId)).slots);
 }
 
 /**

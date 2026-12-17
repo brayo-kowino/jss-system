@@ -15,14 +15,13 @@ import {
   getDocs,
   query,
   where,
-  orderBy,
   onSnapshot,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db, auth } from "../firebase-config.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { logAction } from "./audit.service.js";
-import { cached, invalidate } from "./query-cache.js";
+import { requireOnline } from "./offline-store.js";
 import { dispatchPush } from "./fcm.service.js";
 
 // ==========================================================================
@@ -68,21 +67,41 @@ export async function countUnreadNotifications(uid) {
   }).length;
 }
 
-// Live listener on the school's notifications collection. Calls `callback`
-// with the full array whenever a doc is added/changed/removed. Returns an
-// unsubscribe function — callers MUST call it when tearing down (e.g. on
-// every renderShell() to avoid stacking listeners).
+// The shell already receives the whole school inbox. Reuse only its latest
+// server-confirmed snapshot, and drop it immediately on session changes.
+let inbox;
+function forgetInbox() {
+  if (inbox) inbox.snapshot = null;
+}
+globalThis.window?.addEventListener("read-cache-reset", () => { inbox = null; });
+globalThis.window?.addEventListener("offline", forgetInbox);
+
+function inboxQuery(schoolId) {
+  return query(collection(db, "notifications"), where("schoolId", "==", schoolId));
+}
+
+function inboxRows(snap) {
+  return snap.docs.map(d => ({ ...d.data(), id: d.id }))
+    .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+}
+
 export function subscribeToNotifications(schoolId, callback) {
   if (!schoolId) return () => {};
-  const q = query(
-    collection(db, "notifications"),
-    where("schoolId", "==", schoolId),
-    orderBy("createdAt", "desc")
-  );
-  return onSnapshot(q, (snap) => {
-    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    callback(docs);
-  }, () => {}); // swallow errors so a permissions hiccup doesn't throw
+  const current = { schoolId, uid: getCurrentProfile()?.uid };
+  inbox = current;
+  const stop = onSnapshot(inboxQuery(schoolId), { includeMetadataChanges: true }, snap => {
+    if (current !== inbox) return;
+    current.snapshot = null;
+    if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) return;
+    current.snapshot = snap;
+    callback(inboxRows(snap));
+  }, () => {
+    if (current === inbox) { inbox = null; callback([]); }
+  });
+  return () => {
+    if (current === inbox) inbox = null;
+    stop();
+  };
 }
 
 export const CATEGORIES = [
@@ -112,22 +131,22 @@ export function categoryMeta(category) {
   return map[category] || { icon: "notifications", label: "Notification" };
 }
 
-function notificationsCacheKey(schoolId) {
-  return `notifications:${schoolId}`;
-}
-
 export async function listNotifications(forceRefresh = false) {
   const schoolId = getCurrentSchoolId();
   if (!schoolId) return [];
-  if (forceRefresh) invalidate(notificationsCacheKey(schoolId));
-  return cached(notificationsCacheKey(schoolId), 2 * 60_000, async () => {
-    const snap = await getDocs(
-      query(collection(db, "notifications"), where("schoolId", "==", schoolId))
-    );
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-  });
+  requireOnline();
+  const uid = getCurrentProfile()?.uid;
+  if (!forceRefresh && uid && inbox?.uid === uid && inbox.schoolId === schoolId && inbox.snapshot) {
+    return inboxRows(inbox.snapshot);
+  }
+  const current = inbox;
+  const snap = await getDocs(inboxQuery(schoolId));
+  if (schoolId !== getCurrentSchoolId() || uid !== getCurrentProfile()?.uid) throw new Error("Account changed.");
+  requireOnline();
+  if (current && inbox === current && current.uid === uid && current.schoolId === schoolId && !current.snapshot) {
+    current.snapshot = snap;
+  }
+  return inboxRows(snap);
 }
 
 export async function createNotification(userId, data) {
@@ -143,7 +162,7 @@ export async function createNotification(userId, data) {
     status: "queued",
     createdAt: serverTimestamp(),
   });
-  invalidate(notificationsCacheKey(schoolId));
+  forgetInbox();
   await logAction(userId, "send_notification", "notifications", ref.id);
   
   if (data.channel === "email" || data.channel === "sms") {
@@ -159,7 +178,7 @@ export async function createNotification(userId, data) {
           body: JSON.stringify({ notificationId: ref.id, schoolId })
         });
         // Invalidate again now that the status has flipped to 'delivered'
-        invalidate(notificationsCacheKey(schoolId));
+        forgetInbox();
       }
     } catch (err) {
       console.error("Failed to trigger notification dispatch:", err);
@@ -180,7 +199,7 @@ export async function createNotification(userId, data) {
 
 export async function setNotificationStatus(userId, id, status) {
   await updateDoc(doc(db, "notifications", id), { status });
-  invalidate(notificationsCacheKey(getCurrentSchoolId()));
+  forgetInbox();
   await logAction(
     userId,
     status === "delivered" ? "deliver_notification" : "requeue_notification",
@@ -191,7 +210,7 @@ export async function setNotificationStatus(userId, id, status) {
 
 export async function deleteNotification(userId, id) {
   await deleteDoc(doc(db, "notifications", id));
-  invalidate(notificationsCacheKey(getCurrentSchoolId()));
+  forgetInbox();
   await logAction(userId, "delete_notification", "notifications", id);
 }
 

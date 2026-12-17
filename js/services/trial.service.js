@@ -4,7 +4,7 @@
 // and making edge function calls for super admin operations.
 // ==========================================================================
 import { db, auth } from "../firebase-config.js";
-import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { doc, getDoc } from "./firestore.js";
 import { toast } from "../utils.js";
 
 let configCache = null;

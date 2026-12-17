@@ -12,14 +12,22 @@ import {
   query,
   where,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
+import { confirmedRows, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
-import { cached, invalidate } from "./query-cache.js";
+import { cached, invalidate, invalidatePrefix } from "./query-cache.js";
 
 function teachersCacheKey() {
   return `teachers:${getCurrentSchoolId()}:${getCurrentProfile()?.uid || ""}`;
+}
+
+function invalidateTeachers() {
+  releaseReads("teacher-email");
+  invalidate(teachersCacheKey());
+  invalidatePrefix("my_teacher:");
+  invalidatePrefix("dashboard:count:teachers:");
 }
 
 export async function listTeachers(forceRefresh = false) {
@@ -45,18 +53,21 @@ export async function getTeacher(id) {
 // logged-in subject/class teacher owns, so their subject/class pickers can
 // be limited to what they're actually assigned to teach.
 export async function getTeacherByUserId(userId) {
-  const snap = await getDocs(
-    query(collection(db, "teachers"), where("schoolId", "==", getCurrentSchoolId()), where("userId", "==", userId))
-  );
-  return snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+  const schoolId = getCurrentSchoolId();
+  return cached(`my_teacher:${schoolId}:${userId}`, 60000, async () => {
+    const snap = await getDocs(query(collection(db, "teachers"), where("schoolId", "==", schoolId), where("userId", "==", userId)));
+    const teacher = snap.docs.find(item => (item.data().status || "active") === "active");
+    return teacher ? { ...teacher.data(), id: teacher.id } : null;
+  });
 }
 
 export async function getTeacherByEmail(email) {
-  if (!email) return null;
-  const snap = await getDocs(
-    query(collection(db, "teachers"), where("schoolId", "==", getCurrentSchoolId()), where("email", "==", email))
-  );
-  return snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+  // Firestore only permits a subject teacher to look up their linked uid.
+  // The caller has already tried that exact query.
+  if (!email || getCurrentProfile()?.role === "subject_teacher") return null;
+  const rows = await confirmedRows("teacher-email", [email], query(collection(db, "teachers"),
+    where("schoolId", "==", getCurrentSchoolId()), where("email", "==", email)));
+  return rows.find(row => (row.status || "active") === "active" && (!row.userId || row.userId === getCurrentProfile()?.uid)) || null;
 }
 
 export async function createTeacher(userId, data) {
@@ -67,26 +78,26 @@ export async function createTeacher(userId, data) {
     teachingAssignments: data.teachingAssignments || [],
     createdAt: serverTimestamp(),
   });
-  invalidate(teachersCacheKey());
+  invalidateTeachers();
   await logAction(userId, "create_teacher", "teachers", ref_.id);
   return ref_.id;
 }
 
 export async function updateTeacher(userId, id, data) {
   await updateDoc(doc(db, "teachers", id), { ...data, schoolId: getCurrentSchoolId() });
-  invalidate(teachersCacheKey());
+  invalidateTeachers();
   await logAction(userId, "edit_teacher", "teachers", id);
 }
 
 export async function updateTeachingAssignments(userId, id, teachingAssignments) {
   await updateDoc(doc(db, "teachers", id), { teachingAssignments, schoolId: getCurrentSchoolId() });
-  invalidate(teachersCacheKey());
+  invalidateTeachers();
   await logAction(userId, "update_teaching_assignments", "teachers", id);
 }
 
 export async function setTeacherStatus(userId, id, status) {
   await updateDoc(doc(db, "teachers", id), { status, schoolId: getCurrentSchoolId() });
-  invalidate(teachersCacheKey());
+  invalidateTeachers();
   await logAction(userId, `${status}_teacher`, "teachers", id);
 }
 
@@ -127,7 +138,7 @@ export async function migrateLegacyTeachers(userId) {
   }
   
   if (migratedCount > 0) {
-    invalidate(teachersCacheKey());
+    invalidateTeachers();
     await logAction(userId, "migrate_legacy_teachers", "teachers", "all");
   }
   
@@ -135,6 +146,6 @@ export async function migrateLegacyTeachers(userId) {
 }
 export async function deleteTeacher(userId, id) {
   await updateDoc(doc(db, "teachers", id), { status: "archived" });
-  invalidate(teachersCacheKey());
+  invalidateTeachers();
   await logAction(userId, "delete_teacher", "teachers", id);
 }

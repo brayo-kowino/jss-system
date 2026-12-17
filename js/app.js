@@ -1,5 +1,6 @@
 import { initErrorHandling, showFatalError } from "./error-handler.js";
 import { checkVersionAtBoot, initVersionWatcher } from "./services/version.service.js";
+import { disconnected, offlineState, pauseWorkspace } from "./services/offline-store.js";
 import { initTheme } from "./theme.js";
 // Attaches the beforeinstallprompt listener as a side effect of import -
 // needs to happen this early since the event can fire before the router
@@ -36,7 +37,7 @@ window.__jssBootPing?.();
 async function bootApp() {
   try {
     // Check with the server if our code bundle is truly up to date.
-    // If outdated, checkVersionAtBoot() clears caches and triggers a hard reload,
+    // If outdated, checkVersionAtBoot() triggers a hard reload,
     // returning true so we abort booting the outdated bundle right here.
     window.__jssUpdateSplashProgress?.(10, "Checking and applying updates…");
     const isOutdated = await checkVersionAtBoot();
@@ -58,9 +59,9 @@ async function bootApp() {
       return loaded;
     });
     const [
-      { onAuthChange, refreshCurrentSchool, getCurrentProfile },
+      { onAuthChange, refreshSession, getCurrentProfile },
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
-      { startRouter, renderRoute, navigate },
+      { startRouter, renderRoute, navigate, getDefaultRoute },
       iconsReady,
     ] = await Promise.all([
       import("./services/auth.service.js"),
@@ -75,11 +76,28 @@ async function bootApp() {
     }
     startRouter();
 
+    const retry = () => refreshSession()?.catch(err => showFatalError(err, { where: "session.recovery" }));
+    window.addEventListener("offline", pauseWorkspace);
+    window.addEventListener("actually-online", retry);
+    window.addEventListener("workspace-expired", retry);
+    window.addEventListener("eeskia-platform-restored", retry);
+    window.addEventListener("offline-storage-failed", () => {
+      import("./utils.js").then(({ toast }) => toast("Offline storage unavailable. Keep this tab online.", "error"));
+    });
+    window.addEventListener("workspace-verified", async () => {
+      if (!offlineState().pending || disconnected()) return;
+      try {
+        const { resumeClasswork } = await import("./services/classwork-sync.js");
+        await resumeClasswork();
+      } catch {
+        // The queue remains durable. Manual retry is also available from the sync indicator.
+      }
+    });
     let firstLoad = true;
     onAuthChange(async (profile) => {
       try {
         if (profile) {
-          initMaintenanceWatchdog(() => profile);
+          initMaintenanceWatchdog(getCurrentProfile);
         } else {
           stopMaintenanceWatchdog();
         }
@@ -87,7 +105,7 @@ async function bootApp() {
         if (firstLoad) {
           firstLoad = false;
           if (!location.hash) {
-            const home = profile ? (profile.role === "super_admin" ? "/schools" : "/dashboard") : "/login";
+            const home = profile ? getDefaultRoute(profile) : "/login";
             navigate(home);
           }
         }
@@ -100,40 +118,12 @@ async function bootApp() {
         window.__jssBootOk?.();
 
         // Tier 2: Only authenticated profiles trigger private engine warming in the background
-        if (profile) preloadPrivateEngines();
+        if (profile && !disconnected()) preloadPrivateEngines();
       } catch (err) {
         showFatalError(err, { where: "app.onAuthChange" });
       }
     });
 
-    // ------------------------------------------------------------------
-    // Reconnect: re-check subscription status for real, immediately.
-    //
-    // router.js's lock gate reads getCurrentSchool()'s in-memory snapshot,
-    // fetched once at sign-in - see that file's own comment: it's a UI
-    // convenience, never the actual security boundary (firestore.rules'
-    // isSubscriptionActive() re-checks live, server-side, on every real
-    // request, and always wins - a stale/optimistic client value can never
-    // grant more access than the rule allows). So there's no way to keep a
-    // lapsed subscription "working" by staying offline: any write made
-    // offline just sits queued until reconnect, and gets rejected then if
-    // the subscription had actually expired in the meantime.
-    //
-    // What staying offline *can* do is leave the on-screen status looking
-    // stale/wrong for longer than necessary - a school whose subscription
-    // quietly lapsed while a device was offline would otherwise keep
-    // showing the normal app (last known "active" snapshot) until the next
-    // full page reload. This re-fetches the real school doc and re-renders
-    // the moment connectivity returns, so the lock screen (or the all-clear)
-    // reflects reality within seconds of reconnecting, rather than however
-    // long it takes for the person to happen to navigate somewhere next.
-    // ------------------------------------------------------------------
-    window.addEventListener("actually-online", () => {
-      if (!getCurrentProfile()) return; // signed out - nothing to refresh, avoid a needless read
-      refreshCurrentSchool()
-        .then(() => renderRoute())
-        .catch(() => {}); // best-effort - a real problem here still surfaces normally on next navigation
-    });
   } catch (err) {
     // Firebase/auth/router failed to even load (bad config, blocked CDN,
     // offline on first visit, syntax error in a module...). This is the one

@@ -374,7 +374,7 @@ export function renderInlineError(container, err, { onRetry, context = {} } = {}
     container.append(el("div", { class: "empty-state" }, [
       icon("cloud_off", "empty-state__icon"),
       el("h3", {}, "This page's data hasn't been cached yet"),
-      el("p", { class: "text-muted" }, "Visit this page once while online so it's available offline next time."),
+      el("p", { class: "text-muted" }, "Reconnect to load this page. Offline marks and attendance require a trusted device and a previously opened class."),
       el("div", { class: "error-card__actions" }, actions),
     ]));
     return;
