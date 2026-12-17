@@ -1,3 +1,4 @@
+import { offlineMode } from "../js/components/offline-workspace.js";
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
 import {
   CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectAppliesToGrade, subjectsForGrade,
@@ -55,6 +56,7 @@ import { rememberWorkspaceSelection, restoreWorkspaceSelection, workspaceCohort,
 import { workspaceResults } from "../js/components/workspace-results.js";
 
 const CAN_MANAGE = ["admin", "academic_master"];
+const canEditSchedule = profile => !offlineMode() && CAN_MANAGE.includes(profile.role);
 const CAN_SEE_ALL_TEACHERS = ["admin", "academic_master", "principal", "deputy_principal"];
 const MASTER_VIEW_LABELS = { junior: "JSS", primary: "Primary", combined: "Combined" };
 const SHARED_BELL_LABEL = "Shared bell schedule";
@@ -508,7 +510,7 @@ export function openShareTimetableModal({
 // ------------------------------------------------------------- Main Render --
 
 export async function render({ profile, params = {} }) {
-  const canManage = CAN_MANAGE.includes(profile.role);
+  const canManage = canEditSchedule(profile);
   if (canManage) {
     await seedDefaultPeriodsIfEmpty();
   }
@@ -983,7 +985,7 @@ function renderClassPicker(container, profile, gridMount) {
     }
   });
 
-  const canManage = CAN_MANAGE.includes(profile.role);
+  const canManage = canEditSchedule(profile);
 
   const headerRow = el("div", {
     style: "display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;"
@@ -1001,6 +1003,7 @@ function renderClassPicker(container, profile, gridMount) {
       el("button", {
         type: "button",
         class: "btn btn--ghost btn--sm",
+        "data-online-only": "",
         title: "Share this class timetable via direct public link, WhatsApp, or offline file (No login needed)",
         onClick: async () => {
           if (!classSelection.grade) return toast("Select a class first.", "error");
@@ -1023,6 +1026,7 @@ function renderClassPicker(container, profile, gridMount) {
       el("button", {
         type: "button",
         class: "btn btn--primary btn--sm",
+        "data-online-only": "",
         title: "Download official A4 landscape PDF schedule for this class",
         onClick: (e) => downloadSingleClassPdf(e.currentTarget, classSelection.grade, classSelection.stream),
       }, [icon("download", "text-xs"), "Download Class PDF"]),
@@ -1070,7 +1074,7 @@ async function loadClassGrid(profile, gridMount) {
   if (target.grade !== classSelection.grade || target.stream !== classSelection.stream) return;
   const grid = scheduleGrid("class", slots, { target });
   gridMount.replaceChildren(renderTimetableChart(grid, scheduleLetterhead("class", target), {
-    onEdit: CAN_MANAGE.includes(profile.role) ? (day, period) =>
+    onEdit: canEditSchedule(profile) ? (day, period) =>
       openAssignModal(profile, day, period, target, () => loadClassGrid(profile, gridMount)) : undefined,
   }));
 }
@@ -1146,6 +1150,7 @@ async function renderTeacherPicker(container, profile, gridMount) {
         el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm",
+          "data-online-only": "",
           title: "Share this teacher's timetable via direct public link, WhatsApp, or offline file (No login needed)",
           onClick: async () => {
             if (!teacherSelection.teacherId) return toast("Select a faculty member first.", "error");
@@ -1169,11 +1174,12 @@ async function renderTeacherPicker(container, profile, gridMount) {
         el("button", {
           type: "button",
           class: "btn btn--primary btn--sm",
+          "data-online-only": "",
           title: "Download official A4 landscape PDF schedule for this teacher",
           onClick: (e) => downloadSingleTeacherPdf(e.currentTarget, teacherSelection.teacherId),
         }, [icon("download", "text-xs"), "Download Teacher PDF"]),
 
-        CAN_MANAGE.includes(profile.role) ? el("button", {
+        canEditSchedule(profile) ? el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm hide-on-mobile",
           title: "Download all faculty schedules in a single ZIP archive",
@@ -1215,6 +1221,7 @@ async function renderTeacherPicker(container, profile, gridMount) {
         el("button", {
           type: "button",
           class: "btn btn--primary btn--sm",
+          "data-online-only": "",
           title: "Download your personalized A4 landscape PDF schedule",
           onClick: (e) => downloadSingleTeacherPdf(e.currentTarget, own.id),
         }, [icon("download", "text-xs"), "Download My Timetable PDF"]),
@@ -1222,6 +1229,7 @@ async function renderTeacherPicker(container, profile, gridMount) {
         el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm",
+          "data-online-only": "",
           title: "Get your personal secure timetable link to save on your phone (No login needed)",
           onClick: async () => {
             const allSlots = await getMasterTimetable();
@@ -1274,7 +1282,7 @@ export const STANDARD_ACTIVITIES = [
 ];
 
 async function openAssignModal(profile, day, period, cohort, onSaved) {
-  if (!CAN_MANAGE.includes(profile.role)) return;
+  if (!canEditSchedule(profile)) return;
   const { grade: cohortGrade, stream: cohortStream = "" } = cohort;
   let slots;
   try {

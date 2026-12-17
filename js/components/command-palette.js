@@ -3,6 +3,7 @@
 // Fast keyboard-first search & action overlay for navigation, actions & records
 // ==========================================================================
 
+import { offlineMode } from "./offline-workspace.js";
 import { el, icon, toast } from "../utils.js";
 import { navigate, navigateWithParams } from "../router.js";
 import { toggleTheme, getEffectiveTheme } from "../theme.js";
@@ -1234,9 +1235,10 @@ export function initCommandPalette(profile) {
   if (isListenerAttached || typeof window === "undefined") return;
   isListenerAttached = true;
   window.addEventListener("shell-closed", resetCommandPalette);
+  window.addEventListener("offline", closeCommandPalette);
 
   window.addEventListener("keydown", (e) => {
-    if (!currentProfile) return;
+    if (!currentProfile || offlineMode()) return;
     const isCmdOrCtrl = e.metaKey || e.ctrlKey;
     const isAlt = e.altKey;
     const isK = e.key === "k" || e.key === "K";

@@ -1348,7 +1348,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   .topbar__title {
     font-size: 0.65rem;
   }
-  .topbar__offline-pill span:not(.icon) {
+  .topbar__offline-pill .network-pill-text {
     display: none !important;
   }
   [data-tour="tour-trigger"],

@@ -1,6 +1,7 @@
 import { setDirty, confirmNavigationIfDirty } from "../js/services/unsaved-changes.service.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
+import { offlineMode } from "../js/components/offline-workspace.js";
 import { listStudents } from "../js/services/student.service.js";
 import { getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
 import {STATUSES, todayStr,getAttendanceForClassDate,saveAttendance,listAttendanceForClassPeriod,summarizeForRoster,
@@ -266,7 +267,7 @@ async function maybeLoad(profile, bodyMount, summaryMount) {
     if (existing?.unverified) bodyMount.prepend(el("p", { class: "notice-banner" },
       "This date is unavailable offline. You can prepare a new register. Any existing cloud entry will be protected."));
     if (existing?.queued) bodyMount.prepend(el("p", { class: "text-muted" }, "This register includes edits waiting to sync."));
-    await renderSummary(summaryMount, grade, stream, request).catch(() => {
+    if (!offlineMode()) await renderSummary(summaryMount, grade, stream, request).catch(() => {
       if (request === registerRequest) summaryMount.replaceChildren(workspaceResults("Term Summary", "Could not load this term’s attendance summary."));
     });
   } catch (err) {

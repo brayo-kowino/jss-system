@@ -2,6 +2,7 @@ import { listClasses, listSubjects, seedDefaultsIfEmpty } from "../js/services/a
 import { assessmentAppliesToGrade, assessmentSubjectsForGrades, subjectsForGrade } from "../js/services/curriculum.js";
 import { listAssessments, setAssessmentStatus, getAssessmentMaxScore } from "../js/services/assessment.service.js";
 import { getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
+import { offlineMode } from "../js/components/offline-workspace.js";
 import { listStudents } from "../js/services/student.service.js";
 import { listMarks, bulkUpsertMarks, listMarksByAssessment, upsertMark } from "../js/services/marks.service.js";
 import { openModal } from "../js/components/modal.js";
@@ -371,7 +372,7 @@ function renderPicker(container, profile, bodyMount, { load = true } = {}) {
   const assessmentHint = el("p", { class: "module-field-note", hidden: true, role: "status" }, [
     assessmentHintText,
     " ",
-    CAN_MANAGE.includes(profile.role)
+    offlineMode() ? "Open this assessment while connected to save it on this device." : CAN_MANAGE.includes(profile.role)
       ? internalLink("/assessments", { action: "new" }, "Add Assessment")
       : "Contact your school administrator to set one up.",
   ]);
@@ -403,7 +404,7 @@ function renderPicker(container, profile, bodyMount, { load = true } = {}) {
       style: "margin-top:var(--sp-3); padding:10px 14px; font-size:var(--fs-xs);",
     }, [
       icon("warning", "text-amber"),
-      el("span", {}, !allowedClassKeys
+      el("span", {}, offlineMode() ? "No classes are saved for this account. Open Marks Entry while online." : !allowedClassKeys
         ? [
             "No classes have been configured yet. ",
             internalLink("/academics", {}, "Visit Academics > Classes & Streams"),
@@ -420,7 +421,7 @@ function renderPicker(container, profile, bodyMount, { load = true } = {}) {
       style: "margin-top:var(--sp-3); padding:10px 14px; font-size:var(--fs-xs);",
     }, [
       icon("warning", "text-amber"),
-      el("span", {}, !allowedSubjectCodes
+      el("span", {}, offlineMode() ? "Open your subjects while online to use them here." : !allowedSubjectCodes
         ? [
             "No subjects have been configured yet. ",
             internalLink("/subjects", {}, "Visit Academics > Subjects"),
@@ -524,6 +525,10 @@ async function maybeLoad(profile, bodyMount) {
   } catch (err) {
     if (request !== marksRequest) return;
     bodyMount.innerHTML = "";
+    if (offlineMode() && err.code === "unavailable") {
+      bodyMount.append(workspaceResults("Scoresheet not saved", "Choose a sheet you opened on this device, or reconnect to load this selection."));
+      return;
+    }
     bodyMount.append(el("div", { class: "card" }, [
       el("div", { class: "empty-state" }, [
         icon("wifi_off"),
@@ -889,6 +894,7 @@ function renderRoster(container, profile) {
         el("button", {
           type: "button",
           class: "btn btn--ghost btn--sm",
+          "data-online-only": "",
           onClick: () => toggleLock(profile, assessment, container),
         }, [icon(locked ? "lock_open" : "lock", "text-xs"), locked ? "Reopen" : "Lock"]),
       ] : []),
@@ -1447,6 +1453,10 @@ function renderReviewPanel(container, profile, params = {}) {
     } catch (err) {
       if (request !== reviewRequest) return;
       reviewBody.innerHTML = "";
+      if (offlineMode() && err.code === "unavailable") {
+        reviewBody.append(workspaceResults("Review not saved", "Open this assessment in Review while connected to save the full grade."));
+        return;
+      }
       reviewBody.append(el("div", { class: "card" }, [
         el("div", { class: "empty-state" }, [
           icon("wifi_off"),

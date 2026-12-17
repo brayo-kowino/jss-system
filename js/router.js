@@ -12,7 +12,7 @@
 //    blank the whole app - it falls back to a friendly in-shell error card
 //    with a "try again" button, and the sidebar/nav stay usable.
 // ==========================================================================
-import { disconnected, offlineState } from "./services/offline-store.js";
+import { offlineMode, offlinePages, renderOfflineWorkspace } from "./components/offline-workspace.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
 import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
 import { showWorkspaceLoading } from "./components/workspace-loading.js";
@@ -402,9 +402,14 @@ export async function renderRoute() {
     // in the content area instead of losing navigation entirely.
     // A superseded render must bail out before renderShell replaces #app.
     if (isStale()) return;
+    const offline = offlineMode();
+    const pages = offline ? await withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set()) : null;
+    if (isStale()) return;
+    const localPage = () => renderOfflineWorkspace({ profile, school: getCurrentSchool(), pages, path, title: route.title, routes });
     let main;
     try {
-      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
+      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}), pages,
+        () => offlinePages(profile, getCurrentSchool(), routes));
     } catch (err) {
       showFatalError(err, { where: "router.renderShell" });
       return;
@@ -425,12 +430,13 @@ export async function renderRoute() {
       // render call below - a slow/flaky connection fetching a route's
       // chunk for the first time should fail the same way a slow
       // Firestore read does, not hang the skeleton indefinitely.
-      const offline = disconnected() || offlineState().suspended;
-      if (offline && !["/marks", "/attendance", "/dashboard", "/timetable"].includes(path)) {
-        main.replaceChildren(el("div", { class: "card empty-state" }, [
-          icon("wifi_off"), el("h3", {}, "Reconnect to open this page"),
-          el("p", {}, "Use Marks Entry or Attendance for classes opened on this trusted device."),
-        ]));
+      if (offline && (path === "/dashboard" || path === "/students" || !pages.has(path))) {
+        const content = await withTimeout(localPage(), 5000);
+        if (ownsMain()) {
+          main.replaceChildren(content);
+          lastSafeHash = location.hash;
+          clearDirtyTrackers();
+        }
         return;
       }
       const maybeTimeout = (p) => withTimeout(p, offline ? 10000 : RENDER_TIMEOUT_MS);
@@ -445,6 +451,11 @@ export async function renderRoute() {
       await maybeTimeout(Promise.resolve(view.init?.({ profile, params, content })));
     } catch (viewErr) {
       if (!ownsMain()) return;
+      if (offline && ["unavailable", "deadline-exceeded"].includes(viewErr?.code)) {
+        const content = await localPage();
+        if (ownsMain()) main.replaceChildren(content);
+        return;
+      }
       renderInlineError(main, viewErr, {
         context: { where: `view:${path}` },
         onRetry: () => ownsMain() ? renderRoute() : undefined,
@@ -462,6 +473,15 @@ let lastSafeHash = typeof location !== "undefined" ? location.hash : "";
 let isRevertingHash = false;
 
 export function startRouter() {
+  window.addEventListener("offline", () => {
+    // Replace the connected dashboard immediately, but keep live editors
+    // and unsaved forms mounted if the connection drops mid-task.
+    const path = location.hash.slice(1).split("?")[0];
+    if (!getCurrentProfile() || !document.querySelector(".shell") || !offlineMode() ||
+        isFormDirty() || ["/marks", "/attendance"].includes(path) ||
+        document.querySelector(".modal:not(.setup-nudge-modal), [data-offline-page]")) return;
+    renderRoute().catch(err => showFatalError(err, { where: "router.offline" }));
+  });
   lastSafeHash = typeof location !== "undefined" ? location.hash : "";
   window.addEventListener("hashchange", () => {
     if (isRevertingHash) {

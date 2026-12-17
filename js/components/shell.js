@@ -1,3 +1,4 @@
+import { offlineMode } from "./offline-workspace.js";
 import { offlineState, disconnected } from "../services/offline-store.js";
 import { logout, refreshSession } from "../services/auth.service.js";
 import { navigate } from "../router.js";
@@ -371,9 +372,11 @@ function teardownNotifListeners() {
 }
 
 let shellOwner = null;
+let stopModeWatch;
 let banner;
 export function stopShellListeners() {
   shellOwner = null;
+  stopModeWatch?.();
   banner = null;
   latestTicketCount = 0;
   platformWatchStartedAt = 0;
@@ -746,7 +749,7 @@ function showIdleWarning() {
   isIdleModalOpen = true;
   
   const overlay = el("div", { id: "idle-warning-overlay", class: "approval-modal-overlay", style: "z-index: 9999;" });
-  
+
   idleLogoutTimer = setTimeout(() => {
     overlay.remove();
     isIdleModalOpen = false;
@@ -808,7 +811,7 @@ function startIdleTimeoutWatcher() {
   resetIdleTimer();
 }
 
-  
+
 export function stopIdleTimeoutWatcher() {
   clearTimeout(idleWarningTimer);
   clearTimeout(idleLogoutTimer);
@@ -824,13 +827,17 @@ export function stopIdleTimeoutWatcher() {
   }
 }
 
-export function renderShell(app, profile, activePath, initialContent) {
-  const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration]);
+export function renderShell(app, profile, activePath, initialContent, pages = null, loadOfflinePages) {
+  const offline = offlineMode();
+  const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration, offline]);
   const reuse = shellOwner === owner;
   if (!reuse) stopShellListeners();
   shellOwner = owner;
   if (settingsUntil <= Date.now()) cachedSettings = null;
-  getCommandPalette().then((m) => { if (shellOwner === owner) m.initCommandPalette(profile); }).catch(() => {});
+  const enablePalette = () => getCommandPalette().then((m) => {
+    if (shellOwner === owner && !offlineMode()) m.initCommandPalette(profile);
+  }).catch(() => {});
+  if (!offline) enablePalette();
   // The whole shell rebuilds on every navigation, which would otherwise
   // reset the sidebar's scroll position back to the top each time.
   const previousSidebar = app.querySelector(".sidebar");
@@ -934,6 +941,7 @@ export function renderShell(app, profile, activePath, initialContent) {
         {
           class: `nav-link${isActive ? " active" : ""}`,
           "data-tour": `nav-${link.path.slice(1)}`,
+          "data-route": link.path,
           title: link.text,
           onClick: () => navigate(link.path),
         },
@@ -1167,6 +1175,7 @@ export function renderShell(app, profile, activePath, initialContent) {
         {
           type: "button",
           class: "topbar__profile-item",
+          "data-online-only": "",
           title: "View all keyboard shortcuts and letter jump instructions (Ctrl+K or ?)",
           onClick: () => {
             dropdown.classList.remove("open");
@@ -1198,6 +1207,7 @@ export function renderShell(app, profile, activePath, initialContent) {
         {
           type: "button",
           class: "topbar__profile-item",
+          "data-online-only": "",
           onClick: () => {
             dropdown.classList.remove("open");
             location.hash = "/change-password";
@@ -1250,12 +1260,47 @@ export function renderShell(app, profile, activePath, initialContent) {
   // grid row previously did.
   const content = el("div", { class: "shell__content" }, [
     topbar,
-    mountTrialBanner(profile),
+    offline ? null : mountTrialBanner(profile),
     (banner = mountAnnouncementBanner(latestAnnouncements)),
     main,
   ]);
   shell.append(content);
 
+  // Keep an open marks or attendance form intact across network changes.
+  // Its sidebar must still switch modes even when the router skips remounting.
+  stopModeWatch?.();
+  const syncNavigation = () => {
+    const local = offlineMode();
+    shell.classList.toggle("shell--offline", local);
+    for (const group of sidebar.querySelectorAll(".nav-group")) {
+      let visible = false;
+      for (const link of group.querySelectorAll("[data-route]")) {
+        const path = link.dataset.route;
+        const supported = pages ? pages.has(path) : ["/dashboard", "/attendance", "/marks", "/timetable", "/students"].includes(path);
+        link.hidden = local && !supported;
+        if (!link.hidden) visible = true;
+      }
+      group.hidden = !visible;
+    }
+    if (!local && offline) enablePalette();
+  };
+  const switchOffline = async () => {
+    syncNavigation();
+    if (!loadOfflinePages) return;
+    const saved = await loadOfflinePages().catch(() => new Set());
+    if (shell.isConnected && offlineMode()) {
+      pages = saved;
+      syncNavigation();
+    }
+  };
+  syncNavigation();
+  window.addEventListener("workspace-change", syncNavigation);
+  window.addEventListener("offline", switchOffline);
+  stopModeWatch = () => {
+    window.removeEventListener("workspace-change", syncNavigation);
+    window.removeEventListener("offline", switchOffline);
+    window.removeEventListener("workspace-verified", resumeEditorShell);
+  };
   app.replaceChildren(shell);
   sidebar.scrollTop = savedScrollTop;
 
@@ -1269,13 +1314,13 @@ export function renderShell(app, profile, activePath, initialContent) {
   // to reach on a phone. Left unmarked-as-seen so it still auto-plays the
   // first time this account opens the dashboard on a larger screen.
   const isPhoneWidth = window.matchMedia("(max-width: 860px)").matches;
-  if (activePath === "/dashboard" && profile.role !== "super_admin" && !isPhoneWidth && !hasSeenTour(profile.uid)) {
+  if (!offline && activePath === "/dashboard" && profile.role !== "super_admin" && !isPhoneWidth && !hasSeenTour(profile.uid)) {
     markTourSeen(profile.uid);
     if (sidebar.classList.contains("sidebar--collapsed")) {
       saveSidebarCollapsed(false);
       applyCollapsedState(false);
     }
-    setTimeout(() => startTour(TOUR_STEPS), 400);
+    setTimeout(() => { if (shell.isConnected && !offlineMode()) startTour(TOUR_STEPS); }, 400);
   }
 
   // -----------------------------------------------------------------------
@@ -1285,28 +1330,42 @@ export function renderShell(app, profile, activePath, initialContent) {
   // new browser/device) is waiting for approval to complete their login.
   // Shows a non-dismissible modal with device details and Approve/Deny.
   // -----------------------------------------------------------------------
-  if (!reuse && (profile.role === "admin" || profile.role === "super_admin")) {
-    window.__jssApprovalUnsub = watchPendingApprovals(profile.uid, async (pending) => {
-      // Remove any existing approval modal before potentially showing a new one
-      document.getElementById("jss-approval-modal")?.remove();
-      if (!pending || pending.length === 0) return;
+  function listenForApprovals() {
+    if (profile.role === "admin" || profile.role === "super_admin") {
+      window.__jssApprovalUnsub = watchPendingApprovals(profile.uid, async (pending) => {
+        // Remove any existing approval modal before potentially showing a new one
+        document.getElementById("jss-approval-modal")?.remove();
+        if (!pending || pending.length === 0) return;
 
-      const unapproved = pending.filter(req => req.expiresAt > Date.now() && !dismissedApprovals.has(req.id));
-      if (unapproved.length === 0) return;
+        const unapproved = pending.filter(req => req.expiresAt > Date.now() && !dismissedApprovals.has(req.id));
+        if (unapproved.length === 0) return;
 
-      // Sort incoming by requestedAt descending so the newest request is always shown first
-      unapproved.sort((a, b) => {
-        const tA = a.requestedAt?.toDate ? a.requestedAt.toDate().getTime() : (a.requestedAt?.seconds ? a.requestedAt.seconds * 1000 : (typeof a.requestedAt === "string" ? new Date(a.requestedAt).getTime() : 0));
-        const tB = b.requestedAt?.toDate ? b.requestedAt.toDate().getTime() : (b.requestedAt?.seconds ? b.requestedAt.seconds * 1000 : (typeof b.requestedAt === "string" ? new Date(b.requestedAt).getTime() : 0));
-        return tB - tA;
+        // Sort incoming by requestedAt descending so the newest request is always shown first
+        unapproved.sort((a, b) => {
+          const tA = a.requestedAt?.toDate ? a.requestedAt.toDate().getTime() : (a.requestedAt?.seconds ? a.requestedAt.seconds * 1000 : (typeof a.requestedAt === "string" ? new Date(a.requestedAt).getTime() : 0));
+          const tB = b.requestedAt?.toDate ? b.requestedAt.toDate().getTime() : (b.requestedAt?.seconds ? b.requestedAt.seconds * 1000 : (typeof b.requestedAt === "string" ? new Date(b.requestedAt).getTime() : 0));
+          return tB - tA;
+        });
+
+        // Show the most recent pending approval from an unapproved device
+        const req = unapproved[0];
+        showApprovalModal(req, profile);
+      }, (error) => {
+        if (shell.isConnected) console.warn("Login approval updates unavailable:", error);
       });
+    }
+  }
 
-      // Show the most recent pending approval from an unapproved device
-      const req = unapproved[0];
-      showApprovalModal(req, profile);
-    }, (error) => {
-      if (shell.isConnected) console.warn("Login approval updates unavailable:", error);
-    });
+  // A verified reconnect intentionally preserves the current editor.
+  // Restore the listeners that were never started during cold offline boot.
+  function resumeEditorShell() {
+    if (shellOwner !== owner || !shell.isConnected || offlineMode() || main.querySelector("[data-offline-page]")) return;
+    listenForApprovals();
+    startNotifListeners(profile, mainNavBadge, supportNavBadge);
+  }
+  if (!offline && !reuse) listenForApprovals();
+  if (offline && ["/marks", "/attendance"].includes(activePath)) {
+    window.addEventListener("workspace-verified", resumeEditorShell, { once: true });
   }
 
   // -------------------------------------------------------------------------
@@ -1320,7 +1379,7 @@ export function renderShell(app, profile, activePath, initialContent) {
       supportBadgeEl.hidden = !latestTicketCount;
       supportBadgeEl.textContent = latestTicketCount >= 100 ? "100+" : String(latestTicketCount);
     }
-  } else {
+  } else if (!offline) {
     if (!disconnected()) requestOsPushPermission(profile.uid, profile.schoolId);
     startNotifListeners(profile, mainNavBadge, supportNavBadge);
   }

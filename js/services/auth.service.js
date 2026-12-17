@@ -335,7 +335,7 @@ async function resolveSession(user, reconnect = false) {
       if (!current()) return;
       if (!gate && unchanged && !currentProfile.mustChangePassword && getSubscriptionState(currentSchool).active
           && ["/marks", "/attendance"].includes(location.hash.slice(1).split("?")[0]) && document.querySelector(".shell")
-          && !document.querySelector(".shell .empty-state, .shell .error-card")) {
+          && !document.querySelector(".shell .empty-state, .shell .error-card, .shell [data-offline-page]")) {
         return;
       }
     }

@@ -15,12 +15,12 @@ let suspended = false;
 const pick = (data, fields) => Object.fromEntries(fields.filter(field => field in data).map(field => [field, data[field]]));
 const schoolFields = ["id", "schoolName", "logoUrl", "themeColor", "secondaryColor", "status", "subscriptionStatus",
   "subscriptionExpiresAt", "subscriptionPlan", "trialExpiresAt", "currentAcademicYear", "currentTerm", "terms",
-  "gradingScale", "curriculumMode", "canComputeOrGenerate"];
+  "gradingScale", "curriculumMode", "canComputeOrGenerate", "termBegins", "closingDate", "openingDate"];
 function forStorage(key, value) {
   if (key.startsWith("students:")) return value.map(student =>
     pick(student, ["id", "fullName", "grade", "stream", "status", "admissionNumber"]));
   if (key.startsWith("school_settings:")) return pick(value, schoolFields);
-  const teacher = data => pick(data, ["id", "userId", "fullName", "status", "teachingAssignments", "grade", "stream"]);
+  const teacher = data => pick(data, ["id", "userId", "fullName", "status", "teachingAssignments", "homeroom", "grade", "stream"]);
   if (key.startsWith("teachers:")) return value.map(teacher);
   if (key.startsWith("my_teacher:") && value) return teacher(value);
   return value;
@@ -230,14 +230,29 @@ export async function saveSnapshot(key, value, current) {
 }
 
 export async function readSnapshot(key) {
+  return (await readSnapshotEntry(key))?.value;
+}
+
+// The offline home uses the original save time. Opening a cached copy
+// never makes it appear to have been refreshed.
+export async function readSnapshotEntry(key, profile) {
   const owner = active;
+  if (profile && owner?.scope !== scopeOf(profile)) return;
   if (!valid(owner) || !allowed.test(key)) return;
   const name = "read:" + key;
   const row = await (await storage()).get("data", name);
   if (row && valid(owner)) {
     const data = await unseal(owner, name, row);
-    if (valid(owner) && data.saved <= Date.now() && Date.now() - data.saved < 86400000) return data.value;
+    if (valid(owner) && data.saved <= Date.now() && Date.now() - data.saved < 86400000) return data;
   }
+}
+
+export async function snapshotKeys(profile) {
+  const owner = active;
+  if (!valid(owner) || owner.scope !== scopeOf(profile)) return new Set();
+  const db = await storage();
+  const keys = await db.getAllKeys("data", IDBKeyRange.bound("read:", "read;"));
+  return valid(owner) ? new Set(keys.map(key => key.slice(5)).filter(key => allowed.test(key))) : new Set();
 }
 
 export async function removeSnapshot(key) {

@@ -362,7 +362,7 @@ export async function render() {
       el("button", { type: "button", id: "forgot-link", class: "login-text-action" }, "Forgot password?"),
     ]),
     el("label", { for: "trust-offline", class: "text-muted" }, [
-      trust, " Keep school data on this private device for offline marks and attendance (up to 24 hours).",
+      trust, " Save class lists, marks, attendance and timetables on this private device for up to 24 hours.",
     ]),
     el("button", { type: "submit", class: "btn btn--primary btn--block login-submit" }, "Sign In"),
   );

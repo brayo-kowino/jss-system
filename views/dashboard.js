@@ -1,3 +1,4 @@
+import { offlineMode } from "../js/components/offline-workspace.js";
 import { canReadReceipts } from "../js/services/school-permissions.js";
 import { confirmAction } from "../js/components/modal.js";
 import { listClasses } from "../js/services/academic.service.js";
@@ -815,7 +816,12 @@ export async function render({ profile }) {
 
     // "Revenue Trend" — clean actionable empty state when no fee payments recorded yet
     let chartCardContent;
-    if (hasRevenueData) {
+    if (monthlyRevenue.some(month => month.total == null) || (monthlyRevenueResult.stale && !hasRevenueData)) {
+      chartCardContent = [
+        el("h3", { class: "md3-card__title" }, "Revenue Trend"),
+        el("p", { class: "text-muted" }, "Reconnect to refresh revenue history."),
+      ];
+    } else if (hasRevenueData) {
       const clearedCount = studentsWithBalancesCount == null ? "Unknown" : Math.max(0, studentsCount - studentsWithBalancesCount);
       const formattedTotal = feesCollected == null ? "Unavailable" : formatKES(feesCollected);
 
@@ -969,7 +975,7 @@ function dismissSetupNudge(schoolId) {
 }
 
 function showSetupNudgeModal({ profile, settings, missingItems, schoolId }) {
-  if (document.querySelector(".setup-nudge-modal")) return;
+  if (offlineMode() || document.querySelector(".setup-nudge-modal")) return;
 
   const backdrop = el("div", { class: "modal-backdrop", style: "z-index: 105;" });
   const modal = el("div", { class: "modal setup-nudge-modal", role: "dialog", "aria-modal": "true" });
@@ -977,12 +983,15 @@ function showSetupNudgeModal({ profile, settings, missingItems, schoolId }) {
   function close(dismiss = true) {
     if (dismiss) dismissSetupNudge(schoolId);
     document.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("offline", onOffline);
     backdrop.remove();
   }
 
   function handleKeyDown(e) {
     if (e.key === "Escape") close(true);
   }
+  const onOffline = () => close(false);
+  window.addEventListener("offline", onOffline);
   document.addEventListener("keydown", handleKeyDown);
 
   backdrop.addEventListener("click", (e) => {
@@ -1067,10 +1076,11 @@ export function init({ profile } = {}) {
   const isAdmin = p?.role === "admin" || p?.role === "super_admin";
   const schoolId = getCurrentSchoolId();
 
-  if (isAdmin && currentSettings && schoolId && !isSetupNudgeDismissed(schoolId)) {
+  if (!offlineMode() && isAdmin && currentSettings && schoolId && !isSetupNudgeDismissed(schoolId)) {
     const { isComplete, missingItems } = checkSettingsReadiness(currentSettings);
     if (!isComplete && missingItems.length > 0) {
       setTimeout(() => {
+        if (location.hash.split("?")[0] !== "#/dashboard" || getCurrentSchoolId() !== schoolId) return;
         showSetupNudgeModal({ profile: p, settings: currentSettings, missingItems, schoolId });
       }, 600);
     }
