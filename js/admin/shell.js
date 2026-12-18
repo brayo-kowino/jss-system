@@ -86,7 +86,7 @@ function mountShell(app, profile) {
   const breadcrumbNav = el("nav", { class: "admin-toolbar__location", "aria-label": "Breadcrumb" }, [
     el("a", { href: `#${ADMIN_DEFAULT_PATH}` }, "Admin console"), breadcrumb,
   ]);
-  //const title = el("h1", { id: "admin-page-title" });
+  const title = el("h1", { id: "admin-page-title" });
   const content = el("div", { class: "admin-console__view", id: "admin-view" });
   const main = el("main", { class: "admin-console__main", id: "admin-content", "aria-labelledby": title.id, tabindex: "-1" }, [title, content]);
   const root = el("div", { class: "admin-console" }, [
@@ -115,7 +115,7 @@ export function renderAdminShell(app, profile, path, title) {
     closeAdminShell();
     mountShell(app, profile);
   }
-  session.title.textContent = title;
+  //session.title.textContent = title;
   session.breadcrumb.textContent = title;
   session.breadcrumb.hidden = path === ADMIN_DEFAULT_PATH;
   session.account.open = false;
