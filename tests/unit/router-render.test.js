@@ -62,9 +62,9 @@ describe("Routing during startup", () => {
     state.school.mockReturnValue({ id: "school" });
     const render = renderRoute();
     expect(app.querySelector("#login-form")).toBeNull();
-    expect(app.querySelector('[role="status"]').textContent).toContain("Preparing your workspace");
-    expect(app.querySelector(".ws-brand img")).toBe(logo);
-    expect(app.querySelectorAll(".ws-stage svg .ws-head")).toHaveLength(2);
+    expect(app.querySelector('[role="status"]').textContent).toBe("Loading your workspace…");
+    expect(app.querySelector(".workspace-loading__brand img")).toBe(logo);
+    expect(app.querySelector(".workspace-loading__track").getAttribute("aria-hidden")).toBe("true");
     await render;
     expect(app.textContent).toBe("Support tickets");
     expect(app.querySelector(".workspace-loading")).toBeNull();
