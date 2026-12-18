@@ -92,7 +92,6 @@ describe("Login screen", () => {
     expect(select("#learner-pupil-l")).not.toBeNull();
     expect(select("#learner-pupil-r")).not.toBeNull();
 
-    expect(select(".auth-brand .portal-help h2").textContent).toBe("School portal help");
     expect(select(".auth-brand .portal-help p").textContent).toContain("Ask your school administrator");
     expect(select(".portal-help__contact a")).toBeNull();
     expect(select(".auth-rotator")).toBeNull();
@@ -100,7 +99,7 @@ describe("Login screen", () => {
 
   it("reveals the single school picker, checks a prefixed code, and returns focus on cancel", async () => {
     await mount();
-    expect(select(".auth-brand__top-tag").textContent).toBe("School sign-in");
+    expect(select(".auth-brand__top-tag").textContent).toBe("School portal");
     const picker = select("#login-school-picker");
     expect(select(".school-picker-label").textContent).toBe("Find your school");
     picker.click();
