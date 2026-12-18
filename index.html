@@ -266,7 +266,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 @media (prefers-reduced-motion: reduce) { .hero-in-left, .hero-in-right { animation: none; } }
 .hero .eyebrow { color: var(--navy-700); margin-bottom: 10px; }
 .hero h1 { font: 800 clamp(2.3rem, 4.4vw, 3.65rem)/1.07 var(--font-body); letter-spacing: -.055em; text-wrap: balance; }
-.hero h1 em { font-style: normal; color: var(--navy-700); }
+.hero h1 em.underlined {font-style: normal; color: var(--navy-700); text-decoration: underline; text-decoration-color: #d4af37; text-decoration-thickness: 4px; text-underline-offset: 6px; }
 .hero p.lead { margin-top: 14px; font-size: clamp(1rem, 1.4vw, 1.12rem); color: var(--ink-soft); max-width: 43ch; }
 .hero__ctas { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
 .hero__ctas .btn { min-height: 46px; padding: 10px 15px; border-radius: 10px; font-size: 0.88rem; }
@@ -583,7 +583,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 <section class="hero" id="top">
   <div class="container hero__grid">
     <div class="hero-in-left">
-      <h1>CBC curriculum and school operations</h1>
+      <h1>CBC curriculum <em class="underlined">and school operations</em></h1>
       <p class="lead">Track student progress, manage school operations, and generate comprehensive reports all in one place.</p>
       <div class="hero__ctas">
         <a href="#demo" class="btn btn--navy">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
@@ -609,10 +609,6 @@ ul { margin: 0; padding: 0; list-style: none; }
       <div class="mock__chrome">
         <div class="mock__bar"><span class="material-symbols-rounded" aria-hidden="true">space_dashboard</span> Eeskia dashboard</div>
         <img class="mock__img" src="assets/eeskia-hero-image.png" width="1366" height="768" fetchpriority="high" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
-      </div>
-      <div class="float-chip">
-        <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">military_tech</span></span>
-        <div><strong>EE1 &middot; 8 points</strong><span class="lbl">Sample CBC grade</span></div>
       </div>
     </div>
   </div>
