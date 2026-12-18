@@ -273,7 +273,7 @@ export async function render() {
       el("span", { class: "seal" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
       el("div", {}, [
         el("div", { class: "auth-brand__top-name" }, "Eeskia"),
-        el("div", { class: "auth-brand__top-tag" }, "School sign-in"),
+        el("div", { class: "auth-brand__top-tag" }, "School portal"),
       ]),
     ]),
     illustration,
