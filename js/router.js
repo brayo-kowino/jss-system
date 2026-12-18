@@ -15,7 +15,7 @@
 import { offlineMode, offlinePages, renderOfflineRoster } from "./components/offline-workspace.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
 import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
-import { showWorkspaceLoading } from "./components/workspace-loading.js";
+import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
 import { renderInlineError, showFatalError } from "./error-handler.js";
@@ -288,7 +288,7 @@ export async function renderRoute() {
     }
 
     // Replace the login form before the first async access check. The
-    // destination shell or verification screen replaces this status in #app.
+    // destination view or verification screen takes over once it is ready.
     if (app.querySelector("#login-form")) {
       showWorkspaceLoading(app);
     }
@@ -405,6 +405,7 @@ export async function renderRoute() {
     const offline = offlineMode();
     const pages = offline ? await withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set()) : null;
     if (isStale()) return;
+    const workspaceLoading = app.querySelector(".workspace-loading:not([aria-hidden])");
     let main;
     try {
       main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}), pages,
@@ -414,7 +415,12 @@ export async function renderRoute() {
       return;
     }
     if (isStale()) return;
-    
+    const workspace = main.closest(".shell") || main;
+    if (workspaceLoading) {
+      workspace.inert = true;
+      app.append(workspaceLoading);
+    }
+
     // We successfully rendered the shell. The app has officially started.
     // Stand down the boot watchdog and hide the splash screen now, so any
     // slow network delays fetching the view chunk or data are handled by
@@ -451,6 +457,11 @@ export async function renderRoute() {
         offline: offlineMode(),
         onRetry: () => ownsMain() ? renderRoute() : undefined,
       });
+    } finally {
+      if (workspaceLoading && ownsMain()) {
+        workspace.inert = false;
+        dismissWorkspaceLoading(workspaceLoading);
+      }
     }
   } catch (err) {
     // Catch-all for anything unexpected above (e.g. a role/auth check

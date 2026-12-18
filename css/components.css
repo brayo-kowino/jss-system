@@ -10549,6 +10549,7 @@ input[type="search"]::-webkit-search-cancel-button:hover {
 .workspace-loading {
   position: fixed;
   inset: 0;
+  z-index: 1100;
   display: grid;
   align-content: center;
   justify-items: center;
@@ -10557,6 +10558,10 @@ input[type="search"]::-webkit-search-cancel-button:hover {
   background: var(--color-surface-alt);
   color: var(--color-ink);
   text-align: center;
+}
+
+.workspace-loading[aria-hidden="true"] {
+  pointer-events: none;
 }
 
 .workspace-loading__brand {

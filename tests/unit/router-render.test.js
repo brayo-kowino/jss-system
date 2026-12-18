@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
-  supportView: vi.fn(), fatalError: vi.fn(),
+  supportView: vi.fn(), dashboardView: vi.fn(), dashboardInit: vi.fn(), fatalError: vi.fn(),
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -19,6 +19,7 @@ vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionSta
 vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatalError, renderInlineError: vi.fn() }));
 vi.mock("../../views/login.js", () => ({ render: () => document.createElement("form") }));
 vi.mock("../../views/support.js", () => ({ render: state.supportView }));
+vi.mock("../../views/dashboard.js", () => ({ render: state.dashboardView, init: state.dashboardInit }));
 
 import { renderRoute } from "../../js/router.js";
 import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";
@@ -45,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  vi.restoreAllMocks();
 });
 
 describe("Routing during startup", () => {
@@ -55,7 +57,8 @@ describe("Routing during startup", () => {
     expect(stopShellListeners).toHaveBeenCalledOnce();
     expect(state.mountShell).not.toHaveBeenCalled();
   });
-  it("replaces login immediately while checking access and clears the status on entry", async () => {
+  it("replaces login immediately and reveals the destination without a fade for reduced motion", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true });
     const app = document.getElementById("app");
     app.innerHTML = '<div class="login-formside"><img class="seal__img"><form id="login-form"></form></div>';
     const logo = app.querySelector("img");
@@ -63,6 +66,7 @@ describe("Routing during startup", () => {
     const render = renderRoute();
     expect(app.querySelector("#login-form")).toBeNull();
     const status = app.querySelector('[role="status"]');
+    status.animate = vi.fn();
     expect(status.querySelector("h1").textContent).toBe("Preparing your workspace");
     expect(status.querySelector("p").textContent).toBe("Please wait.");
     expect(app.querySelector(".workspace-loading__brand img")).toBe(logo);
@@ -70,6 +74,40 @@ describe("Routing during startup", () => {
     await render;
     expect(app.textContent).toBe("Support tickets");
     expect(app.querySelector(".workspace-loading")).toBeNull();
+    expect(status.animate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the loading screen through dashboard rendering and fades it after initialization", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false });
+    history.replaceState(null, "", "/app/#/dashboard");
+    const app = document.getElementById("app");
+    app.innerHTML = '<form id="login-form"></form>';
+    state.school.mockReturnValue({ id: "school" });
+    let finishView, finishInit, finishFade;
+    state.dashboardView.mockImplementation(() => new Promise(resolve => { finishView = resolve; }));
+    state.dashboardInit.mockImplementation(() => new Promise(resolve => { finishInit = resolve; }));
+    const render = renderRoute();
+    const status = app.querySelector(".workspace-loading");
+    status.animate = vi.fn(() => ({ finished: new Promise(resolve => { finishFade = resolve; }) }));
+
+    await vi.waitFor(() => expect(finishView).toBeTypeOf("function"));
+    expect(status.isConnected).toBe(true);
+    expect(status.animate).not.toHaveBeenCalled();
+    const dashboard = document.createElement("section");
+    finishView(dashboard);
+    await vi.waitFor(() => expect(finishInit).toBeTypeOf("function"));
+    expect(document.querySelector("main").firstElementChild).toBe(dashboard);
+    expect(document.querySelector("main").inert).toBe(true);
+    expect(status.animate).not.toHaveBeenCalled();
+
+    finishInit();
+    await render;
+    expect(document.querySelector("main").inert).toBe(false);
+    expect(status.getAttribute("aria-hidden")).toBe("true");
+    expect(status.animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ duration: 240 }));
+    expect(status.isConnected).toBe(true);
+    finishFade();
+    await vi.waitFor(() => expect(status.isConnected).toBe(false));
   });
 
   it("shows the sign-in recovery gate before rendering a protected view", async () => {
