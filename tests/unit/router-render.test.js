@@ -62,7 +62,9 @@ describe("Routing during startup", () => {
     state.school.mockReturnValue({ id: "school" });
     const render = renderRoute();
     expect(app.querySelector("#login-form")).toBeNull();
-    expect(app.querySelector('[role="status"]').textContent).toBe("Preparing your workspace");
+    const status = app.querySelector('[role="status"]');
+    expect(status.querySelector("h1").textContent).toBe("Preparing your workspace");
+    expect(status.querySelector("p").textContent).toBe("Please wait.");
     expect(app.querySelector(".workspace-loading__brand img")).toBe(logo);
     expect(app.querySelectorAll('.workspace-loading__dots[aria-hidden="true"] span')).toHaveLength(3);
     await render;
