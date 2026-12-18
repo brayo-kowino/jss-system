@@ -12,12 +12,7 @@ import { el, icon, toast, busyButton } from "../js/utils.js";
 
 import { getSchoolBySlug, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { applyBranding } from "../js/services/branding.service.js";
-
-const BRAND_POINTS = [
-  { icon: "school", label: "Admissions and classes", text: "Admissions, classes, streams and CBC subjects in one place" },
-  { icon: "assessment", label: "Assessments and report cards", text: "Assessments, marks and auto-generated CBC report cards" },
-  { icon: "payments", label: "Fees, attendance and timetables", text: "Fees, attendance and timetables tracked in real time" },
-];
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 
 // ===========================================================================
 // School-aware branding
@@ -205,7 +200,7 @@ function rememberBrand(school) {
   } catch { /* Storage may be restricted. */ }
 }
 
-function applyLoginBrand(root, school) {
+function applyLoginBrand(root, school, showPublishedContact = false) {
   const name = school?.schoolName || "Eeskia";
   const logo = school?.logoUrl || "/assets/logo.png";
   root.querySelectorAll(".seal__img").forEach(img => {
@@ -213,11 +208,19 @@ function applyLoginBrand(root, school) {
   });
   root.querySelector(".auth-brand__top-name").textContent = name;
   root.querySelector(".auth-brand__top-tag").textContent = school
-    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School Management System";
+    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School sign-in";
   root.querySelector(".auth-card__header p").textContent = `Sign in to your ${name} account`;
   root.querySelector("#login-school-picker .school-picker-label").textContent = school ? "Switch school" : "Find your school";
   root.querySelector(".login-switch-school > span").hidden = !school;
   root.querySelector("#clear-login-school").hidden = !school;
+  const email = showPublishedContact ? normalizePublicOfficeEmail(school?.publicOfficeEmail) : "";
+  const phone = showPublishedContact ? normalizePublicOfficePhone(school?.publicOfficePhone) : "";
+  const href = email ? `mailto:${email}` : phone ? `tel:${phone}` : "";
+  root.querySelectorAll(".portal-help__contact").forEach(contact => {
+    contact.replaceChildren();
+    contact.hidden = !href;
+    if (href) contact.append(el("a", { href }, "Contact the school office"));
+  });
   applyBranding(school || {});
   document.title = school?.schoolName ? `${name} ` : DEFAULT_TITLE;
 }
@@ -240,7 +243,15 @@ async function refreshLoginBrand(root) {
   if (school) rememberBrand(school);
   else clearStoredSlug();
   history.replaceState(null, "", loginUrl(school?.slug));
-  applyLoginBrand(root, school);
+  applyLoginBrand(root, school, true);
+}
+
+function portalHelp(layoutClass) {
+  return el("section", { class: `portal-help ${layoutClass}` }, [
+    el("h2", {}, "School portal help"),
+    el("p", {}, "New to the portal? Ask your school administrator to set up your account."),
+    el("div", { class: "portal-help__contact", hidden: "" }),
+  ]);
 }
 
 export async function render() {
@@ -252,7 +263,6 @@ export async function render() {
   const illustration = el("div", { class: "auth-brand__illustration", "aria-hidden": "true" });
   illustration.innerHTML = buildLearnerSvg();
 
-  const firstPoint = BRAND_POINTS[0];
   const brand = el("div", { class: "auth-brand" }, [
     el("div", { class: "auth-brand__bg", "aria-hidden": "true" }, [
       el("div", { class: "auth-brand__grid" }),
@@ -263,26 +273,11 @@ export async function render() {
       el("span", { class: "seal" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
       el("div", {}, [
         el("div", { class: "auth-brand__top-name" }, "Eeskia"),
-        el("div", { class: "auth-brand__top-tag" }, "School Management System"),
+        el("div", { class: "auth-brand__top-tag" }, "School sign-in"),
       ]),
     ]),
     illustration,
-    el("div", { class: "auth-brand__content" }, [
-      el("div", { class: "auth-rotator" }, el("div", { class: "auth-rotator__track", id: "login-feature" }, [
-        el("span", { class: "auth-rotator__icon", "aria-hidden": "true" }, icon(firstPoint.icon)),
-        el("span", { class: "auth-rotator__text" }, firstPoint.text),
-      ])),
-      el("div", { class: "auth-rotator__dots", role: "group", "aria-label": "Platform highlights" }, [
-        ...BRAND_POINTS.map(({ label }, index) => el("button", {
-          type: "button", class: "auth-rotator__dot", "aria-controls": "login-feature",
-          "aria-label": label, "aria-pressed": String(index === 0), title: label,
-        })),
-        el("button", {
-          type: "button", class: "auth-rotator__playback", "aria-controls": "login-feature",
-          "aria-label": "Pause highlights", title: "Pause highlights",
-        }, icon("pause", { "aria-hidden": "true" })),
-      ]),
-    ]),
+    portalHelp("auth-brand__content"),
   ]);
 
   const schoolAction = el("button", {
@@ -369,6 +364,7 @@ export async function render() {
         el("span", { hidden: "" }, "Not your school?"),
         schoolAction,
       ]),
+      portalHelp("portal-help--mobile"),
       el("footer", { class: "auth-copyright" }, [
         `© ${new Date().getFullYear()} `,
         el("b", {}, "ISKIFY360 ERP Softwares"),
@@ -389,46 +385,6 @@ export async function render() {
 
   wrap.append(formside, brand, schoolDialog);
   return wrap;
-}
-
-function initRotator() {
-  const root = document.querySelector(".login-screen .auth-brand__content");
-  const track = root.querySelector(".auth-rotator__track");
-  const featureIcon = track.querySelector(".auth-rotator__icon");
-  const featureText = track.querySelector(".auth-rotator__text");
-  const dots = Array.from(root.querySelectorAll(".auth-rotator__dot"));
-  const playback = root.querySelector(".auth-rotator__playback");
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let index = 0;
-  let paused = false;
-
-  function show(nextIndex) {
-    if (nextIndex === index) return;
-    index = nextIndex;
-    const point = BRAND_POINTS[index];
-    featureIcon.replaceChildren(icon(point.icon));
-    featureText.textContent = point.text;
-    dots.forEach((dot, i) => dot.setAttribute("aria-pressed", String(i === index)));
-    if (!reducedMotion.matches) track.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 });
-  }
-
-  dots.forEach((dot, i) => dot.addEventListener("click", () => show(i)));
-  playback.addEventListener("click", () => {
-    paused = !paused;
-    const label = paused ? "Play highlights" : "Pause highlights";
-    playback.setAttribute("aria-label", label);
-    playback.title = label;
-    playback.replaceChildren(icon(paused ? "play_arrow" : "pause", { "aria-hidden": "true" }));
-  });
-
-  const timer = setInterval(() => {
-    if (!root.isConnected) {
-      clearInterval(timer);
-      return;
-    }
-    if (paused || reducedMotion.matches || document.hidden || !root.offsetWidth || root.matches(":hover, :focus-within")) return;
-    show((index + 1) % BRAND_POINTS.length);
-  }, 6500);
 }
 
 // Small eye-animation state machine for the learner illustration:
@@ -560,7 +516,6 @@ export function init() {
     // Preserve the school link and cached branding during timeouts or throttling.
   });
   const eyes = initEyes();
-  initRotator();
 
   const form = document.getElementById("login-form");
   const errorEl = document.getElementById("login-error");
@@ -705,7 +660,7 @@ export function init() {
     if (school) rememberBrand(school);
     else clearStoredSlug();
     history.replaceState(null, "", loginUrl(school?.slug));
-    applyLoginBrand(root, school);
+    applyLoginBrand(root, school, true);
     dismiss();
   }
 

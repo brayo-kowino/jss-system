@@ -1,4 +1,5 @@
 import { getSchoolSettings, saveSchoolSettings, saveSchoolBrandingSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
 import { invalidateSchoolSettingsCache, refreshSchoolChrome, updateThemeColor, showApprovalModal, applyBranding } from "../js/components/shell.js";
 import { getEffectiveTheme } from "../js/theme.js";
@@ -480,7 +481,12 @@ function buildLoginLinkCard() {
     el("div", { class: "settings-portal-actions" }, [
       linkPreview,
       copyBtn,
-    ])
+    ]),
+    el("p", { class: "settings-card__sub" }, "Add an office email or phone to show a public contact link on your school’s sign-in page."),
+    el("div", { class: "settings-form-grid" }, [
+      field("publicOfficeEmail", "Public office email", settings.publicOfficeEmail, "email"),
+      field("publicOfficePhone", "Public office phone", settings.publicOfficePhone, "tel"),
+    ]),
   );
 
   loginLinkUI = { refreshPreview, refreshDirtyState };
@@ -1118,12 +1124,20 @@ export function init({ profile }) {
       }
       const schoolName = val("schoolName");
       const motto = val("motto");
+      const officeEmail = val("publicOfficeEmail");
+      const officePhone = val("publicOfficePhone");
+      const publicOfficeEmail = normalizePublicOfficeEmail(officeEmail);
+      const publicOfficePhone = normalizePublicOfficePhone(officePhone);
+      if (officeEmail && !publicOfficeEmail) throw new Error("Enter a valid public office email address.");
+      if (officePhone && !publicOfficePhone) throw new Error("Enter a valid public office phone number.");
       const updatedProfile = {
         schoolName,
         motto,
         address: val("address"),
         phone: val("phone"),
         email: val("email"),
+        publicOfficeEmail,
+        publicOfficePhone,
         slug: cleanSlug,
       };
       await saveSchoolBrandingSettings(profile.uid, updatedProfile);

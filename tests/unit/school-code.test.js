@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 import lookup from "../../netlify/edge-functions/school-code.ts";
 
@@ -30,15 +31,33 @@ beforeEach(() => {
 });
 
 it("returns active school branding for a visitor before sign-in", async () => {
-  mocks.getFsDoc.mockResolvedValue({ status: "active", schoolId: "private-id", schoolName: "Example Academy", motto: "Learn", extra: "private" });
+  mocks.getFsDoc.mockResolvedValue({ status: "active", schoolId: "private-id", schoolName: "Example Academy", motto: "Learn",
+    email: "internal@example.test", phone: "123456789", extra: "private" });
   const response = await findSchool("ees-example");
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ school: { slug: "ees-example", schoolName: "Example Academy", motto: "Learn" } });
   expect(mocks.getFsDoc).toHaveBeenCalledWith("test-token", "school_public/ees-example");
 });
 
+it("returns only validated public contacts for an active school", async () => {
+  mocks.getFsDoc.mockResolvedValueOnce({ status: "active", publicOfficeEmail: "office@example.test", publicOfficePhone: "+254700123456" })
+    .mockResolvedValueOnce({ status: "active", publicOfficeEmail: "office@example.test?subject=inject", publicOfficePhone: "javascript:example" });
+  const valid = await findSchool("ees-example");
+  expect(valid.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+  expect(await valid.json()).toEqual({ school: { slug: "ees-example", publicOfficeEmail: "office@example.test", publicOfficePhone: "+254700123456" } });
+  expect(await (await findSchool("ees-example")).json()).toEqual({ school: { slug: "ees-example" } });
+});
+
+it("rejects foreign browser origins before looking up school data", async () => {
+  const url = "https://example.test/api/school-code?code=ees-example";
+  const context = { ip: "192.0.2.1" };
+  expect((await lookup(new Request(url, { headers: { "Sec-Fetch-Site": "cross-site" } }), context)).status).toBe(403);
+  expect((await lookup(new Request(url, { headers: { Origin: "https://other.test" } }), context)).status).toBe(403);
+  expect(mocks.getFsDoc).not.toHaveBeenCalled();
+});
+
 it("uses the same public result for unknown and inactive schools", async () => {
-  mocks.getFsDoc.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "suspended" });
+  mocks.getFsDoc.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "suspended", publicOfficeEmail: "office@example.test" });
   expect(await (await findSchool("unknown")).json()).toEqual({ school: null });
   expect(await (await findSchool("inactive")).json()).toEqual({ school: null });
 });

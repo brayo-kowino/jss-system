@@ -454,14 +454,8 @@ service cloud.firestore {
       allow delete: if isSignedIn() && request.auth.uid == resource.data.uid;
     }
 
-    // Narrow, deliberately public mirror of a school's cosmetic branding
-    // only (name/logo/colors/status), keyed by the school's human-friendly
-    // login code rather than its Firestore doc ID. This is what lets the
-    // sign-in screen show the right school's look *before* anyone has
-    // authenticated - readable by anyone, but only ever holds fields an
-    // anonymous visitor is already meant to see on a login page. Writes
-    // stay restricted to that school's own admin (or the super_admin), and
-    // are only ever made from settings.service.js/school.service.js.
+    // Sign-in branding and explicitly published office contacts, keyed by
+    // the school code. Anonymous lookups go through the edge endpoint.
     match /school_public/{slug} {
       function canManageBranding(schoolId) {
         return isSuperAdmin() || (isAdmin() && isFullyVerified()
@@ -470,10 +464,17 @@ service cloud.firestore {
       function validBranding() {
         let branding = request.resource.data;
         let school = getAfter(/databases/$(database)/documents/schools/$(branding.schoolId)).data;
+        let email = branding.get('publicOfficeEmail', '');
+        let phone = branding.get('publicOfficePhone', '');
         return branding.keys().hasOnly(['schoolId', 'schoolName', 'motto', 'logoUrl',
-          'themeColor', 'secondaryColor', 'status', 'updatedAt'])
+          'themeColor', 'secondaryColor', 'status', 'updatedAt', 'publicOfficeEmail', 'publicOfficePhone'])
           && branding.schoolName is string && branding.motto is string && branding.logoUrl is string
           && branding.themeColor is string && branding.secondaryColor is string
+          && email == school.get('publicOfficeEmail', '')
+          && (email == '' || (email is string && email.size() <= 254
+            && email.matches('[A-Za-z0-9.!_+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+')))
+          && phone == school.get('publicOfficePhone', '')
+          && (phone == '' || (phone is string && phone.matches('[+]?[0-9]{7,15}')))
           && school.slug == slug && branding.status == school.get('status', 'active');
       }
       // Visitors read branding through the rate-limited school-code endpoint.

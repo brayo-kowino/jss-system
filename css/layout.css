@@ -257,35 +257,38 @@
   margin: 0 0 var(--sp-6);
   max-width: 420px;
 }
-/* Reserve space for a second line when the highlights wrap. */
-.auth-rotator {
-  min-height: 46px;
-  display: flex;
-  align-items: center;
+.portal-help {
+  max-width: 28rem;
+  padding-top: var(--sp-3);
+  border-top: 1px solid rgba(250, 246, 240, 0.24);
 }
-.auth-rotator__track {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
+.portal-help h2 {
+  margin: 0 0 var(--sp-1);
+  color: #fff5e4;
+  font-size: var(--fs-base);
+  font-weight: 700;
 }
-.auth-rotator__icon {
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-seal);
-  background: rgba(233, 217, 160, 0.16);
+.portal-help p {
+  margin: 0;
+  color: rgba(250, 246, 240, 0.86);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.portal-help__contact { margin-top: var(--sp-2); }
+.portal-help a {
   color: var(--color-gold-soft);
-  font-size: 17px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.24em;
 }
-.auth-rotator__text {
-  font-size: clamp(var(--fs-sm), 1.3vw, var(--fs-md));
-  font-weight: 500;
-  line-height: 1.35;
-  color: rgba(250, 246, 240, 0.95);
+.portal-help a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 2px;
 }
+.portal-help--mobile { display: none; }
+
 /* Account setup tips. */
 .auth-brand__tips { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-2); }
 .auth-brand__tip {
@@ -307,43 +310,6 @@
   color: var(--color-gold-soft);
   font-size: 17px;
 }
-.auth-rotator__dots {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: var(--sp-2);
-}
-.auth-rotator__dot, .auth-rotator__playback {
-  display: inline-grid;
-  place-items: center;
-  min-width: 26px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-gold-soft);
-  cursor: pointer;
-}
-.auth-rotator__dot::before {
-  content: "";
-  width: calc(100% - 4px);
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(250, 246, 240, 0.45);
-}
-.auth-rotator__dot[aria-pressed="true"] { min-width: 38px; }
-.auth-rotator__dot[aria-pressed="true"]::before { background: var(--color-gold); }
-.auth-rotator__playback .icon { font-size: 17px; }
-.auth-rotator__playback:hover { background: rgba(250, 246, 240, 0.12); }
-:is(.auth-rotator__dot, .auth-rotator__playback):focus-visible {
-  outline: 2px solid var(--color-gold-soft);
-  outline-offset: 1px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .auth-rotator__playback { display: none; }
-}
-
 /* Right: form panel */
 .auth-formside {
   display: flex;
@@ -642,6 +608,14 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 
 @media (max-width: 860px) {
   .login-screen { grid-template-areas: "sign-in"; }
+  .portal-help--mobile {
+    display: block;
+    margin-top: var(--sp-4);
+    border-color: var(--color-line);
+  }
+  .portal-help--mobile h2 { color: var(--color-ink); }
+  .portal-help--mobile p { color: var(--color-ink-soft); }
+  .portal-help--mobile a { color: var(--color-primary-700); }
 }
 
 .shell {

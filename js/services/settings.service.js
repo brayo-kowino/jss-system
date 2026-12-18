@@ -16,6 +16,7 @@ import { uploadToCloudinary } from "./cloudinary.service.js";
 import { disconnected, offlineState } from "./offline-store.js";
 import { cached, invalidate } from "./query-cache.js";
 import { clearOwnershipRequest } from "./ownership-invitation.service.js";
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "./public-office-contact.js";
 
 export const DEFAULT_GRADING_SCALE = [
   { min: 63, max: 72, grade: "EE1", points: 8, remark: "Excellent" },
@@ -34,6 +35,8 @@ export const DEFAULT_SETTINGS = {
   address: "",
   phone: "",
   email: "",
+  publicOfficeEmail: "",
+  publicOfficePhone: "",
   logoUrl: "",
   // Public login code (e.g. "greenhill") - lets this school's users reach a
   // pre-branded login screen via a direct link before anyone signs in. Empty until
@@ -192,8 +195,8 @@ export async function uploadSchoolLogo(file) {
 // (grading scale, calendar, etc.), but that means the login screen has no
 // way to know which school a visitor belongs to before they've signed in.
 // school_public/{slug} is keyed by the school's human-friendly login code.
-// The school-code endpoint returns only the cosmetic fields needed for
-// the sign-in page, before the visitor authenticates.
+// The school-code endpoint returns the branding and designated public office
+// contact for the sign-in page before the visitor authenticates.
 // ===========================================================================
 
 // Every school's login code is prefixed with this so links are
@@ -253,7 +256,10 @@ async function fetchSchoolBranding(clean, signal) {
   return (await response.json()).school;
 }
 
-function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, secondaryColor, status }) {
+function publicBranding(schoolId, settings) {
+  const { schoolName, motto, logoUrl, themeColor, secondaryColor, status } = settings;
+  const publicOfficeEmail = normalizePublicOfficeEmail(settings.publicOfficeEmail);
+  const publicOfficePhone = normalizePublicOfficePhone(settings.publicOfficePhone);
   return {
     schoolId,
     schoolName: schoolName || "",
@@ -262,6 +268,8 @@ function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, seco
     themeColor: themeColor || "#14538A",
     secondaryColor: secondaryColor || "#C9A227",
     status: status || "active",
+    ...(publicOfficeEmail && { publicOfficeEmail }),
+    ...(publicOfficePhone && { publicOfficePhone }),
     updatedAt: serverTimestamp(),
   };
 }
