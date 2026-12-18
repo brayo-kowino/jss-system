@@ -248,7 +248,7 @@ async function refreshLoginBrand(root) {
 
 function portalHelp(layoutClass) {
   return el("section", { class: `portal-help ${layoutClass}` }, [
-    el("h2", {}, "School portal help"),
+    //el("h2", {}, "School portal help"),
     el("p", {}, "New to the portal? Ask your school administrator to set up your account."),
     el("div", { class: "portal-help__contact", hidden: "" }),
   ]);
