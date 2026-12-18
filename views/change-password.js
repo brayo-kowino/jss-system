@@ -1,5 +1,4 @@
-import { completeForcedPasswordChange, changeOwnPassword, logout } from "../js/services/auth.service.js";
-import { navigate, renderRoute } from "../js/router.js";
+import { completeForcedPasswordChange, changeOwnPassword } from "../js/services/auth.service.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
 // ===========================================================================
@@ -15,14 +14,14 @@ import { el, icon, toast, busyButton } from "../js/utils.js";
 
 const MIN_LENGTH = 8;
 
-export async function render({ profile, forced = false } = {}) {
+export async function render({ profile, forced = false, onBack } = {}) {
   const isForced = forced || profile?.mustChangePassword === true;
 
   if (isForced) {
     return renderForcedScreen(profile);
   }
 
-  return renderInShellScreen(profile);
+  return renderInShellScreen(profile, onBack);
 }
 
 function renderForcedScreen(profile) {
@@ -95,7 +94,7 @@ function renderForcedScreen(profile) {
   return wrap;
 }
 
-function renderInShellScreen(profile) {
+function renderInShellScreen(profile, onBack) {
   const container = el("div", { class: "page" });
 
   // Create a focused, centered column for this single-purpose view
@@ -141,7 +140,7 @@ function renderInShellScreen(profile) {
   ]);
 
   const actions = el("div", { class: "settings-form-actions" }, [
-    el("button", { type: "button", class: "btn btn--ghost", onClick: () => navigate("/dashboard") }, "Cancel"),
+    el("button", { type: "button", class: "btn btn--ghost", onClick: () => onBack() }, "Cancel"),
     el("button", { type: "submit", class: "btn btn--primary" }, [icon("lock_reset"), " Update Password"]),
   ]);
 
@@ -171,7 +170,7 @@ function setupPasswordToggles(pairs) {
   });
 }
 
-export function init({ profile } = {}) {
+export function init({ onDone } = {}) {
   const form = document.getElementById("change-password-form");
   if (!form) return;
   const errorEl = document.getElementById("change-password-error");
@@ -208,12 +207,11 @@ export function init({ profile } = {}) {
       if (mode === "forced") {
         await Promise.race([completeForcedPasswordChange(pw1), timeout]);
         toast("Password set - welcome in! This device is registered as trusted.", "success");
-        navigate("/dashboard");
-        await renderRoute();
+        await onDone({ forced: true });
       } else {
         await Promise.race([changeOwnPassword(curPw, pw1), timeout]);
         toast("Password changed successfully! This device is registered as trusted.", "success");
-        navigate("/dashboard");
+        await onDone();
       }
     } catch (err) {
       console.error("Password change failed:", err);

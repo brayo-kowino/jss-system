@@ -19,6 +19,7 @@ import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/work
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
 import { renderInlineError, showFatalError } from "./error-handler.js";
+import { ADMIN_HOME, PLATFORM_PATHS } from "./services/portal-location.js";
 import {
   parseDeepLink,
   renderAlienNotFound,
@@ -57,7 +58,8 @@ export const routes = {
   "/login": { view: () => Promise.resolve(loginView), public: true },
   "/emergency-freeze": { view: () => import("../views/emergency-freeze.js"), public: true, allowAuthed: true, title: "Emergency Account Freeze" },
   "/shared-timetable": { view: () => import("../views/shared-timetable.js"), public: true, allowAuthed: true, title: "Official Timetable" },
-  "/change-password": { view: () => import("../views/change-password.js"), allRoles: true, title: "Change Password" },
+  "/change-password": { view: () => import("../views/change-password.js"), allRoles: true, title: "Change Password",
+    viewOptions: { onBack: returnToDashboard, onDone: returnToDashboard } },
   "/dashboard": { view: () => import("../views/dashboard.js"), roles: ["admin", "principal", "deputy_principal", "academic_master", "bursar", "registrar"], skeleton: { cards: 4, rows: 0, bigCards: 3 } },
   "/settings": { view: () => import("../views/school-settings.js"), roles: ["admin"], title: "School Settings", skeleton: { cards: 0, rows: 6 } },
 
@@ -82,11 +84,6 @@ export const routes = {
   "/student-issues": { view: () => import("../views/student-issues.js"), roles: ["admin", "principal", "deputy_principal", "registrar", "class_teacher"], title: "Student Issues", skeleton: { cards: 0, rows: 8 } },
   "/support": { view: () => import("../views/support.js"), roles: ["admin", "principal", "deputy_principal", "registrar", "bursar", "academic_master", "class_teacher"], title: "Contact Support", skeleton: { cards: 0, rows: 5 } },
   
-  "/schools": { view: () => import("../views/schools.js"), roles: ["super_admin"], title: "Schools", skeleton: { cards: 0, rows: 8 } },
-  "/platform-announcements": { view: () => import("../views/platform-announcements.js"), roles: ["super_admin"], title: "Platform Announcements", skeleton: { cards: 0, rows: 8 } },
-  "/platform-tickets": { view: () => import("../views/platform-tickets.js"), roles: ["super_admin"], title: "Platform Tickets", skeleton: { cards: 0, rows: 8 } },
-  "/platform-error-logs": { view: () => import("../views/platform-error-logs.js"), roles: ["super_admin"], title: "Error Logs", skeleton: { cards: 0, rows: 8 } },
-  "/platform-settings": { view: () => import("../views/platform-settings.js"), roles: ["super_admin"], title: "Platform Settings", skeleton: { cards: 0, rows: 6 } },
   
   "/notifications": { view: () => import("../views/notifications.js"), roles: ["admin", "principal", "deputy_principal", "academic_master", "class_teacher", "bursar", "registrar"], title: "Notifications", skeleton: { cards: 0, rows: 8 } },
   "/audit": { view: () => import("../views/audit.js"), roles: ["admin"], title: "Audit Trail", skeleton: { cards: 0, rows: 8 } },
@@ -116,7 +113,6 @@ const SAFE_PATH_RE = /^\/[a-z0-9/-]*$/i;
 
 export function getDefaultRoute(profile) {
   if (!profile) return "/login";
-  if (profile.role === "super_admin") return "/schools";
   if (["subject_teacher", "class_teacher"].includes(profile.role)) return "/marks";
   return "/dashboard";
 }
@@ -152,6 +148,10 @@ export function navigate(path) {
   } else {
     location.hash = targetHash;
   }
+}
+
+function returnToDashboard() {
+  navigate("/dashboard");
 }
 
 export function navigateWithParams(path, params = {}) {
@@ -249,6 +249,14 @@ export async function renderRoute() {
     return;
   }
 
+  // Forward old admin bookmarks before the school shell can mount.
+  if (PLATFORM_PATHS.has(path) || (profile?.role === "super_admin" && !routes[path]?.allowAuthed)) {
+    const destination = PLATFORM_PATHS.has(path) || path === "/change-password"
+      ? new URL(buildDeepLink(path, params), location.href).hash : "";
+    location.replace(ADMIN_HOME + destination);
+    return;
+  }
+
   if (path === "__invalid__" || !routes[path]) {
     renderNotFound(app, { authed: !!profile, badRoute: rawHash || path, profile });
     return;
@@ -305,7 +313,7 @@ export async function renderRoute() {
       if (isStale()) return;
       app.innerHTML = "";
       app.appendChild(content);
-      await changePasswordView.init?.({ profile, forced: true });
+      changePasswordView.init({ onDone: () => { returnToDashboard(); return renderRoute(); } });
       return;
     }
 
@@ -338,32 +346,15 @@ export async function renderRoute() {
       return;
     }
 
-    // super_admin has no schoolId and isn't scoped to any single school's
-    // data - the only things it can see are the Schools registry and the
-    // platform announcements it authors (also not scoped to any school).
-    const SUPER_ADMIN_ALLOWED = [
-      "/schools",
-      "/platform-announcements",
-      "/platform-tickets",
-      "/platform-error-logs",
-      "/platform-settings",
-      "/change-password",
-    ];
-    if (profile.role === "super_admin" && !SUPER_ADMIN_ALLOWED.includes(path)) {
-      return navigate("/schools");
-    }
-
     // Hard lock, layer two (layer one is firestore.rules' isSubscriptionActive()
     // - this just means people see a clear message instead of a wall of
-    // failed reads/writes). super_admin is exempt (no schoolId, manages the
-    // Schools registry itself, not gated by any single school's subscription).
-    // Every other role - including the school's own admin - lands here the
+    // failed reads/writes). Every school role lands here the
     // instant subscriptionExpiresAt lapses OR the school is suspended by the
     // platform admin (see getSubscriptionState()); the lock screen itself is
     // the one place an admin can still paste a fresh token for the expiry
     // case (see views/subscription-locked.js) - a suspension can only be
     // lifted by the platform admin, not a token.
-    if (profile.role !== "super_admin") {
+    {
       let school = getCurrentSchool();
       if (!school && profile.schoolId) {
         window.__jssBootPing?.();
@@ -443,13 +434,14 @@ export async function renderRoute() {
         ? { render: () => renderOfflineRoster(profile) }
         : await maybeTimeout(loadView(path, route));
       if (!ownsMain()) return;
-      const content = await maybeTimeout(view.render({ profile, title: route.title, params }));
+      const options = { profile, title: route.title, params, ...route.viewOptions };
+      const content = await maybeTimeout(view.render(options));
       if (!ownsMain()) return;
       if (!(content instanceof Node)) throw new TypeError("The view did not return a page.");
       main.replaceChildren(content);
       lastSafeHash = typeof location !== "undefined" ? location.hash : "";
       clearDirtyTrackers();
-      await maybeTimeout(Promise.resolve(view.init?.({ profile, params, content })));
+      await maybeTimeout(Promise.resolve(view.init?.({ ...options, content })));
     } catch (viewErr) {
       if (!ownsMain()) return;
       renderInlineError(main, viewErr, {

@@ -59,7 +59,7 @@ function versionTrackerPlugin() {
         if (part.type === "chunk") part.imports.forEach(include);
       }
       for (const [file, part] of Object.entries(bundle)) {
-        if (entries.has(part.name) || /\.(css|woff2)$/.test(file)) include(file);
+        if (entries.has(part.name) || (!file.startsWith("assets/admin-") && /\.(css|woff2)$/.test(file))) include(file);
       }
     },
     generateBundle() {
@@ -221,6 +221,7 @@ export default {
       input: {
         landing: resolve(root, "index.html"),
         app: resolve(root, "app/index.html"),
+        admin: resolve(root, "admin/index.html"),
         dataProtection: resolve(root, "data-protection.html"),
         terms: resolve(root, "terms-of-service.html"),
       },

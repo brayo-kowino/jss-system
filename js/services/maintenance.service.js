@@ -474,7 +474,7 @@ function mountSuperAdminWarningBanner(state) {
       <span style="font-size: 16px;">🚨</span>
       <span>EMERGENCY PLATFORM KILLSWITCH IS ACTIVE — Inbound client Firestore connections are severed worldwide.</span>
     </div>
-    <a href="#/platform-settings?tab=security" style="
+    <a href="/admin/#/platform-settings?tab=security" style="
       background: #FFFFFF;
       color: #DC2626;
       padding: 4px 10px;

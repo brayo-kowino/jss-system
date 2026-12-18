@@ -2,38 +2,6 @@
   gap: var(--sp-5);
 }
 
-.broadcast-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--sp-4);
-  padding: clamp(18px, 3cqw, 32px);
-  border-radius: 16px;
-  color: #f8fbff;
-  background: linear-gradient(118deg, #0b2545 15%, #14517b);
-  box-shadow: var(--shadow-md);
-}
-
-.broadcast-hero h2 {
-  margin: 0;
-  color: inherit;
-  font-size: clamp(1.65rem, 4cqw, 2.45rem);
-  line-height: 1.1;
-  letter-spacing: -.025em;
-}
-
-.broadcast-hero p { margin: var(--sp-2) 0 0; color: #d6e6f4; }
-.broadcast-hero__compose.btn {
-  min-height: 44px;
-  color: #0b2545;
-  background: #f3f8ff;
-  border-color: transparent;
-  box-shadow: none;
-}
-.broadcast-hero__compose.btn:hover { background: #dfedfe; color: #0b2545; }
-.broadcast-hero__compose.btn:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
-
 .broadcast-workspace {
   display: grid;
   grid-template-columns: minmax(270px, .55fr) minmax(0, 1fr);

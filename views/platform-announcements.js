@@ -17,7 +17,8 @@ import {
   isCurrentlyLive,
   SEVERITIES,
 } from "../js/services/platform-announcement.service.js";
-   import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
+import { openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
+import { platformIntro } from "../js/components/platform-admin.js";
 import { el, icon, toast, busyButton, toDate } from "../js/utils.js";
 import { auth } from "../js/firebase-config.js";
 
@@ -52,14 +53,11 @@ export async function render({ profile }) {
   const reader = el("div", {});
   const detail = el("section", { id: "broadcast-detail", class: "platform-admin__surface broadcast-detail", "aria-label": "Selected announcement" }, [back, reader]);
   const workspace = el("div", { class: "broadcast-workspace" }, [inbox, detail]);
-  const compose = el("button", { type: "button", class: "btn broadcast-hero__compose", "aria-haspopup": "dialog", onClick: () => openComposeModal(profile, null, refresh) }, [
+  const compose = el("button", { type: "button", class: "btn btn--primary", "aria-haspopup": "dialog", onClick: () => openComposeModal(profile, null, refresh) }, [
     icon("add", { "aria-hidden": "true" }), "New announcement",
   ]);
   const page = el("div", { class: "platform-admin broadcast-center" }, [
-    el("header", { class: "broadcast-hero" }, [
-      el("div", {}, [el("h2", {}, "School announcements"), el("p", {}, "Publish updates and service notices to school staff.")]),
-      compose,
-    ]),
+    platformIntro("Publish updates and service notices to school staff.", [compose]),
     workspace,
   ]);
 

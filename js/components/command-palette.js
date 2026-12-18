@@ -53,12 +53,6 @@ export const NAV_CATALOG = [
   { id: "nav-settings", title: "School Settings", subtitle: "School logo, motto, branding colors & grading scale", icon: "settings", category: "Navigation", path: "/settings", letter: "L", roles: ["admin"] },
   { id: "nav-audit", title: "Audit Trail", subtitle: "Security logs, fee modifications & score change logs", icon: "policy", category: "Navigation", path: "/audit", letter: "B", roles: ["admin"] },
   { id: "nav-support", title: "Contact Support Desk", subtitle: "Submit engineering tickets & feature requests", icon: "support_agent", category: "Navigation", path: "/support", letter: "H", roles: ["admin", "principal", "deputy_principal", "registrar", "bursar", "academic_master", "class_teacher"] },
-  // Super admin routes
-  { id: "nav-schools", title: "Schools Directory", subtitle: "Manage registered school tenants & subscriptions", icon: "corporate_fare", category: "Platform", path: "/schools", letter: "1", roles: ["super_admin"] },
-  { id: "nav-plat-ann", title: "Platform Announcements", subtitle: "Broadcast global system banners", icon: "campaign", category: "Platform", path: "/platform-announcements", letter: "2", roles: ["super_admin"] },
-  { id: "nav-plat-tick", title: "Support Tickets Desk", subtitle: "Manage incoming school tickets", icon: "confirmation_number", category: "Platform", path: "/platform-tickets", letter: "3", roles: ["super_admin"] },
-  { id: "nav-plat-err", title: "System Error Logs", subtitle: "Review client & edge runtime logs", icon: "bug_report", category: "Platform", path: "/platform-error-logs", letter: "4", roles: ["super_admin"] },
-  { id: "nav-plat-set", title: "Platform Settings", subtitle: "System-wide security & configuration", icon: "settings", category: "Platform", path: "/platform-settings", letter: "5", roles: ["super_admin"] },
 ];
 
 // Predefined Shortcut Groups for the Key Hints & Instruction Guide
@@ -82,12 +76,6 @@ export const SHORTCUT_GROUPS = [
     name: "Care & Communications",
     icon: "forum",
     letters: ["I", "N", "H"],
-  },
-  {
-    name: "Platform Management",
-    icon: "corporate_fare",
-    letters: ["1", "2", "3", "4", "5"],
-    superAdminOnly: true,
   },
 ];
 

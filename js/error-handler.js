@@ -349,7 +349,8 @@ export function showFatalError(err, context = {}) {
  * to render/init) while leaving the surrounding shell/nav intact, so the
  * user isn't fully locked out - they can navigate elsewhere.
  */
-export function renderInlineError(container, err, { onRetry, context = {}, offline = globalThis.navigator?.onLine === false } = {}) {
+export function renderInlineError(container, err, { onRetry, context = {}, offline = globalThis.navigator?.onLine === false,
+  homePath = "/dashboard", homeLabel = "Go to dashboard" } = {}) {
   const info = classifyError(err);
 
   if (offline && ["offline", "network", "timeout"].includes(info.kind)) {
@@ -360,11 +361,11 @@ export function renderInlineError(container, err, { onRetry, context = {}, offli
         container.innerHTML = "";
         container.append(loadingRetryNode());
         try { await onRetry(); }
-        catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context }); }
+        catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context, homePath, homeLabel }); }
       } }, [icon("refresh"), "Retry"]));
     }
-    if (location.hash !== "#/dashboard") {
-      actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
+    if (location.hash !== `#${homePath}`) {
+      actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = homePath; } }, [icon("home"), homeLabel]));
     }
     container.innerHTML = "";
     container.append(el("div", { class: "empty-state" }, [
@@ -384,10 +385,10 @@ export function renderInlineError(container, err, { onRetry, context = {}, offli
       container.innerHTML = "";
       container.append(loadingRetryNode());
       try { await onRetry(); }
-      catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context }); }
+      catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context, homePath, homeLabel }); }
     } }, [icon("refresh"), "Try again"]));
   }
-  actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
+  actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = homePath; } }, [icon("home"), homeLabel]));
   actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => openReportModal(code, info) }, [icon("flag"), "Report this"]));
 
   const card = el("div", { class: "error-card error-card--inline" }, [

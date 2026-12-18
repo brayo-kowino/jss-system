@@ -50,6 +50,14 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
+  it("forwards a legacy platform ticket link without mounting the school shell", async () => {
+    const redirect = vi.spyOn(location, "replace").mockImplementation(() => {});
+    history.replaceState(null, "", "/app/#/platform-tickets?ticket=case-42");
+    await renderRoute();
+    expect(redirect).toHaveBeenCalledWith("/admin/#/platform-tickets?ticket=case-42");
+    expect(state.mountShell).not.toHaveBeenCalled();
+  });
+
   it("stops authenticated shell listeners when showing login", async () => {
     state.profile.mockReturnValue(null);
     history.replaceState(null, "", "/app/#/login");
