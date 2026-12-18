@@ -208,7 +208,7 @@ function applyLoginBrand(root, school, showPublishedContact = false) {
   });
   root.querySelector(".auth-brand__top-name").textContent = name;
   root.querySelector(".auth-brand__top-tag").textContent = school
-    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School sign-in";
+    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School portal";
   root.querySelector(".auth-card__header p").textContent = `Sign in to your ${name} account`;
   root.querySelector("#login-school-picker .school-picker-label").textContent = school ? "Switch school" : "Find your school";
   root.querySelector(".login-switch-school > span").hidden = !school;
