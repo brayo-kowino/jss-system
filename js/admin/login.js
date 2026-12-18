@@ -57,8 +57,6 @@ export function mountAdminLogin(app, onSignIn) {
 
   app.replaceChildren(el("main", { class: "admin-entry admin-login" }, el("section", { class: "admin-login__card" }, [
     el("header", { class: "admin-login__header" }, [
-      el("img", { src: "/assets/logo.png", alt: "", width: 42, height: 42 }),
-      el("h1", {}, "Eeskia Admin"),
       el("p", {}, "Sign in with your platform administrator account."),
     ]),
     form,
