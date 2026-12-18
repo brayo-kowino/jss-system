@@ -105,6 +105,27 @@ it("requires explicit consent, a matching session, active account and valid dead
   await expect(auth.login("test@example.org", "test")).rejects.toThrow(/Reconnect/);
 });
 
+it("lets a verified tab keep reading after a disconnect while pausing writes until revalidation", async () => {
+  await auth.login("test@example.org", "test");
+  const key = "marks:S:exam:math";
+  await cache.cached(key, 1000, async () => []);
+  online(false);
+  store.pauseWorkspace();
+  expect(await auth.getAuthGateStatus(profile)).toBeNull();
+  expect(await cache.cached(key, 1000, fake.reads)).toEqual([]);
+  expect(store.requireOnline).toThrow(/Reconnect/);
+  expect(await store.restoreWorkspace(user)).toBeNull();
+
+  online(true);
+  fake.reads.mockRejectedValueOnce(Object.assign(new Error("Disconnected"), { code: "unavailable" }));
+  await auth.refreshSession();
+  expect(auth.getCurrentProfile()).toEqual(profile);
+  expect(store.requireOnline).toThrow(/Reconnect/);
+  await auth.refreshSession();
+  await auth.getAuthGateStatus(profile);
+  expect(store.requireOnline).not.toThrow();
+});
+
 it("never falls back to a cached role on permission denial or suspension", async () => {
   await auth.login("test@example.org", "test", true);
   fake.reads.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "permission-denied" }));
@@ -225,7 +246,7 @@ it("locks pending drafts at idle timeout until the same user verifies again onli
   expect(store.draftFor(key)).toBeUndefined();
   online(true);
   fake.auth.currentUser = { ...user, metadata: { lastSignInTime: "second" } };
-  await auth.login("test@example.org", "test", true);
+  await auth.login("test@example.org", "test");
   expect(store.draftFor(key).changes[0].data.records.one).toBe("present");
   await auth.logout();
   expect(store.offlineState().pending).toBe(0);

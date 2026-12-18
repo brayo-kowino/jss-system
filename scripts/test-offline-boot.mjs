@@ -70,20 +70,20 @@ async function page(offline) {
     const output = await call("Runtime.evaluate", { expression: `(async () => ({
       controlled: !!navigator.serviceWorker?.controller,
       online: navigator.onLine,
-      login: !!document.getElementById("trust-offline"),
-      offlineBanner: document.getElementById("login-offline-banner")?.hidden === false,
+      login: !!document.getElementById("login-form"),
+      offlineControls: !!document.querySelector("#trust-offline, #login-offline-banner"),
       shell: location.pathname === "/app/",
       icons: !!document.fonts?.check('24px "Material Symbols Rounded"'),
       cached: (await globalThis.caches?.keys())?.length,
     }))()`, awaitPromise: true, returnByValue: true });
     state = output.result.value;
-    if (state?.controlled && state.login && (state.offlineBanner || !offline)) break;
+    if (state?.controlled && state.login) break;
   }
   console.log(state);
   assert.ok(state?.shell && state.controlled && state.login && state.icons);
   assert.equal(state.online, !offline);
+  assert.equal(state.offlineControls, false);
   if (offline) {
-    assert.ok(state.offlineBanner);
     const sw = await readFile("dist/sw.js", "utf8");
     const assets = JSON.parse(sw.match(/const BUILD_ASSETS = (.*);/)[1]);
     const pages = assets.filter(path => /^\/assets\/(marks|attendance|dashboard|timetable|sync-review)-[\w-]{8}\.js$/.test(path));

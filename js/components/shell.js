@@ -213,7 +213,7 @@ function networkHealthPill() {
         const info = getOfflineDurationInfo(state.lastOnlineAt);
         pillEl.title = "Offline " + info.readableDuration + (state.trusted
           ? ". Only marks and attendance labelled On device are queued."
-          : ". Reconnect to save or sign in with offline access on a private device.");
+          : ". Reconnect to save changes.");
       };
 
       updateOfflineLabel();
@@ -773,7 +773,7 @@ function showIdleWarning() {
     mascotWrap,
     el("h3", { style: "margin-bottom: 8px; color: var(--color-ink);" }, "Are you still there?"),
     el("p", { style: "color: var(--color-ink-soft); font-size: var(--fs-sm); margin-bottom: 24px; line-height: 1.5;" }, offlineState().pending
-      ? "In 2 minutes your drafts will lock. Sign back in online with offline access enabled before it expires to recover them."
+      ? "In 2 minutes your drafts will lock. Sign back in online with the same account to recover them before they expire."
       : "For your security, you will be logged out in 2 minutes due to inactivity."),
     el("button", {
       class: "btn btn--primary",

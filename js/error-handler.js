@@ -349,16 +349,10 @@ export function showFatalError(err, context = {}) {
  * to render/init) while leaving the surrounding shell/nav intact, so the
  * user isn't fully locked out - they can navigate elsewhere.
  */
-export function renderInlineError(container, err, { onRetry, context = {} } = {}) {
+export function renderInlineError(container, err, { onRetry, context = {}, offline = globalThis.navigator?.onLine === false } = {}) {
   const info = classifyError(err);
 
-  // The app is designed for full offline use. When the device is offline
-  // and the error is simply "no network", don't show the full error card
-  // with reference codes and a report button — the top bar's offline pill
-  // already tells the person they're offline, and the inline error would
-  // just make it look like something is broken when it isn't. Show a calm
-  // placeholder instead, with a retry button to refresh once back online.
-  if ((info.kind === "offline" || info.kind === "network") && typeof navigator !== "undefined" && !navigator.onLine) {
+  if (offline && ["offline", "network", "timeout"].includes(info.kind)) {
     reportError(err, { ...context, severity: "inline-offline-suppressed" });
     const actions = [];
     if (onRetry) {
@@ -369,12 +363,14 @@ export function renderInlineError(container, err, { onRetry, context = {} } = {}
         catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context }); }
       } }, [icon("refresh"), "Retry"]));
     }
-    actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
+    if (location.hash !== "#/dashboard") {
+      actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
+    }
     container.innerHTML = "";
     container.append(el("div", { class: "empty-state" }, [
       icon("cloud_off", "empty-state__icon"),
-      el("h3", {}, "This page's data hasn't been cached yet"),
-      el("p", { class: "text-muted" }, "Reconnect to load this page. Offline marks and attendance require a trusted device and a previously opened class."),
+      el("h3", {}, "This page needs a connection"),
+      el("p", { class: "text-muted" }, "Reconnect and try again."),
       el("div", { class: "error-card__actions" }, actions),
     ]));
     return;

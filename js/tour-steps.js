@@ -35,7 +35,7 @@ export const TOUR_STEPS = [
     title: "Live Cloud Sync & Offline Mode",
     category: "System",
     icon: "cloud_sync",
-    body: "Shows real-time cloud connectivity. Trusted devices can save marks and attendance offline. Check pending edits here after reconnecting.",
+    body: "Shows cloud connectivity and any edits waiting to sync. Reconnect to save changes to the cloud.",
   },
   {
     target: '[data-tour="topbar-user"]',

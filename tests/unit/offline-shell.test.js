@@ -8,20 +8,32 @@ const fixture = vi.hoisted(() => ({
   school: { id: "S", schoolName: "Sample School", status: "active", subscriptionStatus: "active", subscriptionExpiresAt: "2099-01-01" },
   onlineView: vi.fn(), error: vi.fn(),
 }));
-vi.mock("../../js/services/fcm.service.js", () => ({}));
+vi.mock("../../js/services/fcm.service.js", () => ({ registerFCMToken: vi.fn(async () => null) }));
 vi.mock("../../js/firebase-config.js", () => ({ db: {}, auth: { currentUser: fixture.user } }));
 vi.mock("../../js/services/auth.service.js", () => ({
   getCurrentProfile: () => fixture.profile, getCurrentSchoolId: () => "S", getCurrentSchool: () => fixture.school,
   getAuthGateStatus: async () => null, ROLES: [{ value: "admin", label: "Administrator" }],
 }));
 vi.mock("../../js/error-handler.js", () => ({ showFatalError: fixture.error, renderInlineError: fixture.error }));
-vi.mock("../../views/dashboard.js", () => ({ render: fixture.onlineView, init: fixture.onlineView }));
+vi.mock("../../views/dashboard.js", () => ({
+  render: () => Object.assign(document.createElement("div"), { textContent: "School dashboard" }),
+  init: vi.fn(),
+}));
 vi.mock("../../views/students.js", () => ({ render: fixture.onlineView }));
 vi.mock("../../views/login.js", () => ({}));
 vi.mock("../../js/services/network-health.service.js", () => ({
   subscribeNetworkHealth: () => () => {},
 }));
-vi.mock("../../views/marks.js", () => ({ render: () => document.createElement("input") }));
+vi.mock("../../js/services/login-approval.service.js", async (importOriginal) => ({
+  ...await importOriginal(), watchPendingApprovals: () => () => {},
+}));
+vi.mock("../../js/services/notification.service.js", async (importOriginal) => ({
+  ...await importOriginal(), subscribeToNotifications: () => () => {},
+}));
+vi.mock("../../js/services/platform-announcement.service.js", async (importOriginal) => ({
+  ...await importOriginal(), subscribeToActiveAnnouncements: () => () => {},
+}));
+vi.mock("../../views/marks.js", () => ({ render: () => document.createElement("input"), init: vi.fn() }));
 import { startRouter, renderRoute } from "../../js/router.js";
 import { stopIdleTimeoutWatcher, stopShellListeners } from "../../js/components/shell.js";
 
@@ -41,11 +53,12 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-it("mounts real offline navigation, a local dashboard, and a read-only roster on cold launch", async () => {
+it("uses the regular dashboard and keeps offline navigation and the read-only roster on cold launch", async () => {
   history.replaceState(null, "", "/app/#/dashboard");
   await renderRoute();
   expect(fixture.error).not.toHaveBeenCalled();
-  expect(document.querySelector(".shell--offline main")?.textContent).toContain("On this device");
+  expect(document.querySelector(".shell--offline main")?.textContent).toContain("School dashboard");
+  expect(document.querySelector(".shell--offline main [data-offline-page]")).toBeNull();
   const visible = [...document.querySelectorAll(".nav-link")].filter(link => !link.hidden).map(link => link.dataset.route);
   expect(visible).toEqual(["/dashboard", "/attendance", "/students"]);
   history.replaceState(null, "", "/app/#/students");
@@ -58,12 +71,26 @@ it("mounts real offline navigation, a local dashboard, and a read-only roster on
   expect(document.querySelector('[data-route="/fees"]').hidden).toBe(false);
 });
 
-it("leaves a live editor mounted and restores online navigation after an interruption", async () => {
+it("preserves the dashboard and lets the session open a cached editor after the connection drops", async () => {
   for (const key of ["subjects:S", "assessments:S"]) await saveSnapshot(key, [], () => true);
-  history.replaceState(null, "", "/app/#/marks");
+  resumeWorkspace();
+  history.replaceState(null, "", "/app/#/dashboard");
   await renderRoute();
+  expect(fixture.error).not.toHaveBeenCalled();
+  const dashboard = document.querySelector("main").firstElementChild;
   startRouter();
-  const editor = document.querySelector("main input");
+  pauseWorkspace();
+  window.dispatchEvent(new Event("offline"));
+  await vi.waitFor(() => expect(document.querySelector('[data-route="/fees"]').hidden).toBe(true));
+  expect(document.querySelector("main").firstElementChild).toBe(dashboard);
+
+  location.hash = "#/marks";
+  const editor = await vi.waitFor(() => {
+    const input = document.querySelector("main input");
+    expect(input).not.toBeNull();
+    return input;
+  });
+  expect(fixture.error).not.toHaveBeenCalled();
   editor.value = "39";
   resumeWorkspace();
   expect(document.querySelector('[data-route="/fees"]').hidden).toBe(false);

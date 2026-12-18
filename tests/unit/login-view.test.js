@@ -227,6 +227,7 @@ describe("Login screen", () => {
 
   it("keeps the password toggle and Remember me sign-in behavior", async () => {
     await mount();
+    expect(select("#trust-offline, #login-offline-banner")).toBeNull();
     select("#email").value = "staff@example.test";
     const password = select("#password");
     password.value = "synthetic-password";

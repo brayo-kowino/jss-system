@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetWorkspace, pauseWorkspace, rememberWorkspace, restoreWorkspace, resumeWorkspace, saveSnapshot } from "../../js/services/offline-store.js";
-import { offlinePages, renderOfflineWorkspace } from "../../js/components/offline-workspace.js";
+import { clearAll, setLastKnown } from "../../js/services/query-cache.js";
+import { offlinePages, renderOfflineRoster } from "../../js/components/offline-workspace.js";
 
 const user = { uid: "staff", metadata: { lastSignInTime: "now" } };
 const school = { id: "S", currentTerm: "Term 3", currentAcademicYear: "2026", closingDate: "2025-10-15",
@@ -25,26 +26,19 @@ async function prepare(profile = admin) {
   return { ...session, pages: await offlinePages(profile, session.school, routes) };
 }
 beforeEach(() => pauseWorkspace());
-afterEach(async () => { await forgetWorkspace(); resumeWorkspace(); });
+afterEach(async () => { clearAll(); await forgetWorkspace(); resumeWorkspace(); });
 
-it("uses the saved calendar and class counts without setup, financial guesses or unavailable actions", async () => {
+it("keeps the normal dashboard and exposes only supported routes with cached data", async () => {
   const session = await prepare();
   expect(session.school).toMatchObject({ closingDate: school.closingDate, openingDate: school.openingDate });
   expect(session.school.email).toBeUndefined();
   expect(session.school.principalName).toBeUndefined();
-  const home = await renderOfflineWorkspace({ ...session, path: "/dashboard" });
-  expect(home.textContent).toContain("Closed 15 Oct 2025");
-  expect(home.textContent).toContain("Roster saved");
-  expect(home.textContent).not.toMatch(/Unavailable|Setup|Record Fee|Ready for Fee|Former/);
-  expect(home.querySelector(".local-grades strong").textContent).toBe("2");
-  expect(home.querySelector('a[href="#/attendance"]')).toBeTruthy();
-  expect(home.querySelector('a[href="#/marks"]')).toBeNull();
-  expect(home.querySelector('a[href="#/fees"]')).toBeNull();
+  expect([...session.pages]).toEqual(["/dashboard", "/students", "/attendance"]);
 });
 
 it("filters the active read-only roster by name, admission number and grade without exposing full profiles", async () => {
-  const session = await prepare();
-  const page = await renderOfflineWorkspace({ ...session, path: "/students" });
+  await prepare();
+  const page = await renderOfflineRoster(admin);
   expect(page.querySelectorAll(".local-roster__row")).toHaveLength(2);
   expect(page.textContent).not.toMatch(/private|Former|Edit|Admit/);
   const input = page.querySelector("input");
@@ -63,28 +57,32 @@ it("limits a class teacher to saved assignments, even with a school-wide cached 
   const session = await prepare(teacher);
   expect(session.pages.has("/students")).toBe(false);
   await saveSnapshot("my_teacher:S:staff", { userId: "staff", status: "active", homeroom: "Grade 8|East" }, () => true);
-  const pages = await offlinePages(teacher, school, routes);
-  const page = await renderOfflineWorkspace({ ...session, pages, path: "/students" });
+  expect(await offlinePages(teacher, school, routes)).toContain("/students");
+  const page = await renderOfflineRoster(teacher);
   expect(page.textContent).toContain("Student A");
   expect(page.textContent).not.toContain("Student B");
   expect(await offlinePages({ ...teacher, uid: "other" }, school, routes)).not.toContain("/students");
 });
 
-it("offers only saved, permitted tools and gives a useful destination for an online-only deep link", async () => {
+it("limits offline navigation to permitted routes", async () => {
   const session = await prepare({ ...admin, role: "bursar" });
   expect([...session.pages]).toEqual(["/dashboard"]);
-  const page = await renderOfflineWorkspace({ ...session, title: "Fees", path: "/fees" });
-  expect(page.querySelector('a[href="#/dashboard"]')).toBeTruthy();
-  expect(page.textContent).not.toMatch(/Grade 8|Student A|Attendance|Marks Entry/);
 });
 
-it("keeps missing data distinct from a saved empty roster and hides drafts after logout", async () => {
-  const session = await prepare();
+it("keeps missing data distinct from a saved empty roster", async () => {
+  await prepare();
   await saveSnapshot("students:S", [], () => true);
-  const empty = await renderOfflineWorkspace({ ...session, path: "/students" });
+  const empty = await renderOfflineRoster(admin);
   expect(empty.textContent).toContain("No active students");
   await forgetWorkspace();
-  const locked = await renderOfflineWorkspace({ ...session, path: "/students", title: "Students", pages: await offlinePages(admin, school, routes) });
-  expect(locked.textContent).toContain("Reconnect");
-  expect(locked.textContent).not.toContain("No active students");
+  await expect(renderOfflineRoster(admin)).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("offers cached class pages and the roster during the current session without a device grant", async () => {
+  await setLastKnown("students:S", rows);
+  await setLastKnown("classes:S", []);
+  expect(await offlinePages(admin, school, routes)).toContain("/attendance");
+  const page = await renderOfflineRoster(admin);
+  expect(page.textContent).toContain("Student A");
+  expect(page.textContent).not.toMatch(/private|Former/);
 });

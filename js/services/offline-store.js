@@ -168,13 +168,14 @@ export async function rememberWorkspace(user, profile, school, until, consent = 
   const scope = scopeOf(profile);
   const same = old?.id === id && old.scope === scope;
   const recover = old?.locked && old.scope === scope && old.until > Date.now();
-  if (recover && !consent) return false;
-  if (!same && !consent) {
+  if (!same && !recover && !consent) {
     if (old && token === generation) await forgetWorkspace();
     return false;
   }
   const key = same || recover ? old.key : await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const draftId = same || recover ? old.draftId : crypto.randomUUID();
+  // A verified online sign-in can recover drafts from an existing grant.
+  if (recover && !consent) until = Math.min(until, old.until);
   const owner = { id, scope, draftId, key, start: Date.now(), until };
   const lease = await seal(owner, "session", {
     profile: pick(profile, ["uid", "schoolId", "role", "fullName", "email", "status", "securityGeneration", "twoFactorEnabled", "mustChangePassword"]),

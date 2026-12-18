@@ -131,7 +131,17 @@ let unsubscribeProfileListener = null;
 
 let authCallback, attempt = 0, retryTimer, pendingConsent = false;
 let liveSession = null;
+let verifiedSession = null;
 let loading;
+
+function canReadInThisTab(user, profile) {
+  return !!user && profile.role !== "super_admin" && !globalThis.window?.__eeskiaEmergencyLockdown &&
+    verifiedSession?.user === user && verifiedSession.scope === scopeOf(profile) && verifiedSession.until > Date.now();
+}
+
+function canReadOffline(user, profile) {
+  return trustedFor(user, profile) || canReadInThisTab(user, profile);
+}
 
 function stopWatching() {
   unsubscribeProfileListener?.();
@@ -143,6 +153,7 @@ function stopWatching() {
 function resetSession() {
   stopWatching();
   currentProfile = currentSchool = liveSession = null;
+  verifiedSession = null;
   syncSchoolIdCookie(null);
   clearReadCache();
 }
@@ -306,6 +317,10 @@ async function resolveSession(user, reconnect = false) {
     if (!connectivityFailure(error)) return revoke();
     session = await restoreWorkspace(user).catch(() => null);
     if (!current()) return;
+    if (!session && reconnect && previous && canReadInThisTab(user, previous) && getSubscriptionState(currentSchool).active) {
+      retryLater();
+      return;
+    }
     if (!session || !getSubscriptionState(session.school).active) {
       resetSession();
       retryLater();
@@ -318,6 +333,7 @@ async function resolveSession(user, reconnect = false) {
   const unchanged = previous && scopeOf(previous) === scopeOf(session.profile) &&
     previous.mustChangePassword === session.profile.mustChangePassword;
   if (previous && !unchanged) {
+    verifiedSession = null;
     clearReadCache();
     await forgetWorkspace().catch(() => {});
     if (!current()) return;
@@ -530,7 +546,7 @@ export function getAuthGateStatus(profile) {
   if (!profile || profile.mustChangePassword) return null;
   const user = auth.currentUser;
   if (disconnected() || !liveSession && offlineState().suspended) {
-    return trustedFor(user, profile) ? null : { type: "registration_error", uid: profile.uid, needsSignIn: true };
+    return canReadOffline(user, profile) ? null : { type: "registration_error", uid: profile.uid, needsSignIn: true };
   }
   if (gateRequest?.scope === scopeOf(profile) && gateRequest.user === user) return gateRequest.promise;
   const promise = checkSession(profile).finally(() => {
@@ -543,7 +559,12 @@ export function getAuthGateStatus(profile) {
 async function checkSession(profile, exchanged = false) {
   try {
     const user = auth.currentUser;
-    const gate = await bounded(verifySessionGate(profile), 15000);
+    let claims;
+    const gate = await bounded((async () => {
+      if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
+      ({ claims } = await user.getIdTokenResult());
+      return verifySessionGate(profile, claims);
+    })(), 15000);
     // Device approval and 2FA exchange the credential for the same UID.
     // Firebase can replace currentUser without a UID change notification.
     if (!exchanged && user !== auth.currentUser && auth.currentUser?.uid === profile.uid) {
@@ -554,11 +575,18 @@ async function checkSession(profile, exchanged = false) {
     if (!gate && user && liveSession?.uid === user.uid && liveSession !== user) liveSession = user;
     if (!gate && liveSession === user && currentProfile && scopeOf(profile) === scopeOf(currentProfile)) {
       await bounded(updateLease(user, profile), 4000).catch(() => window.dispatchEvent(new Event("offline-storage-failed")));
-      if (user === liveSession && !disconnected() && (profile.role === "super_admin" || getSubscriptionState(currentSchool).active)) {
+      if (user === auth.currentUser && user === liveSession && currentProfile && scopeOf(profile) === scopeOf(currentProfile)
+          && !disconnected() && (profile.role === "super_admin" || getSubscriptionState(currentSchool).active)) {
+        verifiedSession = { user, scope: scopeOf(profile), until: Math.min(
+          Date.now() + 86400000,
+          profile.role === "admin" ? claims.deviceApprovedUntilMs : Infinity,
+          profile.twoFactorEnabled ? claims.twoFactorVerifiedUntilMs : Infinity,
+        ) };
         resumeWorkspace();
         window.dispatchEvent(new Event("workspace-verified"));
       }
     } else if (gate) {
+      verifiedSession = null;
       await forgetWorkspace({ keepLocked: true }).catch(() => {});
     }
     return gate;
@@ -567,18 +595,16 @@ async function checkSession(profile, exchanged = false) {
       pauseWorkspace();
       liveSession = null;
       retryLater();
-      if (trustedFor(auth.currentUser, profile)) return null;
-    } else if (requiresSessionSignIn(error)) {
-      await forgetWorkspace().catch(() => {});
+      if (canReadOffline(auth.currentUser, profile)) return null;
+    } else {
+      verifiedSession = null;
+      if (requiresSessionSignIn(error)) await forgetWorkspace().catch(() => {});
     }
     return { type: "registration_error", uid: profile.uid, needsSignIn: requiresSessionSignIn(error) };
   }
 }
 
-async function verifySessionGate(profile) {
-  const user = auth.currentUser;
-  if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
-  const { claims } = await user.getIdTokenResult();
+async function verifySessionGate(profile, claims) {
   const verified = claims.firebase?.sign_in_provider === "custom" && claims.sessionVersion === 2
     && claims.securityGeneration === (profile.securityGeneration || 0);
   if (["admin", "super_admin"].includes(profile.role) && !(verified && claims.deviceApprovedUntilMs > Date.now())) {
@@ -607,6 +633,7 @@ async function verifySessionGate(profile) {
 export async function logout({ idle = false } = {}) {
   const uid = auth.currentUser?.uid || currentProfile?.uid;
   pendingConsent = false;
+  verifiedSession = null;
   const cleanup = currentProfile ? [logAction(currentProfile.uid, "logout", "auth", null)] : [];
   try {
     const token = localStorage.getItem("eeskia_fcm_registration");

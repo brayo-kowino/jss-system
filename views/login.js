@@ -327,16 +327,6 @@ export async function render() {
     ]),
   ]);
 
-  const offlineBanner = el("div", {
-    id: "login-offline-banner",
-    class: "login-offline",
-    role: "status",
-    hidden: navigator.onLine ? "" : null,
-  }, [
-    icon("wifi_off", { "aria-hidden": "true" }),
-    el("span", {}, "Reconnect to sign in or renew offline access. A remembered, verified session will retry automatically."),
-  ]);
-
   const form = el("form", { id: "login-form", "aria-labelledby": "login-title" });
   const emailField = el("div", { class: "field" }, [
     el("label", { for: "email" }, "Email address"),
@@ -352,17 +342,11 @@ export async function render() {
   ]);
 
   const rememberCheckbox = el("input", { type: "checkbox", id: "remember-me" });
-  const trust = el("input", { type: "checkbox", id: "trust-offline" });
-  trust.addEventListener("change", () => { if (trust.checked) rememberCheckbox.checked = true; });
-  rememberCheckbox.addEventListener("change", () => { if (!rememberCheckbox.checked) trust.checked = false; });
   form.append(
     emailField, passwordField,
     el("div", { class: "auth-row" }, [
       el("label", { for: "remember-me" }, [rememberCheckbox, "Remember me"]),
       el("button", { type: "button", id: "forgot-link", class: "login-text-action" }, "Forgot password?"),
-    ]),
-    el("label", { for: "trust-offline", class: "text-muted" }, [
-      trust, " Save class lists, marks, attendance and timetables on this private device for up to 24 hours.",
     ]),
     el("button", { type: "submit", class: "btn btn--primary btn--block login-submit" }, "Sign In"),
   );
@@ -374,7 +358,7 @@ export async function render() {
         el("h1", { id: "login-title" }, "Hi, welcome back"),
         el("p", { class: "text-muted" }, "Sign in to your Eeskia account"),
       ]),
-      offlineBanner, form,
+      form,
       el("div", { class: "login-help" }, [
         el("span", {}, "Account locked or compromised?"),
         el("button", { type: "button", id: "emergency-support-link", class: "login-text-action" }, [
@@ -603,8 +587,7 @@ export function init() {
     const restore = busyButton(btn, "Signing you in…");
     try {
       await setPersistence(auth, rememberCheckbox.checked ? browserLocalPersistence : browserSessionPersistence);
-      const trusted = rememberCheckbox.checked && document.getElementById("trust-offline")?.checked;
-      const result = trusted ? await login(email, password, true) : await login(email, password);
+      const result = await login(email, password);
 
       const safeNavigatePostLogin = (prof) => {
         // Always navigate after a gate clears (approval / 2FA). The old guard
@@ -786,18 +769,6 @@ export function init() {
       }
     }
   });
-
-  const offlineBannerEl = document.getElementById("login-offline-banner");
-  const updateOnlineState = () => {
-    if (offlineBannerEl.isConnected) {
-      offlineBannerEl.hidden = navigator.onLine;
-    } else {
-      window.removeEventListener("online", updateOnlineState);
-      window.removeEventListener("offline", updateOnlineState);
-    }
-  };
-  window.addEventListener("online", updateOnlineState);
-  window.addEventListener("offline", updateOnlineState);
 }
 
 function openEmergencySupportModal(prefilledEmail = "") {
