@@ -50,7 +50,8 @@ it("keeps an anonymous visitor on the admin sign-in screen without loading platf
   state.profile.mockReturnValue(null);
   history.replaceState(null, "", "/admin/#/platform-tickets?ticket=support-42");
   await renderAdminRoute();
-  expect(root().querySelector(".admin-login h1").textContent).toBe("Eeskia Admin");
+  expect(root().querySelector(".admin-login form")).toBeTruthy();
+  expect(document.title).toBe("Eeskia Admin");
   expect(location.hash).toBe("#/platform-tickets?ticket=support-42");
   expect(state.support).not.toHaveBeenCalled();
 });

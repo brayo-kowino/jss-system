@@ -161,11 +161,10 @@ export async function render({ profile }) {
   searchField.classList.add("platform-admin__search");
   const result = el("p", { class: "platform-admin__result", role: "status" });
   const empty = recordEmpty("search_off", "No matching schools", "Change the search or access filter.");
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" });
+  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive platform-admin__table platform-admin__table--schools" });
   const table = el("table", {}, [
-    el("thead", {}, el("tr", {}, [
-      el("th", {}, "School"), el("th", {}, "Contact"), el("th", {}, "Account"), el("th", {}, "Billing"), el("th", {}, "Trial"), el("th", {}, "Created"), el("th", { style: "text-align: right;" }, "Actions"),
-    ])),
+    el("thead", {}, el("tr", {}, ["School", "Contact", "Account", "Billing", "Trial", "Created", "Actions"]
+      .map(label => el("th", { scope: "col" }, label)))),
   ]);
   const tbody = el("tbody");
   const rows = schools.map(s => {
@@ -195,7 +194,7 @@ export async function render({ profile }) {
           access.suspended ? "Suspended" : access.active ? "Active" : "Locked")),
         el("td", { "data-label": "Billing" }, subscriptionBadge(s, access)),
         el("td", { "data-label": "Trial" }, trialBadge(s, ts)),
-        el("td", { "data-label": "Created" }, s.createdAt ? formatDate(s.createdAt) : "N/A"),
+        el("td", { class: "platform-admin__date", "data-label": "Created" }, s.createdAt ? formatDate(s.createdAt) : "N/A"),
         el("td", { class: "row-actions", "data-label": "Actions" }, el("button", {
           type: "button", class: "btn btn--sm btn--outline", "aria-label": `Manage ${name}`, "aria-haspopup": "dialog",
           onClick: event => openSchoolActions(profile, s, ts, event.currentTarget),

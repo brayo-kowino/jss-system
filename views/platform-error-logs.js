@@ -15,7 +15,7 @@ function showErrorDetails(log) {
 }
 
 function renderTable(logs) {
-  return el("div", { class: "table-wrap table-wrap--responsive platform-admin__table" }, el("table", {}, [
+  return el("div", { class: "table-wrap table-wrap--responsive platform-admin__table platform-admin__table--logs" }, el("table", {}, [
     el("thead", {}, el("tr", {}, ["Code", "Severity and path", "School or user", "Recorded", "Actions"]
       .map(label => el("th", { scope: "col" }, label)))),
     el("tbody", {}, logs.map(log => el("tr", {}, [
@@ -25,14 +25,14 @@ function renderTable(logs) {
           el("span", { class: `platform-admin__severity platform-admin__severity--${["critical", "warning"].includes(log.severity) ? log.severity : "error"}` }, (log.severity || "error").toUpperCase()),
           el("strong", {}, log.kind || "Error"),
         ]),
-        log.message ? el("span", { class: "text-sm text-muted" }, log.message) : null,
+        log.message ? el("span", { class: "platform-admin__error-preview text-muted" }, log.message) : null,
         el("code", { class: "text-xs text-muted" }, log.path || "/"),
       ])),
       el("td", { "data-label": "School or user" }, el("div", {}, [
         log.schoolId ? el("div", {}, log.schoolId) : null,
         el("div", { class: "text-xs text-muted" }, log.userId || "Unknown user"),
       ])),
-      el("td", { "data-label": "Recorded" }, log.createdAt ? formatDateTime(log.createdAt) : "Unknown"),
+      el("td", { class: "platform-admin__date", "data-label": "Recorded" }, log.createdAt ? formatDateTime(log.createdAt) : "Unknown"),
       el("td", { "data-label": "Actions", class: "row-actions" }, el("button", {
         type: "button", class: "btn btn--sm btn--outline", "aria-haspopup": "dialog", onClick: () => showErrorDetails(log),
       }, [icon("code", { "aria-hidden": "true" }), "Details"])),

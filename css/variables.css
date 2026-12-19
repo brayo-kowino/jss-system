@@ -23,6 +23,7 @@
 
   --color-primary-800: #0E3A62;
   --color-sidebar-bg: var(--color-primary-900);
+  --color-sidebar-ink: #FAF6F0;
   --hero-gradient: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
 
   /* Typography */

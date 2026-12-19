@@ -4,10 +4,14 @@ import { initMaintenanceWatchdog, stopMaintenanceWatchdog } from "../services/ma
 import { checkVersionAtBoot, initVersionWatcher } from "../services/version.service.js";
 import { pauseWorkspace } from "../services/offline-store.js";
 import { initTheme } from "../theme.js";
+import { updateThemeColor } from "../theme-engine.js";
 import { renderAdminRoute } from "./router.js";
 
 initErrorHandling();
 initTheme();
+const syncThemeColor = () => updateThemeColor(getComputedStyle(document.documentElement).getPropertyValue("--color-sidebar-bg").trim());
+syncThemeColor();
+window.addEventListener("themechange", syncThemeColor);
 
 async function start() {
   if (await checkVersionAtBoot()) return;
