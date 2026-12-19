@@ -51,7 +51,8 @@ export default async function handler(req) {
     const body = await req.json().catch(() => { throw failure(400, "Malformed request."); });
     const action = id(body.action);
     if (!["device-remove", "device-reset", "device-register", "login-approval-request", "login-approval-approve", "login-approval-redeem",
-      "two-factor-enable", "two-factor-verify", "two-factor-disable"].includes(action)) throw failure(400, "Unknown security operation.");
+      "two-factor-enable", "two-factor-verify", "two-factor-disable", "platform-device-policy",
+      "platform-lockdown"].includes(action)) throw failure(400, "Unknown security operation.");
     const uid = token.uid;
     const user = db.collection("users").doc(uid);
     const factor = user.collection("security_private").doc("factor");
@@ -59,7 +60,7 @@ export default async function handler(req) {
     const approvals = user.collection("login_approvals");
     const now = Date.now();
     const isFactorAction = ["two-factor-verify", "two-factor-enable", "two-factor-disable"].includes(action);
-    await takeAttempt(db, user.collection("security_limits").doc(action), isFactorAction ? 8 : 40, now);
+    await takeAttempt(db, user.collection("security_limits").doc(action), isFactorAction || action === "platform-lockdown" ? 8 : 40, now);
 
     const result = await db.runTransaction(async tx => {
       const profile = (await tx.get(user)).data();
@@ -74,9 +75,45 @@ export default async function handler(req) {
       const deviceVerified = !protectedRole || claims.deviceApprovedUntilMs > now;
       const recent = now - token.auth_time * 1000 <= 15 * MINUTE;
       const fullyVerified = verifiedSession(profile, token, now);
-      const audit = (action, entityId) => tx.create(db.collection("audit_logs").doc(), {
-        action, entityId, entity: "account_security", userId: uid, schoolId: profile.schoolId || null, timestamp: FieldValue.serverTimestamp()
+      const audit = (action, entityId, entity = "account_security") => tx.create(db.collection("audit_logs").doc(), {
+        action, entityId, entity, userId: uid,
+        schoolId: entity === "platform_settings" ? null : profile.schoolId || null,
+        timestamp: FieldValue.serverTimestamp(),
       });
+
+      if (action === "platform-device-policy" || action === "platform-lockdown") {
+        if (profile.role !== "super_admin" || !fullyVerified) throw failure(403, "A verified platform administrator session is required.");
+        if (action === "platform-device-policy") {
+          const { requireDeviceApproval } = body;
+          if (typeof requireDeviceApproval !== "boolean") throw failure(400, "Choose a device approval policy.");
+          tx.set(db.doc("platform_settings/security"), {
+            requireDeviceApproval, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid,
+          }, { merge: true });
+          audit("update_platform_security_settings", "security", "platform_settings");
+          return { requireDeviceApproval };
+        }
+
+        const { active, confirmation, code, reason = "", estimatedDuration = "" } = body;
+        if (typeof active !== "boolean" || confirmation !== (active ? "LOCKDOWN" : "RESTORE")
+            || typeof reason !== "string" || reason.length > 300 || typeof estimatedDuration !== "string" || estimatedDuration.length > 60) {
+          throw failure(400, "Confirm the action and check the maintenance notice.");
+        }
+        const stored = (await tx.get(factor)).data();
+        if (!profile.twoFactorEnabled || !stored?.secret) throw failure(403, "Set up an authenticator before managing lockdown.");
+        if (typeof code !== "string" || !checkCode(stored.secret, code)) throw failure(401, "Invalid authenticator code.");
+        const ref = db.doc("platform_settings/maintenance");
+        const current = (await tx.get(ref)).data();
+        if ((current?.active === true) === active) return { active };
+
+        tx.set(ref, {
+          active,
+          reason: active ? reason.trim() || "Emergency platform maintenance." : "",
+          estimatedDuration: active ? estimatedDuration.trim() : "",
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        audit(active ? "activate_emergency_killswitch" : "deactivate_emergency_killswitch", "maintenance", "platform_settings");
+        return { active };
+      }
 
       if (action === "device-remove" || action === "device-reset") {
         if (!protectedRole || !fullyVerified) throw failure(403, "Verify this session before removing devices.");
@@ -154,7 +191,7 @@ export default async function handler(req) {
       }
       if (!["device-remove", "device-reset", "device-register", "login-approval-redeem"].includes(action)) throw failure(400, "Unknown security operation.");
       const roster = await tx.get(devices.limit(6));
-      if (!existing && roster.size >= 5) throw failure(403, "Trusted device limit reached.");
+      if (!existing && roster.size >= 5) throw failure(403, "Trusted device limit reached.", "DEVICE_LIMIT");
       if (action === "login-approval-redeem") {
         const ref = approvals.doc(id(body.approvalId));
         const approved = (await tx.get(ref)).data();
@@ -163,7 +200,12 @@ export default async function handler(req) {
       } else if (existing?.proofHash !== proofHash) {
         const policyRef = profile.role === "super_admin" ? db.doc("platform_settings/security") : db.collection("schools").doc(id(profile.schoolId));
         const policy = (await tx.get(policyRef)).data();
-        if (!recent || (!prior && token.firebase?.sign_in_provider !== "password") || (!roster.empty && policy?.requireDeviceApproval !== false)) throw failure(403, "Approval from a trusted device is required.");
+        if (!roster.empty && policy?.requireDeviceApproval !== false) {
+          throw failure(403, "Approval from a trusted device is required.", "DEVICE_APPROVAL_REQUIRED");
+        }
+        if (!recent || (!prior && token.firebase?.sign_in_provider !== "password")) {
+          throw failure(403, "Sign in again to verify this device.", "REAUTH_REQUIRED");
+        }
       }
       tx.set(device, { ...metadata, fingerprint: fp, proofHash, isPrimary: existing?.isPrimary || roster.empty,
         registeredAt: existing?.registeredAt || FieldValue.serverTimestamp(), lastSeenAt: FieldValue.serverTimestamp() });

@@ -154,9 +154,13 @@ service cloud.firestore {
       let school = get(/databases/$(database)/documents/schools/$(mySchoolId())).data;
       let trial = school.get('subscriptionStatus', '') == 'trial';
       let expiry = trial ? school.get('trialExpiresAt', null) : school.get('subscriptionExpiresAt', null);
-      return isFullyVerified() && school.get('status', 'active') == 'active'
+      return isFullyVerified() && !schoolAccessPaused() && school.get('status', 'active') == 'active'
         && school.get('subscriptionStatus', '') in ['trial', 'active']
         && expiry is timestamp && expiry > request.time;
+    }
+    function schoolAccessPaused() {
+      let path = /databases/$(database)/documents/platform_settings/maintenance;
+      return exists(path) && get(path).data.get('active', false) == true;
     }
     function ownsExisting() {
       return mySchoolId() != null && operationalSchool()
@@ -794,7 +798,8 @@ service cloud.firestore {
     // audit.service.js actually writes for those actions.
     match /audit_logs/{logId} {
       allow read: if (isStaff() && ownsExisting()) || (isSuperAdmin() && (resource == null || resource.data.schoolId == null));
-      allow create: if isUserActive() && request.resource.data.userId == request.auth.uid && request.resource.data.timestamp == request.time && (
+      allow create: if isUserActive() && request.resource.data.userId == request.auth.uid && request.resource.data.timestamp == request.time
+        && !(request.resource.data.get('action', '') in ['activate_emergency_killswitch', 'deactivate_emergency_killswitch', 'update_platform_security_settings']) && (
         (isStaff() && mySchoolId() != null && request.resource.data.schoolId == mySchoolId()) ||
         (isSuperAdmin() && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null))
       );
@@ -811,16 +816,15 @@ service cloud.firestore {
     // every tenant at once, so every signed-in staff role needs read access
     // and a lapsed/suspended school must still be able to see e.g. "we're
     // aware of the outage" on whatever screen isSubscriptionActive() left
-    // them on. Write stays super_admin-only - no school's own admin can
-    // post into every other school's dashboard.
+    // them on. The maintenance recovery probe reads its status without auth.
     match /platform_settings/maintenance {
       allow read: if true;
-      allow write: if isSuperAdmin();
     }
 
     match /platform_settings/{docId} {
       allow read: if isSignedIn() && (docId != 'email' || isSuperAdmin());
-      allow write: if isSuperAdmin() && (docId != 'email' || !request.resource.data.keys().hasAny(['smtpPass']));
+      allow write: if isSuperAdmin() && !(docId in ['maintenance', 'security'])
+        && (docId != 'email' || !request.resource.data.keys().hasAny(['smtpPass']));
     }
 
     match /platform_settings/email/private/credentials { allow create, update: if isSuperAdmin(); }

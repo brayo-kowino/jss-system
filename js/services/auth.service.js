@@ -45,7 +45,7 @@ import { disconnected, forgetWorkspace, lockWorkspace, pauseWorkspace, rememberW
 import { getSubscriptionState } from "./subscription.service.js";
 import { logAction } from "./audit.service.js";
 import { cached, invalidate, clearAll as clearReadCache } from "./query-cache.js";
-import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPrimaryDevice, listTrustedDevices } from "./device.service.js";
+import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPrimaryDevice } from "./device.service.js";
 import { TRUSTED_DEVICE_LIMIT } from "./trusted-device-limit.js";
 import { findOrCreatePendingApproval } from "./login-approval.service.js";
 import { clearPostLoginRedirect } from "./deep-link.service.js";
@@ -613,11 +613,10 @@ async function verifySessionGate(profile, claims) {
     try {
       await registerTrustedDevice(profile.uid, fingerprint, deviceInfo);
     } catch (err) {
-      if (err.status === 403 && !requiresSessionSignIn(err)) {
-        const devices = await listTrustedDevices(profile.uid);
-        if (devices.length >= TRUSTED_DEVICE_LIMIT && !devices.some(device => device.id === fingerprint)) {
-          return { type: "device_limit", uid: profile.uid, count: devices.length, limit: TRUSTED_DEVICE_LIMIT };
-        }
+      if (err.code === "DEVICE_LIMIT" || (err.status === 403 && !err.code && err.message === "Trusted device limit reached.")) {
+        return { type: "device_limit", uid: profile.uid, limit: TRUSTED_DEVICE_LIMIT };
+      }
+      if (err.code === "DEVICE_APPROVAL_REQUIRED" || (err.status === 403 && !err.code && err.message === "Approval from a trusted device is required.")) {
         const approvalId = await findOrCreatePendingApproval(profile.uid, fingerprint, deviceInfo);
         return { type: "approval", uid: profile.uid, approvalId, fingerprint, deviceInfo };
       }

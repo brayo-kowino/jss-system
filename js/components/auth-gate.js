@@ -134,6 +134,10 @@ export function renderApprovalGate(gate, onDone) {
   const timeStr = now.toLocaleString();
 
   const wrap = el("div", { class: "approval-wait" });
+  const waiting = el("div", {}, [
+    el("div", { class: "approval-wait__spinner", "aria-hidden": "true" }, el("span", { class: "spinner spinner--md spinner--dark" })),
+    el("p", { class: "text-muted text-sm", role: "status" }, "Waiting for approval…"),
+  ]);
   wrap.append(
     el("span", { class: "material-symbols-rounded approval-wait__icon" }, "devices"),
     el("h1", { class: "approval-wait__title" }, "New Device Detected"),
@@ -145,8 +149,7 @@ export function renderApprovalGate(gate, onDone) {
       el("div", { class: "approval-wait__device-row" }, [icon("schedule"), el("span", { class: "approval-wait__device-label" }, "Time:"), el("span", {}, timeStr)]),
       el("div", { class: "approval-wait__device-row" }, [icon("public"), el("span", { class: "approval-wait__device-label" }, "Timezone:"), el("span", {}, di.timezone || "Unknown")]),
     ]),
-    el("div", { class: "approval-wait__spinner" }, [el("span", { class: "spinner spinner--md spinner--dark" })]),
-    el("p", { class: "text-muted text-sm" }, "Waiting for approval..."),
+    waiting,
   );
 
   const statusEl = el("div", { id: "approval-status" });
@@ -162,18 +165,35 @@ export function renderApprovalGate(gate, onDone) {
   wrap.append(actionsWrap);
 
   refreshBtn.addEventListener("click", async () => {
-    busyButton(refreshBtn, true, "Checking…");
-    const { forceHardRefresh } = await import("../services/version.service.js");
-    await forceHardRefresh({ reason: "approval_gate_manual_refresh" });
+    const restore = busyButton(refreshBtn, "Checking…");
+    try {
+      const { forceHardRefresh } = await import("../services/version.service.js");
+      await forceHardRefresh({ reason: "approval_gate_manual_refresh" });
+    } catch (error) {
+      console.warn("Couldn't refresh the approval screen.", error);
+      showApprovalError("Couldn’t refresh the page. Try again or sign out.");
+    } finally {
+      restore();
+    }
   });
 
   app.appendChild(wrap);
+
+  function showApprovalError(message) {
+    if (!wrap.isConnected) return;
+    waiting.remove();
+    statusEl.replaceChildren(el("p", { class: "approval-wait__denied", role: "alert" }, message));
+  }
 
   // Real-time listener: watch for the approval doc to be updated to
   // "approved" or "denied". That write can now only ever have come from
   // login-approval-approve.ts (service-account credential) - see that
   // file's header - so this listener is safe to trust for UI purposes.
   const unsubscribe = watchLoginApproval(gate.uid, gate.approvalId, async (approval) => {
+    if (!wrap.isConnected) {
+      unsubscribe();
+      return;
+    }
     if (!approval) return;
     if (approval.status === "approved") {
       unsubscribe();
@@ -184,27 +204,21 @@ export function renderApprovalGate(gate, onDone) {
         const fingerprint = gate.fingerprint || generateDeviceFingerprint();
         const deviceInfo = gate.deviceInfo || getDeviceInfo();
         await redeemLoginApproval(gate.uid, gate.approvalId, fingerprint, deviceInfo);
+        if (await is2FAEnabled(gate.uid)) {
+          if (wrap.isConnected) renderTwoFactorGate({ uid: gate.uid }, onDone);
+          return;
+        }
+        await refreshCurrentSchool();
+        if (!wrap.isConnected) return;
+        toast("Login approved! Welcome in.", "success");
+        await onDone();
       } catch (e) {
-        console.error("Failed to redeem approved device:", e);
-        statusEl.innerHTML = "";
-        statusEl.append(
-          el("p", { class: "approval-wait__denied", style: "color: var(--color-red);" }, "Failed to finalize approval. If on localhost, ensure you are running 'netlify dev' to support Edge Functions.")
-        );
-        return; // Halt here so we don't call onDone() and trigger an infinite loop
+        console.warn("Couldn’t finish device approval.", e);
+        showApprovalError("Couldn’t finish signing in. Refresh to try again, or sign out.");
       }
-      if (await is2FAEnabled(gate.uid)) {
-        renderTwoFactorGate({ uid: gate.uid }, onDone);
-        return;
-      }
-      await refreshCurrentSchool();
-      toast("Login approved! Welcome in.", "success");
-      onDone();
     } else if (approval.status === "denied") {
       unsubscribe();
-      statusEl.innerHTML = "";
-      statusEl.append(
-        el("p", { class: "approval-wait__denied" }, "Login was denied from the primary device."),
-      );
+      showApprovalError("Login was denied from the primary device.");
       // Sign out after a short delay so the message is visible
       setTimeout(async () => {
         await logout();
@@ -212,11 +226,7 @@ export function renderApprovalGate(gate, onDone) {
       }, 3000);
     }
   }, () => {
-    if (!wrap.isConnected) return;
-    statusEl.replaceChildren(
-      el("p", { class: "approval-wait__denied", role: "alert" },
-        "Could not check the approval request. Refresh to try again, or cancel and sign out."),
-    );
+    showApprovalError("Could not check the approval request. Refresh to try again, or cancel and sign out.");
   });
 
   cancelBtn.addEventListener("click", async () => {

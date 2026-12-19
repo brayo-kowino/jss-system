@@ -6,6 +6,8 @@ const fixtures = vi.hoisted(() => ({
   signOut: vi.fn(),
   verifyIdToken: vi.fn(),
   runTransaction: vi.fn(),
+  doc: vi.fn(),
+  collection: vi.fn(),
 }));
 
 vi.mock("../../js/firebase-config.js", () => ({ auth: fixtures.auth }));
@@ -29,14 +31,16 @@ vi.mock("../../js/services/two-factor.service.js", () => ({
 vi.mock("../../netlify/functions/lib/support-store.mjs", () => ({
   supportStore: () => ({
     auth: { verifyIdToken: fixtures.verifyIdToken },
-    db: { runTransaction: fixtures.runTransaction },
+    db: { runTransaction: fixtures.runTransaction, doc: fixtures.doc, collection: fixtures.collection },
   }),
 }));
 
 import { securityRequest, signOutSecuritySession } from "../../js/services/session-security.js";
-import { renderRegistrationErrorGate, renderTwoFactorGate } from "../../js/components/auth-gate.js";
+import { renderApprovalGate, renderRegistrationErrorGate, renderTwoFactorGate } from "../../js/components/auth-gate.js";
+import { redeemLoginApproval, watchLoginApproval } from "../../js/services/login-approval.service.js";
 import { validate2FALogin } from "../../js/services/two-factor.service.js";
 import handler from "../../netlify/functions/session-security.mjs";
+import { Secret, TOTP } from "otpauth";
 
 function reply(data, status = 200) {
   return { status, ok: status === 200, json: async () => data };
@@ -61,6 +65,35 @@ afterEach(() => {
 });
 
 describe("Browser session recovery", () => {
+  it("offers recovery if a device approval listener cannot connect", () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    watchLoginApproval.mockReturnValue(vi.fn());
+    const onDone = vi.fn();
+    renderApprovalGate({ uid: "staff", approvalId: "pending" }, onDone);
+
+    const [, , , onError] = watchLoginApproval.mock.lastCall;
+    onError(new Error("Connection unavailable"));
+    expect(document.querySelector(".approval-wait__spinner")).toBeNull();
+    expect(document.querySelector("[role=alert]").textContent).toContain("Could not check the approval request");
+    expect(document.querySelector(".approval-wait__cancel").disabled).toBe(false);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("keeps recovery available when the next verification step times out after approval", async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    watchLoginApproval.mockReturnValue(vi.fn());
+    redeemLoginApproval.mockRejectedValue(new Error("reCAPTCHA Timeout (23)"));
+    const onDone = vi.fn();
+    renderApprovalGate({ uid: "staff", approvalId: "pending", fingerprint: "device", deviceInfo: {} }, onDone);
+
+    const [, , onApproval] = watchLoginApproval.mock.lastCall;
+    await onApproval({ status: "approved" });
+    expect(document.querySelector(".approval-wait__spinner")).toBeNull();
+    expect(document.querySelector("[role=alert]").textContent).toContain("Couldn’t finish signing in");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it("keeps letters in backup codes and restores numeric auto-submit after switching back", async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const done = vi.fn();
@@ -156,5 +189,96 @@ describe("Netlify token verification", () => {
     expect(fixtures.verifyIdToken).toHaveBeenCalledWith("test-token", true);
     expect(fixtures.runTransaction).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledExactlyOnceWith("Firebase session verification failed", firebaseCode);
+  });
+});
+
+describe("Server security actions", () => {
+  const authenticator = new TOTP({ secret: new Secret({ size: 20 }) });
+  const maintenance = "platform_settings/maintenance";
+  let profile, transaction, snapshots, claims;
+  function documentAt(path) {
+    return {
+      path,
+      collection: collection => ({
+        doc: key => documentAt(`${path}/${collection}/${key}`),
+        limit: () => documentAt(`${path}/${collection}`),
+      }),
+    };
+  }
+  function call(action, fields) {
+    return handler(new Request("https://example.test/security", {
+      method: "POST",
+      headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...fields }),
+    }));
+  }
+  const change = fields => call("platform-lockdown", fields);
+  beforeEach(() => {
+    profile = { role: "super_admin", twoFactorEnabled: true };
+    claims = { uid: "operator", firebase: { sign_in_provider: "custom" }, sessionVersion: 2, securityGeneration: 0,
+      deviceApprovedUntilMs: Date.now() + 60_000, twoFactorVerifiedUntilMs: Date.now() + 60_000 };
+    snapshots = {
+      "users/operator": profile,
+      "users/operator/security_private/factor": { secret: authenticator.secret.base32 },
+    };
+    transaction = {
+      get: vi.fn(async ref => ref.path === "users/operator/trusted_devices"
+        ? snapshots[ref.path]
+        : { data: () => snapshots[ref.path] }),
+      set: vi.fn(),
+      create: vi.fn(),
+    };
+    fixtures.doc.mockImplementation(documentAt);
+    fixtures.collection.mockImplementation(path => ({ doc: key => documentAt(`${path}/${key ?? "new"}`) }));
+    fixtures.runTransaction.mockImplementation(async run => run(transaction));
+    fixtures.verifyIdToken.mockResolvedValue(claims);
+  });
+
+  it.each([
+    [true, 1, false, "DEVICE_APPROVAL_REQUIRED"],
+    [false, 1, true, "REAUTH_REQUIRED"],
+    [false, 0, true, "REAUTH_REQUIRED"],
+    [true, 5, false, "DEVICE_LIMIT"],
+  ])("returns actionable registration codes when policy=%s, devices=%s, sign-in stale=%s",
+    async (requireDeviceApproval, count, stale, code) => {
+      claims.firebase.sign_in_provider = "password";
+      claims.auth_time = Math.floor(Date.now() / 1000) - (stale ? 3600 : 0);
+      snapshots["platform_settings/security"] = { requireDeviceApproval };
+      snapshots["users/operator/trusted_devices"] = { size: count, empty: count === 0 };
+      const response = await call("device-register", { fingerprint: "new-browser", deviceProof: "b".repeat(64) });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code });
+      expect(transaction.create).not.toHaveBeenCalled();
+    });
+
+  it("rejects an unverified session or school administrator even with a valid code", async () => {
+    const fields = { active: true, confirmation: "LOCKDOWN", code: authenticator.generate() };
+    claims.deviceApprovedUntilMs = 0;
+    expect((await change(fields)).status).toBe(403);
+    claims.deviceApprovedUntilMs = Date.now() + 60_000;
+    profile.role = "admin";
+    expect((await change(fields)).status).toBe(403);
+    expect(transaction.set.mock.calls.some(([ref]) => ref.path === maintenance)).toBe(false);
+    expect(transaction.create).not.toHaveBeenCalled();
+  });
+
+  it("requires a code for each transition and records the verified actor", async () => {
+    expect((await change({ active: true, confirmation: "LOCKDOWN", code: "invalid" })).status).toBe(401);
+    expect((await change({ active: true, confirmation: "RESTORE", code: authenticator.generate() })).status).toBe(400);
+    expect(transaction.create).not.toHaveBeenCalled();
+    const enabled = await change({ active: true, confirmation: "LOCKDOWN", code: authenticator.generate(),
+      reason: "Database maintenance", actor: "untrusted-body" });
+    expect(await enabled.json()).toEqual({ active: true });
+    expect(transaction.set).toHaveBeenCalledWith(expect.objectContaining({ path: maintenance }),
+      expect.objectContaining({ active: true, reason: "Database maintenance" }));
+    expect(transaction.create).toHaveBeenLastCalledWith(expect.objectContaining({ path: "audit_logs/new" }),
+      expect.objectContaining({ action: "activate_emergency_killswitch", userId: "operator" }));
+
+    snapshots[maintenance] = { active: true };
+    expect((await change({ active: false, confirmation: "RESTORE", code: "invalid" })).status).toBe(401);
+    const restored = await change({ active: false, confirmation: "RESTORE", code: authenticator.generate() });
+    expect(await restored.json()).toEqual({ active: false });
+    expect(transaction.create).toHaveBeenLastCalledWith(expect.objectContaining({ path: "audit_logs/new" }),
+      expect.objectContaining({ action: "deactivate_emergency_killswitch", userId: "operator" }));
   });
 });

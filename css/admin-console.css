@@ -141,6 +141,7 @@
 .admin-overview__metric-label { font-size: var(--fs-xs); color: var(--color-ink-soft); }
 .admin-overview__metric strong { font-size: var(--fs-lg); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .admin-overview__panels { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+.admin-overview__column { display: grid; gap: var(--sp-3); min-width: 0; }
 .admin-overview__section-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); padding: var(--sp-2) var(--sp-3); background: var(--color-surface-alt); border-radius: var(--radius-md) var(--radius-md) 0 0; border-bottom: 1px solid var(--color-line); }
 .admin-overview__section-head h2 { margin: 0; font-size: var(--fs-base); font-weight: 800; }
 .admin-overview__section-head a { font-size: var(--fs-sm); font-weight: 750; }
@@ -156,6 +157,7 @@
 .admin-overview__access > div { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); }
 .admin-overview__access dt { display: flex; align-items: center; gap: 9px; }
 .admin-overview__access dd { margin: 0; font-weight: 800; }
+.admin-overview__note { margin: 0; padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--color-line); color: var(--color-ink-soft); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .admin-overview__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--color-ink-soft); }
 .admin-overview__dot--active { background: var(--color-green); }
 .admin-overview__dot--trial { background: var(--color-primary-600); }

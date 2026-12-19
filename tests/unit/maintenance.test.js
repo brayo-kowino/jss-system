@@ -20,8 +20,8 @@ vi.mock("../../js/firebase-config.js", () => ({
   db: { id: "mock-db" },
 }));
 
-vi.mock("../../js/services/audit.service.js", () => ({
-  logAction: vi.fn().mockResolvedValue(true),
+vi.mock("../../js/services/session-security.js", () => ({
+  securityRequest: vi.fn(async () => ({ active: true })),
 }));
 
 import {
@@ -34,6 +34,7 @@ import {
   RESTORED_EVENT,
 } from "../../js/services/maintenance.service.js";
 import { enableNetwork, disableNetwork } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { securityRequest } from "../../js/services/session-security.js";
 
 describe("Emergency Platform Killswitch & Maintenance Service", () => {
   beforeEach(() => {
@@ -55,10 +56,10 @@ describe("Emergency Platform Killswitch & Maintenance Service", () => {
     expect(isPlatformLockedDown()).toBe(false);
   });
 
-  it("throws if setEmergencyKillswitch is called without superAdminUid", async () => {
-    await expect(setEmergencyKillswitch(null, { active: true })).rejects.toThrow(
-      "Super admin credentials required"
-    );
+  it("sends the lockdown change to the verified server action", async () => {
+    const change = { active: true, confirmation: "LOCKDOWN", code: "123456" };
+    await expect(setEmergencyKillswitch(change)).resolves.toEqual({ active: true });
+    expect(securityRequest).toHaveBeenCalledWith("/platform-lockdown", expect.objectContaining(change));
   });
 
   it("severs network, freezes client and shows full-screen overlay for regular users on lockdown", async () => {
@@ -112,7 +113,7 @@ describe("Emergency Platform Killswitch & Maintenance Service", () => {
     // Prominent warning banner SHOULD be mounted
     const banner = document.getElementById("eeskia-superadmin-killswitch-banner");
     expect(banner).not.toBeNull();
-    expect(banner.textContent).toContain("EMERGENCY PLATFORM KILLSWITCH IS ACTIVE");
+    expect(banner.textContent).toContain("Emergency lockdown is active");
   });
 
   it("restores network, removes overlay/banner and emits restored event when lockdown is deactivated", async () => {

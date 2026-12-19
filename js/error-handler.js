@@ -39,6 +39,11 @@ function generateErrorCode() {
 // error object, plain string, undefined...) into a stable, human-friendly
 // shape. Never echoes raw messages/stacks back to the user.
 // ---------------------------------------------------------------------------
+function isRecaptchaTimeout(error) {
+  const message = typeof error === "string" ? error : error?.message;
+  return typeof message === "string" && /^reCAPTCHA Timeout(?: \(\d+\))?$/i.test(message.trim());
+}
+
 export function classifyError(err) {
   const raw = err instanceof Error ? err : new Error(typeof err === "string" ? err : "Unknown error");
   const code = String(raw.code || "");
@@ -46,6 +51,9 @@ export function classifyError(err) {
 
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return { kind: "offline", icon: "wifi_off", title: "You're offline", message: "No internet connection right now. Some things may not save until you're back online." };
+  }
+  if (isRecaptchaTimeout(err)) {
+    return { kind: "timeout", icon: "hourglass_disabled", title: "App verification timed out", message: "Check your connection and try again." };
   }
   if (/network|fetch|failed to fetch|err_internet|err_connection/i.test(msg) || code.includes("unavailable")) {
     return { kind: "network", icon: "wifi_off", title: "Connection problem", message: "We couldn't reach the server. Check your internet connection and try again." };
@@ -474,12 +482,12 @@ export function initErrorHandling() {
       return;
     }
     if (event.error || event.message) {
-      handleUncaught(event.error || new Error(event.message), { where: "window.onerror" });
+      if (handleUncaught(event.error || new Error(event.message), { where: "window.onerror" })) event.preventDefault();
     }
   }, true);
 
   window.addEventListener("unhandledrejection", (event) => {
-    handleUncaught(event.reason, { where: "unhandledrejection" });
+    if (handleUncaught(event.reason, { where: "unhandledrejection" })) event.preventDefault();
   });
 
   window.addEventListener("offline", () => toast("You're offline - some actions may not save until you're back online.", "error", 6000));
@@ -493,11 +501,19 @@ export function initErrorHandling() {
 let lastSig = "";
 let lastAt = 0;
 function handleUncaught(err, context) {
+  const verificationTimeout = isRecaptchaTimeout(err);
   const sig = (err && (err.stack || err.message)) || String(err);
   const now = Date.now();
-  if (sig === lastSig && now - lastAt < 4000) return;
+  if (sig === lastSig && now - lastAt < 4000) return verificationTimeout;
   lastSig = sig;
   lastAt = now;
+
+  // App Check can time out in the background while the auth gate is still
+  // mounted. Keep that gate in control of verification and recovery.
+  if (verificationTimeout) {
+    reportError(err, { ...context, severity: "warning" });
+    return true;
+  }
 
   // Suppress offline/network noise entirely when the device is genuinely
   // offline — the shell's persistent offline pill already communicates
