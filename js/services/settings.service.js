@@ -8,13 +8,15 @@ import {
   setDoc,
   runTransaction, writeBatch,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
-import { getCurrentSchoolId } from "./auth.service.js";
+import { getCurrentSchoolId, getCurrentSchool } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
+import { disconnected, offlineState } from "./offline-store.js";
 import { cached, invalidate } from "./query-cache.js";
 import { clearOwnershipRequest } from "./ownership-invitation.service.js";
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "./public-office-contact.js";
 
 export const DEFAULT_GRADING_SCALE = [
   { min: 63, max: 72, grade: "EE1", points: 8, remark: "Excellent" },
@@ -33,6 +35,8 @@ export const DEFAULT_SETTINGS = {
   address: "",
   phone: "",
   email: "",
+  publicOfficeEmail: "",
+  publicOfficePhone: "",
   logoUrl: "",
   // Public login code (e.g. "greenhill") - lets this school's users reach a
   // pre-branded login screen via a direct link before anyone signs in. Empty until
@@ -98,8 +102,13 @@ export async function getSchoolSettings(schoolId, forceRefresh = false) {
   // changes only from the School Settings page - cache for a few minutes
   // rather than re-fetching it on every navigation. forceRefresh lets a
   // caller that just saved settings skip past a still-fresh cache entry.
+  if (!forceRefresh && (disconnected() || offlineState().suspended) && getCurrentSchool()?.id === id) {
+    return { ...DEFAULT_SETTINGS, ...getCurrentSchool() };
+  }
   if (forceRefresh) invalidate(`school_settings:${id}`);
-  return cached(`school_settings:${id}`, 60 * 60_000, async () => {
+  return cached(`school_settings:${id}`, 5 * 60_000, async () => {
+    const school = !forceRefresh && getCurrentSchool();
+    if (school?.id === id) return { ...DEFAULT_SETTINGS, ...school };
     const snap = await getDoc(schoolDocRef(id));
     // Merge over the defaults so any field never actually saved to Firestore
     // still comes back populated, instead of silently returning as undefined.
@@ -186,8 +195,8 @@ export async function uploadSchoolLogo(file) {
 // (grading scale, calendar, etc.), but that means the login screen has no
 // way to know which school a visitor belongs to before they've signed in.
 // school_public/{slug} is keyed by the school's human-friendly login code.
-// The school-code endpoint returns only the cosmetic fields needed for
-// the sign-in page, before the visitor authenticates.
+// The school-code endpoint returns the branding and designated public office
+// contact for the sign-in page before the visitor authenticates.
 // ===========================================================================
 
 // Every school's login code is prefixed with this so links are
@@ -227,7 +236,17 @@ export async function isSlugAvailable(slug, excludeSchoolId) {
 export async function getSchoolBySlug(slug) {
   const clean = slugify(slug);
   if (!clean) return null;
-  const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store" });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    return await fetchSchoolBranding(clean, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchSchoolBranding(clean, signal) {
+  const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store", signal });
   if (!response.ok) {
     throw Object.assign(new Error("School code lookup failed."), {
       status: response.status,
@@ -237,7 +256,10 @@ export async function getSchoolBySlug(slug) {
   return (await response.json()).school;
 }
 
-function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, secondaryColor, status }) {
+function publicBranding(schoolId, settings) {
+  const { schoolName, motto, logoUrl, themeColor, secondaryColor, status } = settings;
+  const publicOfficeEmail = normalizePublicOfficeEmail(settings.publicOfficeEmail);
+  const publicOfficePhone = normalizePublicOfficePhone(settings.publicOfficePhone);
   return {
     schoolId,
     schoolName: schoolName || "",
@@ -246,6 +268,8 @@ function publicBranding(schoolId, { schoolName, motto, logoUrl, themeColor, seco
     themeColor: themeColor || "#14538A",
     secondaryColor: secondaryColor || "#C9A227",
     status: status || "active",
+    ...(publicOfficeEmail && { publicOfficeEmail }),
+    ...(publicOfficePhone && { publicOfficePhone }),
     updatedAt: serverTimestamp(),
   };
 }

@@ -154,9 +154,13 @@ service cloud.firestore {
       let school = get(/databases/$(database)/documents/schools/$(mySchoolId())).data;
       let trial = school.get('subscriptionStatus', '') == 'trial';
       let expiry = trial ? school.get('trialExpiresAt', null) : school.get('subscriptionExpiresAt', null);
-      return isFullyVerified() && school.get('status', 'active') == 'active'
+      return isFullyVerified() && !schoolAccessPaused() && school.get('status', 'active') == 'active'
         && school.get('subscriptionStatus', '') in ['trial', 'active']
         && expiry is timestamp && expiry > request.time;
+    }
+    function schoolAccessPaused() {
+      let path = /databases/$(database)/documents/platform_settings/maintenance;
+      return exists(path) && get(path).data.get('active', false) == true;
     }
     function ownsExisting() {
       return mySchoolId() != null && operationalSchool()
@@ -454,14 +458,8 @@ service cloud.firestore {
       allow delete: if isSignedIn() && request.auth.uid == resource.data.uid;
     }
 
-    // Narrow, deliberately public mirror of a school's cosmetic branding
-    // only (name/logo/colors/status), keyed by the school's human-friendly
-    // login code rather than its Firestore doc ID. This is what lets the
-    // sign-in screen show the right school's look *before* anyone has
-    // authenticated - readable by anyone, but only ever holds fields an
-    // anonymous visitor is already meant to see on a login page. Writes
-    // stay restricted to that school's own admin (or the super_admin), and
-    // are only ever made from settings.service.js/school.service.js.
+    // Sign-in branding and explicitly published office contacts, keyed by
+    // the school code. Anonymous lookups go through the edge endpoint.
     match /school_public/{slug} {
       function canManageBranding(schoolId) {
         return isSuperAdmin() || (isAdmin() && isFullyVerified()
@@ -470,10 +468,17 @@ service cloud.firestore {
       function validBranding() {
         let branding = request.resource.data;
         let school = getAfter(/databases/$(database)/documents/schools/$(branding.schoolId)).data;
+        let email = branding.get('publicOfficeEmail', '');
+        let phone = branding.get('publicOfficePhone', '');
         return branding.keys().hasOnly(['schoolId', 'schoolName', 'motto', 'logoUrl',
-          'themeColor', 'secondaryColor', 'status', 'updatedAt'])
+          'themeColor', 'secondaryColor', 'status', 'updatedAt', 'publicOfficeEmail', 'publicOfficePhone'])
           && branding.schoolName is string && branding.motto is string && branding.logoUrl is string
           && branding.themeColor is string && branding.secondaryColor is string
+          && email == school.get('publicOfficeEmail', '')
+          && (email == '' || (email is string && email.size() <= 254
+            && email.matches('[A-Za-z0-9.!_+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+')))
+          && phone == school.get('publicOfficePhone', '')
+          && (phone == '' || (phone is string && phone.matches('[+]?[0-9]{7,15}')))
           && school.slug == slug && branding.status == school.get('status', 'active');
       }
       // Visitors read branding through the rate-limited school-code endpoint.
@@ -545,13 +550,7 @@ service cloud.firestore {
 
     match /support_tickets/{docId} {
       allow read: if isSuperAdmin() || (isStaff() && ownsExisting());
-      allow create: if isStaff() && ownsIncoming()
-        && request.resource.data.raisedBy == request.auth.uid
-        && request.resource.data.raisedAt == request.time
-        && request.resource.data.status == 'open'
-        && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.subject.size() <= 220
-        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 6000
-        && request.resource.data.keys().hasOnly(['schoolId', 'schoolName', 'raisedBy', 'raisedAt', 'status', 'subject', 'message']);
+      allow create: if false;
       // Workflow mutations use the authenticated server function so updates,
       // their conversation history, and notifications commit together.
       allow update: if false;
@@ -799,7 +798,8 @@ service cloud.firestore {
     // audit.service.js actually writes for those actions.
     match /audit_logs/{logId} {
       allow read: if (isStaff() && ownsExisting()) || (isSuperAdmin() && (resource == null || resource.data.schoolId == null));
-      allow create: if isUserActive() && request.resource.data.userId == request.auth.uid && request.resource.data.timestamp == request.time && (
+      allow create: if isUserActive() && request.resource.data.userId == request.auth.uid && request.resource.data.timestamp == request.time
+        && !(request.resource.data.get('action', '') in ['activate_emergency_killswitch', 'deactivate_emergency_killswitch', 'update_platform_security_settings']) && (
         (isStaff() && mySchoolId() != null && request.resource.data.schoolId == mySchoolId()) ||
         (isSuperAdmin() && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null))
       );
@@ -816,16 +816,15 @@ service cloud.firestore {
     // every tenant at once, so every signed-in staff role needs read access
     // and a lapsed/suspended school must still be able to see e.g. "we're
     // aware of the outage" on whatever screen isSubscriptionActive() left
-    // them on. Write stays super_admin-only - no school's own admin can
-    // post into every other school's dashboard.
+    // them on. The maintenance recovery probe reads its status without auth.
     match /platform_settings/maintenance {
       allow read: if true;
-      allow write: if isSuperAdmin();
     }
 
     match /platform_settings/{docId} {
       allow read: if isSignedIn() && (docId != 'email' || isSuperAdmin());
-      allow write: if isSuperAdmin() && (docId != 'email' || !request.resource.data.keys().hasAny(['smtpPass']));
+      allow write: if isSuperAdmin() && !(docId in ['maintenance', 'security'])
+        && (docId != 'email' || !request.resource.data.keys().hasAny(['smtpPass']));
     }
 
     match /platform_settings/email/private/credentials { allow create, update: if isSuperAdmin(); }
@@ -856,9 +855,11 @@ service cloud.firestore {
     match /error_logs/{docId} {
       allow read: if isSuperAdmin();
       allow create: if isUserActive() && request.resource.data.createdAt == request.time
-        && request.resource.data.keys().hasOnly(['code','kind','message','stack','path','userAgent','userId','schoolId','createdAt'])
+        && request.resource.data.keys().hasOnly(['code','kind','message','stack','path','userAgent','userId','schoolId','severity','context','createdAt'])
         && request.resource.data.userId == request.auth.uid && request.resource.data.schoolId == mySchoolId()
-        && request.resource.data.message is string && request.resource.data.message.size() <= 8192;
+        && request.resource.data.message is string && request.resource.data.message.size() <= 8192
+        && (!('severity' in request.resource.data) || request.resource.data.severity in ['warning', 'error', 'critical'])
+        && (!('context' in request.resource.data) || (request.resource.data.context is string && request.resource.data.context.size() <= 1000));
       allow update, delete: if false;
     }
 

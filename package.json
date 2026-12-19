@@ -6,6 +6,7 @@
   "scripts": {
     "verify:production": "node scripts/verify-production-release.cjs",
     "release:rules": "node scripts/verify-production-release.cjs --app-only && firebase deploy --only firestore:rules --project jss-management-system --non-interactive && npm run verify:production",
+    "release:indexes": "firebase deploy --only firestore:indexes --project jss-management-system --non-interactive",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
@@ -20,16 +21,18 @@
     "firebase-admin": "^14.5.1",
     "flatpickr": "^4.6.13",
     "html2canvas-pro": "^2.6.4",
+    "idb": "^7.1.1",
     "jspdf": "^4.2.1",
     "jszip": "^3.10.2",
     "nodemailer": "^10.6.0",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "otpauth": "^9.4.1",
     "qrcode": "^1.5.4",
-    "otpauth": "^9.4.1"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",
     "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "javascript-obfuscator": "^5.10.1",
     "vite": "^8.3.8",

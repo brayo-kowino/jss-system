@@ -63,6 +63,19 @@ beforeEach(() => {
 });
 
 describe("School Settings", () => {
+  it("saves dedicated public office contacts separately from document details", async () => {
+    await openSettings();
+    expect(find("#publicOfficeEmail").value).toBe("");
+    edit("#email", "admin@example.test");
+    edit("#publicOfficeEmail", "office@example.test");
+    edit("#publicOfficePhone", "+254 (700) 123-456");
+    const form = find("#settings-form");
+    form.requestSubmit(form.querySelector('button[type="submit"]'));
+    await vi.waitFor(() => expect(services.save).toHaveBeenCalledWith("admin", expect.objectContaining({
+      email: "admin@example.test", publicOfficeEmail: "office@example.test", publicOfficePhone: "+254700123456",
+    })));
+  });
+
   it("retains all settings routes and preserves drafts while switching by search or section picker", async () => {
     await openSettings("#/settings?tab=branding&source=dashboard");
     expect(activeSection()).toBe("panel-branding");

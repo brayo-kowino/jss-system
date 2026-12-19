@@ -1,4 +1,6 @@
+import { offlineMode } from "../js/components/offline-workspace.js";
 import { canReadReceipts } from "../js/services/school-permissions.js";
+import { confirmAction } from "../js/components/modal.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { collection, getCountFromServer, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "../js/firebase-config.js";
@@ -27,7 +29,7 @@ async function safeCount(collectionName) {
   return cachedWithFallback(`dashboard:count:${collectionName}:${schoolId}`, async () => {
     const snap = await getCountFromServer(query(collection(db, collectionName), where("schoolId", "==", schoolId)));
     return snap.data().count;
-  }, 0);
+  }, null, 4000, 60000);
 }
 
 // Global cache so init() can grab the real data after render
@@ -242,10 +244,11 @@ export async function render({ profile }) {
       el("button", { 
         class: "btn btn--danger btn--sm",
         onClick: async (e) => {
-          if (!confirm("Are you sure you want to cancel the ownership transfer?")) return;
+          const button = e.currentTarget;
+          if (!await confirmAction({ title: "Cancel ownership transfer?", message: "Withdraw the pending ownership request for this school?", label: "Cancel transfer", cancelLabel: "Keep request", danger: true })) return;
           const { cancelOwnershipTransfer } = await import("../js/services/settings.service.js");
           const { busyButton, toast } = await import("../js/utils.js");
-          const restore = busyButton(e.currentTarget, "Canceling…");
+          const restore = busyButton(button, "Canceling…");
           try {
             await cancelOwnershipTransfer(activeProfile.uid, pt.invitationId);
             toast("Ownership transfer cancelled.", "success");
@@ -411,7 +414,7 @@ export async function render({ profile }) {
     wrap.append(
       el("div", { class: "notice-banner" }, [
         el("span", { class: "material-symbols-rounded" }, "wifi_off"),
-        "Some figures below (staff count, revenue, fee balances) couldn't refresh just now and are showing the last data we had - they may not reflect today's changes.",
+        "Some staff and fee figures are unavailable or show the last confirmed totals. Reconnect to refresh them.",
       ])
     );
   }
@@ -420,7 +423,7 @@ export async function render({ profile }) {
   // A brand-new school has zero students, staff, and revenue recorded.
   // Instead of defeatist "No ... yet" text and dashes, show confident numeric values
   // with quick-action badges so administrators immediately have clear paths to take action.
-  const isNewSchool = !studentsCount && !teachers && !feesCollected;
+  const isNewSchool = !showingStaleData && !studentsCount && !teachers && !feesCollected;
 
   const kpiGrid = el("div", { class: "md3-kpi-grid" });
   const kpis = [
@@ -433,8 +436,8 @@ export async function render({ profile }) {
     },
     {
       label: "Active Staff",
-      rawNumber: teachers || 0,
-      displayValue: String(teachers || 0),
+      rawNumber: teachers ?? undefined,
+      displayValue: teachers == null ? "Unavailable" : String(teachers),
       icon: "badge",
       color: "gold",
     },
@@ -448,9 +451,9 @@ export async function render({ profile }) {
     {
       label: "Term Revenue",
       currency: "KES",
-      rawNumber: Number(feesCollected || 0),
+      rawNumber: feesCollected ?? undefined,
       decimals: 2,
-      displayValue: Number(feesCollected || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      displayValue: feesCollected == null ? "Unavailable" : Number(feesCollected).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       icon: "account_balance_wallet",
       color: "gold",
     },
@@ -630,7 +633,7 @@ export async function render({ profile }) {
         ? { icon: "event_available", color: "blue", text: `Next term starts ${formatDate(settings.openingDate)}` }
         : null,
 
-      !studentsWithBalancesCount && studentsCount
+      studentsWithBalancesCount === 0 && studentsCount
         ? {
             icon: "check_circle",
             color: "green",
@@ -813,9 +816,14 @@ export async function render({ profile }) {
 
     // "Revenue Trend" — clean actionable empty state when no fee payments recorded yet
     let chartCardContent;
-    if (hasRevenueData) {
-      const clearedCount = Math.max(0, studentsCount - studentsWithBalancesCount);
-      const formattedTotal = formatKES(feesCollected || 0);
+    if (monthlyRevenue.some(month => month.total == null) || (monthlyRevenueResult.stale && !hasRevenueData)) {
+      chartCardContent = [
+        el("h3", { class: "md3-card__title" }, "Revenue Trend"),
+        el("p", { class: "text-muted" }, "Reconnect to refresh revenue history."),
+      ];
+    } else if (hasRevenueData) {
+      const clearedCount = studentsWithBalancesCount == null ? "Unknown" : Math.max(0, studentsCount - studentsWithBalancesCount);
+      const formattedTotal = feesCollected == null ? "Unavailable" : formatKES(feesCollected);
 
       chartCardContent = [
         el("div", { class: "md3-card__header" }, [
@@ -842,8 +850,8 @@ export async function render({ profile }) {
               }
             }, [
               el("span", { class: "md3-revenue-kpi-box__label" }, "Pending Balance"),
-              el("span", { class: "md3-revenue-kpi-box__val" }, `${studentsWithBalancesCount} Student(s)`),
-              el("span", { class: "md3-revenue-kpi-box__sub" }, studentsWithBalancesCount > 0 ? "Awaiting clearance ↗" : "All up to date"),
+              el("span", { class: "md3-revenue-kpi-box__val" }, studentsWithBalancesCount == null ? "Unavailable" : `${studentsWithBalancesCount} Student(s)`),
+              el("span", { class: "md3-revenue-kpi-box__sub" }, studentsWithBalancesCount == null ? "Reconnect to refresh" : studentsWithBalancesCount > 0 ? "Awaiting clearance ↗" : "All up to date"),
             ])
           ])
         ]),
@@ -967,7 +975,7 @@ function dismissSetupNudge(schoolId) {
 }
 
 function showSetupNudgeModal({ profile, settings, missingItems, schoolId }) {
-  if (document.querySelector(".setup-nudge-modal")) return;
+  if (offlineMode() || document.querySelector(".setup-nudge-modal")) return;
 
   const backdrop = el("div", { class: "modal-backdrop", style: "z-index: 105;" });
   const modal = el("div", { class: "modal setup-nudge-modal", role: "dialog", "aria-modal": "true" });
@@ -975,12 +983,15 @@ function showSetupNudgeModal({ profile, settings, missingItems, schoolId }) {
   function close(dismiss = true) {
     if (dismiss) dismissSetupNudge(schoolId);
     document.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("offline", onOffline);
     backdrop.remove();
   }
 
   function handleKeyDown(e) {
     if (e.key === "Escape") close(true);
   }
+  const onOffline = () => close(false);
+  window.addEventListener("offline", onOffline);
   document.addEventListener("keydown", handleKeyDown);
 
   backdrop.addEventListener("click", (e) => {
@@ -1065,10 +1076,11 @@ export function init({ profile } = {}) {
   const isAdmin = p?.role === "admin" || p?.role === "super_admin";
   const schoolId = getCurrentSchoolId();
 
-  if (isAdmin && currentSettings && schoolId && !isSetupNudgeDismissed(schoolId)) {
+  if (!offlineMode() && isAdmin && currentSettings && schoolId && !isSetupNudgeDismissed(schoolId)) {
     const { isComplete, missingItems } = checkSettingsReadiness(currentSettings);
     if (!isComplete && missingItems.length > 0) {
       setTimeout(() => {
+        if (location.hash.split("?")[0] !== "#/dashboard" || getCurrentSchoolId() !== schoolId) return;
         showSetupNudgeModal({ profile: p, settings: currentSettings, missingItems, schoolId });
       }, 600);
     }

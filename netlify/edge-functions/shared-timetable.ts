@@ -33,7 +33,7 @@ export default async function handler(request: Request, context: Context) {
     ...select(share, ["title", "subTitle", "type", "useNamedRooms"]),
     schoolInfo: select(share.schoolInfo, ["name", "motto", "logoUrl", "address", "phone", "email", "academicYear", "term"]),
     cohorts: rows("cohorts", ["grade", "stream"]),
-    periods: rows("periods", ["id", "name", "startTime", "endTime", "isBreak", "weekday"]),
+    periods: rows("periods", ["id", "name", "startTime", "endTime", "isBreak", "weekday", "curriculumStage"]),
     slots: rows("slots", ["grade", "stream", "day", "periodId", "subjectCode", "subjectName", "teacherName", "room", "isActivity", "isDouble", "isFree", "category"]),
   }, 200);
 }

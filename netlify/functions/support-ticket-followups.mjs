@@ -4,12 +4,14 @@ import { getTicketTiming } from "../../js/support-workflow.js";
 import { supportStore, supportTicketUrl } from "./lib/support-store.mjs";
 import { createPlatformEmailDispatcher } from "./lib/email-dispatch.mjs";
 import { buildSupportTicketEmail } from "./lib/email-templates.mjs";
+import { recordSupportDiagnostic } from "./lib/support-diagnostics.mjs";
 
 const MINUTE = 60_000;
 const PAGE_SIZE = 80;
 const ALERT_EMAIL = "iskify360.tech@gmail.com";
 const EMAIL_TOPICS = {
-  received: "Support ticket received",
+  received: "New support ticket received",
+  "critical-received": "Critical security support ticket",
   replied: "Platform support replied to your ticket",
   resolved: "Your support ticket was resolved",
   reopened: "Your support ticket was reopened",
@@ -92,6 +94,7 @@ async function deliver(db, ref, send) {
     }
   } catch (error) {
     console.warn("Support email attempt failed", item.kind, error.code || error.name);
+    await recordSupportDiagnostic(db, error, `support-email/${item.kind}`, "warning").catch(() => {});
     status = item.attempts >= 7 ? "failed" : "pending";
   }
   await db.runTransaction(async (tx) => {
@@ -104,9 +107,18 @@ async function deliver(db, ref, send) {
   });
 }
 
+export async function deliverSupportAlert(db, ref) {
+  const settings = await db.collection("platform_settings").doc("email").get().then((snap) => snap.data()).catch(() => null);
+  const secret = await db.collection("platform_settings/email/private").doc("credentials").get().then((snap) => snap.data()).catch(() => null);
+  const { send } = createPlatformEmailDispatcher({ ...settings, ...secret }, { connectionTimeout: 6000, greetingTimeout: 5000, socketTimeout: 7500 });
+  if (send) await deliver(db, ref, send);
+}
+
 export default async function handler() {
+  let diagnosticsDb;
   try {
     const { db } = supportStore();
+    diagnosticsDb = db;
     const now = new Date();
     await queueOverdue(db, now);
     const settings = await db.collection("platform_settings").doc("email").get().then((snap) => snap.data()).catch((error) => {
@@ -124,8 +136,9 @@ export default async function handler() {
     return new Response(`Checked overdue tickets and processed ${batch.size} email updates.`);
   } catch (error) {
     console.error("Support follow-up job failed", error.code || error.name);
+    if (diagnosticsDb) await recordSupportDiagnostic(diagnosticsDb, error, "support-ticket-followups", "critical").catch(() => {});
     return new Response("Support follow-up failed.", { status: 500 });
   }
 }
 
-export const config = { schedule: "*/10 * * * *" };
+export const config = { schedule: "* * * * *" };

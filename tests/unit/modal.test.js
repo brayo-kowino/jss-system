@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { openModal } from "../../js/components/modal.js";
+import { openModal, confirmAction } from "../../js/components/modal.js";
 import { el } from "../../js/utils.js";
 
 describe("Modal Component (js/components/modal.js)", () => {
@@ -92,6 +92,51 @@ describe("Modal Component (js/components/modal.js)", () => {
 
     // Modal was closed by the action button
     expect(document.querySelector(".modal-backdrop")).toBeNull();
+  });
+
+  it("keeps a pinned submit button attached to the form and restores focus", () => {
+    const trigger = el("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const submit = el("button", { type: "submit" }, "Save");
+    const form = el("form", {}, [el("input"), submit]);
+    const close = openModal("Edit", form);
+    expect(document.activeElement).toBe(form.querySelector("input"));
+    expect(form.querySelector(".modal__footer button")).toBe(submit);
+    expect(submit.form).toBe(form);
+    expect(form.querySelector(".modal__fields input")).toBeTruthy();
+    close();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps keyboard focus inside the top dialog", () => {
+    const outside = el("button", {}, "Outside");
+    document.body.append(outside);
+    const form = el("form", {}, [el("input"), el("button", { type: "submit" }, "Save")]);
+    const close = openModal("Edit", form);
+    const controls = [...document.querySelectorAll(".modal button, .modal input")];
+    controls.forEach(control => { control.getClientRects = () => [{}]; });
+    outside.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(controls[0]);
+    controls.at(-1).focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(controls[0]);
+    close();
+  });
+
+  it("dismisses only the top confirmation and requires an explicit yes", async () => {
+    const close = openModal("Parent", el("div"));
+    const ask = () => confirmAction({ title: "Delete?", message: "Test", danger: true, label: "Delete" });
+    const canceled = ask();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(await canceled).toBe(false);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(document.body.style.overflow).toBe("hidden");
+    const accepted = ask();
+    document.querySelector(".modal__footer .btn--danger").click();
+    expect(await accepted).toBe(true);
+    close();
   });
 
   it("closes modal when clicking the close (X) button", () => {

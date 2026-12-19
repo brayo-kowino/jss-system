@@ -1,7 +1,6 @@
 import { el, icon, formatDate } from "../utils.js";
 import { getTrialConfig, getTrialState } from "../services/trial.service.js";
-import { db } from "../firebase-config.js";
-import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getCurrentSchool } from "../services/auth.service.js";
 
 // A non-dismissible banner mounted in the topbar during an active trial.
 // Shows days remaining, and turns warning/danger colored as it gets closer
@@ -11,10 +10,8 @@ export function mountTrialBanner(profile) {
   if (!profile || !profile.schoolId) return wrap;
 
   async function load() {
-    const snap = await getDoc(doc(db, "schools", profile.schoolId));
-    if (!snap.exists()) return;
-    const school = { id: snap.id, ...snap.data() };
-    
+    const school = getCurrentSchool();
+    if (!school || school.id !== profile.schoolId) return;
     const state = getTrialState(school);
     if (!state.onTrial || state.trialExpired || state.converted) return;
     

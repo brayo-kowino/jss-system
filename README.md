@@ -15,6 +15,7 @@ Manage server-side environment variables in Netlify. Firebase handles authentica
 For a rules change, wait for the GitHub emulator checks to pass and the matching application commit to go live on Netlify. From that checkout, use the globally installed Firebase CLI signed in as an authorized operator.
 
 - `npm run release:rules` publishes the rules and verifies the active version.
+- `npm run release:indexes` publishes Firestore indexes. The live support account snapshot needs its new school-specific ticket, error, and administrator indexes to finish building before those sections can load.
 - `npm run verify:production` checks the live app and rules without deploying.
 
 ## Local development

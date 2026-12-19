@@ -67,6 +67,59 @@ it("requires approval for a new device and resolves only the selected request", 
   expect((await call("login-approval-redeem", { ...second, approvalId: first })).status).toBe(403);
 });
 
+it("uses the saved platform approval policy for new password sign-ins", async () => {
+  await db.doc("users/" + uid).set({ role: "super_admin", status: "active" });
+  expect((await call("device-register")).status).toBe(200);
+  const firstSession = claims;
+  const settings = doc(authedDb(env, uid), "platform_settings", "security");
+  await assertFails(setDoc(settings, { requireDeviceApproval: false }));
+
+  const second = { fingerprint: "second", deviceProof: "b".repeat(64) };
+  claims = { uid, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "password" } };
+  expect((await call("device-register", second)).status).toBe(403);
+  expect((await call("platform-device-policy", { requireDeviceApproval: false })).status).toBe(403);
+  claims = firstSession;
+  expect((await call("platform-device-policy", { requireDeviceApproval: "false" })).status).toBe(400);
+  expect((await call("platform-device-policy", { requireDeviceApproval: false })).data).toEqual({ requireDeviceApproval: false });
+  claims = { uid, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "password" } };
+  expect((await call("device-register", second)).status).toBe(200);
+  expect((await call("platform-device-policy", { requireDeviceApproval: true })).status).toBe(200);
+  claims = { uid, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "password" } };
+  expect((await call("device-register", { fingerprint: "third", deviceProof: "c".repeat(64) })).status).toBe(403);
+});
+
+it("requires an authenticator for both lockdown transitions and enforces the pause in school rules", async () => {
+  const activation = { active: true, confirmation: "LOCKDOWN", code: "000000", reason: "Database maintenance" };
+  expect((await call("device-register")).status).toBe(200);
+  expect((await call("platform-lockdown", activation)).status).toBe(403);
+  await db.doc("users/" + uid).set({ role: "super_admin", status: "active" });
+  expect((await call("platform-lockdown", activation)).status).toBe(403);
+
+  const factor = new TOTP({ secret: new Secret({ size: 20 }) });
+  expect((await call("two-factor-enable", { secret: factor.secret.base32, code: factor.generate() })).status).toBe(200);
+  const maintenance = db.doc("platform_settings/maintenance");
+  const platformClient = authedDb(env, uid);
+  await assertFails(setDoc(doc(platformClient, "platform_settings", "maintenance"), { active: true }));
+  expect((await call("platform-lockdown", { ...activation, confirmation: "", code: factor.generate() })).status).toBe(400);
+  expect((await call("platform-lockdown", { ...activation, code: "invalid" })).status).toBe(401);
+  expect((await maintenance.get()).exists).toBe(false);
+
+  await db.doc("users/lockdown-teacher").set({ role: "class_teacher", status: "active", schoolId: SCHOOL_A_ID });
+  await db.doc("students/example").set({ schoolId: SCHOOL_A_ID });
+  const student = doc(authedDb(env, "lockdown-teacher"), "students", "example");
+  await assertSucceeds(getDoc(student));
+  expect((await call("platform-lockdown", { ...activation, code: factor.generate() })).status).toBe(200);
+  expect((await maintenance.get()).data()).toMatchObject({ active: true, reason: "Database maintenance" });
+  await assertFails(getDoc(student));
+  await assertSucceeds(getDoc(doc(platformClient, "platform_settings", "maintenance")));
+  await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), "platform_settings", "maintenance")));
+  expect((await call("platform-lockdown", { active: false, confirmation: "RESTORE", code: "invalid" })).status).toBe(401);
+  expect((await call("platform-lockdown", { active: false, confirmation: "RESTORE", code: factor.generate() })).status).toBe(200);
+  await assertSucceeds(getDoc(student));
+  const audit = await db.collection("audit_logs").where("entityId", "==", "maintenance").get();
+  expect(audit.docs.map(entry => entry.data().action).sort()).toEqual(["activate_emergency_killswitch", "deactivate_emergency_killswitch"]);
+});
+
 it("isolates push registration by school and rejects legacy account-wide device grants", async () => {
   const client = authedDb(env, uid);
   const token = doc(client, "fcm_tokens", "fixture");

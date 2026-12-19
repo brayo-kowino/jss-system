@@ -612,10 +612,8 @@ function rowActions(student, profile) {
 }
 
 async function refresh(profile) {
-  // forceRefresh: true - we just admitted/edited/transferred/status-changed
-  // a student (or bulk-imported), so skip straight past the cache instead
-  // of possibly showing stale data.
-  const [studentsRes, openIssuesRes] = await Promise.all([listStudents(true), listOpenIssues().catch(() => [])]);
+  // Student writes invalidate the roster. Issue-only edits can reuse it.
+  const [studentsRes, openIssuesRes] = await Promise.all([listStudents(), listOpenIssues().catch(() => [])]);
   students = studentsRes;
   openIssueCounts = new Map();
   for (const issue of openIssuesRes) {
@@ -644,10 +642,10 @@ function openStudentProfile(profile, student, initialTab = "overview") {
   const graduated = student.status === "graduated";
   const graduation = graduated ? loadGraduationRecord(student).catch(() => null) : null;
   let closeProfile;
-  let savedResults;
-  const readResults = () => savedResults ||= listResultsForStudent(student.id).catch(() => []);
+  // Share confirmed results without pinning an old response or a failed
+  // request for the entire lifetime of the modal.
+  const readResults = () => listResultsForStudent(student.id);
 
-  // Reuse saved results across the profile's tabs until it is reopened.
   const loaders = {
     overview: (content) => renderOverviewTab(content, student, graduation, readResults, profile),
     academic: (content) => renderAcademicTab(content, readResults),
@@ -693,14 +691,17 @@ function openStudentProfile(profile, student, initialTab = "overview") {
     // An earlier tab may finish loading after the user switches tabs.
     const content = el("div");
     panel.replaceChildren(content);
-    loaders[activeTab](content);
+    Promise.resolve(loaders[activeTab](content)).catch(() => {
+      content.replaceChildren(el("p", { role: "alert" }, "Could not confirm these records."),
+        el("button", { class: "btn btn--ghost btn--sm", onClick: renderActiveTab }, "Try again"));
+    });
   }
 
   rerenderHeader();
   renderTabsNav();
 
   const body = el("div", {}, [header, tabsNav, panel]);
-  closeProfile = openModal(`Student Profile: ${student.fullName}`, body, "modal--wide");
+  closeProfile = openModal({ title: student.fullName, body, symbol: "school", extraClass: "modal--wide modal--profile" });
   renderActiveTab();
 }
 
@@ -764,17 +765,17 @@ async function renderOverviewTab(panel, student, graduation, readResults, profil
   panel.innerHTML = "";
   panel.append(loadingRow());
 
-  const resultsRequest = readResults();
+  const resultsRequest = readResults().catch(() => null);
   const [feeSummary, results, exit] = await Promise.all([
     (graduation
       ? Promise.all([graduation, resultsRequest]).then(([record, reports]) =>
-        record && canReadReceipts(profile?.role) && getGraduateFeeHistory(student.id, record, reports, settings.terms || []))
+        record && reports && canReadReceipts(profile?.role) && getGraduateFeeHistory(student.id, record, reports, settings.terms || []))
       : settings.currentAcademicYear && settings.currentTerm
         ? getFeeSummary({ studentId: student.id, grade: student.grade, academicYear: settings.currentAcademicYear, term: settings.currentTerm })
         : Promise.resolve(null)).catch(() => null),
     resultsRequest, graduation,
   ]);
-  const latestResult = pickHeadlineResult(results);
+  const latestResult = results && pickHeadlineResult(results);
   const openCount = openIssueCounts.get(student.id) || 0;
 
   panel.innerHTML = "";
@@ -791,7 +792,7 @@ async function renderOverviewTab(panel, student, graduation, readResults, profil
       ? statChip("Past Fee Balance", !feeSummary ? "Unavailable" : !pastBalance && feeSummary.hasUnverifiedBalance ? "Needs review"
         : feeSummary.rows.length ? formatKES(pastBalance) : "No recorded charges", pastBalance ? "warn" : "")
       : statChip("Fee Balance (this term)", feeSummary ? formatKES(feeSummary.balance) : "N/A", feeSummary && feeSummary.balance > 0 ? "warn" : "good"),
-    statChip("Latest Mean Grade", latestResult ? `${latestResult.meanGrade || "N/A"} (${latestResult.meanMarks?.toFixed(1) ?? "N/A"}%)` : "No results yet"),
+    statChip("Latest Mean Grade", !results ? "Unavailable" : latestResult ? `${latestResult.meanGrade || "N/A"} (${latestResult.meanMarks?.toFixed(1) ?? "N/A"}%)` : "No results yet"),
     statChip("Latest Position", latestResult?.overallPosition ? `${latestResult.overallPosition} / ${latestResult.classSize} (${positionScopeTag(false)})` : "N/A"),
     statChip("Open Issues", String(openCount), openCount ? "warn" : "good"),
   ]);
@@ -939,7 +940,7 @@ async function renderFeesTab(panel, profile, student, graduation, readResults) {
       ({ rows: ledgerRows, payments, totalBalance, hasUnverifiedBalance } = history);
     } else {
       const [structures, receipts] = await Promise.all([
-        listFeeStructures().catch(() => []), listPaymentsForStudent(student.id).catch(() => []),
+        listFeeStructures(), listPaymentsForStudent(student.id),
       ]);
       payments = receipts;
       ledgerRows = enrolledFeeRows(student.grade, structures, payments);
@@ -1061,7 +1062,7 @@ async function renderAttendanceTab(panel, student, graduation, readResults) {
   try {
     dayDocs = graduation
       ? await loadGraduateAttendance(student, await graduation, await readResults(), settings.terms || [])
-      : year && term ? await listAttendanceForClassPeriod(student.grade, student.stream, year, term).catch(() => []) : [];
+      : year && term ? await listAttendanceForClassPeriod(student.grade, student.stream, year, term) : [];
   } catch {
     panel.replaceChildren(el("p", { class: "text-sm text-muted", role: "alert" }, "Could not load attendance history."));
     return;
@@ -1108,8 +1109,8 @@ async function renderActivityTab(panel, profile, student, refreshAll) {
   panel.innerHTML = "";
   panel.append(loadingRow());
   const [logs, issues] = await Promise.all([
-    listLogsForEntity("students", student.id, 30).catch(() => []),
-    listIssuesForStudent(student.id).catch(() => []),
+    listLogsForEntity("students", student.id, 30).catch(() => null),
+    listIssuesForStudent(student.id).catch(() => null),
   ]);
 
   panel.innerHTML = "";
@@ -1121,7 +1122,9 @@ async function renderActivityTab(panel, profile, student, refreshAll) {
         : el("button", { class: "btn btn--danger btn--sm", onClick: () => openIssueForm(profile, student, null, refreshAll) }, [icon("report"), "Raise Issue"]),
     ])
   );
-  if (!issues.length) {
+  if (!issues) {
+    panel.append(el("p", { role: "alert" }, "Could not confirm student issues."));
+  } else if (!issues.length) {
     panel.append(el("p", { class: "text-sm text-muted" }, "No issues raised for this student. Good record!"));
   } else {
     for (const issue of issues) {
@@ -1159,6 +1162,10 @@ async function renderActivityTab(panel, profile, student, refreshAll) {
     raise_student_issue: { icon: "report", text: "Issue raised" },
     resolve_student_issue: { icon: "check_circle", text: "Issue resolved" },
   };
+  if (!logs) {
+    panel.append(el("p", { role: "alert" }, "Could not load activity."));
+    return;
+  }
   if (!logs.length) {
     panel.append(el("p", { class: "text-sm text-muted" }, "No recorded activity yet."));
     return;
@@ -1308,7 +1315,7 @@ function openPaymentForm(profile, student, onDone, pastPeriod) {
     el("div", { class: "field" }, [el("label", {}, "Date"), datePickerInput({ id: "pay-date", value: new Date().toISOString().slice(0, 10) })]),
     el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon("add_card"), "Record Payment"])
   );
-  const close = openModal(`${pastPeriod ? "Record Past Payment" : "Record Payment"}: ${student.fullName}`, body);
+  const close = openModal({ title: `${pastPeriod ? "Record Past Payment" : "Record Payment"}: ${student.fullName}`, body, symbol: "payments", extraClass: "modal--columns" });
 
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1365,7 +1372,8 @@ function openTransferForm(profile, student, onDone) {
   gradeSelect.addEventListener("change", (e) => fillStreams(e.target.value));
 
   body.append(
-    el("div", { class: "field" }, [el("label", {}, "Grade"), gradeSelect]),
+    el("p", { class: "modal__summary" }, [ "Current class • ", el("strong", {}, [student.grade, student.stream].filter(Boolean).join(" ")) ]),
+    el("div", { class: "field" }, [el("label", {}, "Destination grade"), gradeSelect]),
     streamField,
     el("div", { style: "display:flex; gap:8px;" }, [
       el("button", { class: "btn btn--primary", onClick: async (e) => {
@@ -1385,7 +1393,7 @@ function openTransferForm(profile, student, onDone) {
       }}, [icon("swap_horiz"), "Move student"]),
     ])
   );
-  const close = openModal(`Transfer / Promote: ${student.fullName}`, body);
+  const close = openModal({ title: `Move ${student.fullName}`, body, symbol: "swap_horiz" });
 }
 
 // ---------------------------------------------------------------------
@@ -1408,7 +1416,7 @@ function openImportModal(profile) {
   });
   const previewArea = el("div", {});
   const instructions = el("p", { class: "text-sm text-muted" },
-    "Upload an Excel (.xlsx) or CSV file with the essential details (Name, Class, Stream (when applicable), Gender, Adm No, Assessment No). Additional details like medical info, address, and parent contacts can be added later from each student's profile. PLEASE NOTE: The first row of the spreadsheet must contain the column headers exactly as in the template. Any extra columns will be ignored and ensure you review the data before importing and also after importing."
+    "Use the Excel or CSV template and keep the first row of headings unchanged. Extra columns are ignored. Review the student records before importing."
   );
   body.append(
     instructions,
@@ -1432,11 +1440,11 @@ function openImportModal(profile) {
         class: "btn btn--ghost btn--sm",
         onClick: () => downloadCsv("students-import-template.csv", buildTemplateCsv(classes)),
       }, [icon("download"), "Download CSV Template"]),
-      fileInput,
     ]),
+    el("label", { class: "modal__upload" }, [el("strong", {}, "Choose a student spreadsheet"), fileInput]),
     previewArea
   );
-  const close = openModal("Import Students", body, "modal--wide");
+  const close = openModal({ title: "Import students", body, symbol: "upload_file", extraClass: "modal--wide" });
 
   // rowNumber -> action override ("create" | "update" | "skip"), so a
   // user's choice survives re-validation after they fix a field.
@@ -1647,25 +1655,28 @@ function openStudentForm(profile, existing = null, onDone) {
   }
 
   body.append(
+    el("h4", {}, "Student details"),
     field("s-admissionNumber", "Admission Number", existing?.admissionNumber),
     field("s-fullName", "Full Name", existing?.fullName),
     el("div", { class: "field" }, [el("label", {}, "Gender"), genderSelect]),
     field("s-dob", "Date of Birth", existing?.dob, "date"),
+    el("h4", {}, "Class and school history"),
     el("div", { class: "field" }, [el("label", {}, "Grade"), gradeSelect]),
     el("div", { class: "field" }, [el("label", {}, "Stream"), streamSelect]),
-    field("s-address", "Address", existing?.address),
-    field("s-phone", "Phone", existing?.phone),
     field("s-previousSchool", "Previous School", existing?.previousSchool),
     field("s-kcpeNumber", "KCPE/Assessment Number", existing?.kcpeNumber),
+    el("h4", {}, "Contact and care"),
+    field("s-address", "Address", existing?.address),
+    field("s-phone", "Phone", existing?.phone),
     el("div", { class: "field" }, [el("label", {}, "Medical Information"), el("textarea", { id: "s-medicalInfo", rows: "2" }, existing?.medicalInfo || "")]),
     isStarterPlan(getCurrentSchool())
       ? el("div", { class: "field" }, [el("label", {}, "Photo"), el("p", { class: "text-sm text-muted", style: "margin:0" }, "Upgrade to Growth to add student photos.")])
       : el("div", { class: "field" }, [el("label", {}, "Photo"), el("input", { type: "file", id: "s-photo", accept: "image/*" })]),
-    el("div", { class: "field" }, [el("label", {}, "Linked Parents/Guardians"), parentChecklist]),
+    el("div", { class: "field field--wide" }, [el("label", {}, "Linked Parents/Guardians"), parentChecklist]),
     el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon(isEdit ? "save" : "person_add"), isEdit ? "Save changes" : "Register student"]),
   );
 
-  const close = openModal(isEdit ? `Edit: ${existing.fullName}` : "New Admission", body);
+  const close = openModal({ title: isEdit ? `Edit: ${existing.fullName}` : "New admission", body, symbol: isEdit ? "edit" : "person_add", extraClass: "modal--columns" });
   trackForm(body, { name: isEdit ? `Edit Student (${existing.fullName})` : "Student Admission Form" });
 
   body.addEventListener("submit", async (e) => {

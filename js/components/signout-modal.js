@@ -1,4 +1,5 @@
 ﻿import { el, toast } from "../utils.js";
+import { offlineState } from "../services/offline-store.js";
 import { logout } from "../services/auth.service.js";
 
 /**
@@ -48,6 +49,9 @@ export function showSignoutOverlay() {
  * Signs out the user with the non-dismissible loading pop-up and redirects to /login.
  */
 export async function signOutWithFeedback() {
+  if (offlineState().pending && !window.confirm(
+    "Signing out removes unsynced marks and attendance from this device. Cancel to reconnect and sync first. Discard these edits and sign out?"
+  )) return;
   // Close any open profile dropdown
   for (const dropdown of document.querySelectorAll(".topbar__profile-dropdown.open")) {
     dropdown.classList.remove("open");

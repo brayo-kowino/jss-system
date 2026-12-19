@@ -5,6 +5,7 @@ import { getSchoolSettings, DEFAULT_GRADING_SCALE } from "../js/services/setting
 import {
   listResultsByPeriod,
   listResultsForStudent,
+  listReportHistories,
   summarizeSavedModes,
   updateResultRemarks,
   reportModeLabel,
@@ -576,8 +577,7 @@ function renderList(container, results, profile, bodyMount) {
 // downloadPdfsAsZip for why) and bundles them into a single .zip. Reuses
 // the exact same buildCard() the single "View Report Card" flow uses, so
 // a bulk card looks identical to one downloaded individually - just the
-// history lookups are re-fetched per student since they were never
-// loaded for anyone but whoever was actively being viewed.
+// history reads are grouped across the selected learners.
 async function handleBulkDownload(button, results, profile) {
   if (!results.length) return;
   const original = button.textContent;
@@ -586,9 +586,7 @@ async function handleBulkDownload(button, results, profile) {
   document.body.appendChild(offscreen);
   try {
     button.textContent = "Fetching data…";
-    const prefetched = await Promise.all(
-      results.map((r) => listResultsForStudent(r.studentId))
-    );
+    const prefetched = await listReportHistories(results.map(row => row.studentId));
 
     const items = results.map((r, i) => ({
       filename: `${(r.fullName || "student").replace(/\s+/g, "_")}_${r.admissionNumber || r.studentId}.pdf`,

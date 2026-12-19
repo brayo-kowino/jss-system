@@ -9,6 +9,10 @@
   node_bundler = "esbuild"
   # Bundle Firebase Auth with jwks-rsa and jose so Lambda never has to
   # require jose's ES module from CommonJS at startup.
+  external_node_modules = ["@google-cloud/firestore", "nodemailer"]
+
+[functions.support-account-lookup]
+  node_bundler = "esbuild"
   external_node_modules = ["@google-cloud/firestore"]
 
 [functions.support-ticket-followups]
@@ -29,7 +33,7 @@
 #     site.webmanifest) straight into dist/ unhashed, since app/index.html,
 #     site.webmanifest, robots.txt and sitemap.xml all reference those by
 #     fixed absolute path;
-#   - emits the 4 HTML entry points (index.html, app/index.html,
+#   - emits the HTML entry points (index.html, app/index.html, admin/index.html,
 #     data-protection.html, terms-of-service.html) at the same URLs they
 #     live at today, each with the same inline <script> content it had
 #     before (splash particles, boot watchdog, etc.) - security.ts's nonce
@@ -241,6 +245,18 @@
   for = "/app/*"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/admin"
+  [headers.values]
+    Cache-Control = "no-store"
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/admin/*"
+  [headers.values]
+    Cache-Control = "no-store"
+    X-Robots-Tag = "noindex, nofollow"
     
 # /css/*, /js/*, and /views/* no longer exist as served paths post-build
 # (everything bundles into /assets/*) - those three header rules were

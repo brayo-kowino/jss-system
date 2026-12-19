@@ -98,10 +98,17 @@ describe('Tenant Isolation Rules', () => {
       themeColor: '#14538A', secondaryColor: '#C9A227', status: 'active',
     };
     const current = doc(verified, 'school_public', 'test-school');
+    const school = doc(verified, 'schools', SCHOOL_A_ID);
     await assertFails(setDoc(doc(unverified, 'school_public', 'test-school'), branding));
     await assertFails(setDoc(doc(verified, 'school_public', 'unassigned-code'), branding));
     await assertFails(setDoc(current, { ...branding, status: 'suspended' }));
     await assertFails(setDoc(current, { ...branding, unrelatedField: 'extra' }));
+    await assertFails(setDoc(current, { ...branding, publicOfficeEmail: 'office@example.test' }));
+    const malformed = writeBatch(verified);
+    const invalidEmail = 'office@example.test?bcc=another@example.test';
+    malformed.update(school, { publicOfficeEmail: invalidEmail });
+    malformed.set(current, { ...branding, publicOfficeEmail: invalidEmail });
+    await assertFails(malformed.commit());
     await assertSucceeds(setDoc(current, branding));
     const sharedLink = doc(visitor, 'school_public', current.id);
     await assertFails(getDoc(sharedLink));
@@ -111,10 +118,16 @@ describe('Tenant Isolation Rules', () => {
     expect((await assertSucceeds(getDoc(current))).data()).toEqual(branding);
     await assertFails(setDoc(sharedLink, { ...branding, motto: 'Visitor edit' }));
     await assertFails(deleteDoc(doc(unverified, 'school_public', 'test-school')));
+    const publication = writeBatch(verified);
+    const publicOfficeEmail = 'office@example.test';
+    publication.update(school, { publicOfficeEmail });
+    publication.set(current, { ...branding, publicOfficeEmail });
+    await assertSucceeds(publication.commit());
+    await assertFails(getDoc(sharedLink));
 
     const batch = writeBatch(verified);
     const next = doc(verified, 'school_public', 'school-a-new-code');
-    batch.update(doc(verified, 'schools', SCHOOL_A_ID), { slug: next.id });
+    batch.update(school, { slug: next.id, publicOfficeEmail: '' });
     batch.set(next, branding);
     batch.delete(current);
     await assertSucceeds(batch.commit());

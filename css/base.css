@@ -54,7 +54,7 @@ a:hover { text-decoration: underline; }
 button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 :focus-visible {
-  outline: 2px solid var(--color-gold);
+  outline: 2px solid var(--color-primary-700);
   outline-offset: 2px;
 }
 

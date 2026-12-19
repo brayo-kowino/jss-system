@@ -1,4 +1,5 @@
 import { getSchoolSettings, saveSchoolSettings, saveSchoolBrandingSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
 import { invalidateSchoolSettingsCache, refreshSchoolChrome, updateThemeColor, showApprovalModal, applyBranding } from "../js/components/shell.js";
 import { getEffectiveTheme } from "../js/theme.js";
@@ -12,6 +13,7 @@ import { listRecentApprovals } from "../js/services/login-approval.service.js";
 import { generate2FASetup, enable2FA, disable2FA, is2FAEnabled } from "../js/services/two-factor.service.js";
 import { extractLogoPalette } from "../js/services/logo-palette.js";
 import { openSignaturePadModal } from "../js/components/signature-pad-modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { listClasses, saveCurriculumMode } from "../js/services/academic.service.js";
 import { CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor } from "../js/services/curriculum.js";
 import { internalLink } from "../js/services/deep-link.service.js";
@@ -25,7 +27,7 @@ const SETTINGS_GROUPS = [
     { id: "leadership", label: "Leadership & signatures", icon: "badge", description: "Manage leadership details and signatures for school documents.", terms: "principal head teacher deputy designations signatories report cards signature upload" },
   ] },
   { label: "Academics", sections: [
-    { id: "curriculum", label: "Curriculum", icon: "school", description: "Choose the CBC levels your school offers.", terms: "primary junior JSS pre-primary grades learning areas pathways school type" },
+    { id: "curriculum", label: "Curriculum", icon: "school", description: "Choose the CBC levels your school offers.", terms: "primary junior JSS grades learning areas pathways school type" },
     { id: "calendar", label: "Academic calendar", icon: "event", description: "Set the active academic period and term dates.", terms: "year term opening closing reopening school dates schedule" },
     { id: "grading", label: "Grading scale", icon: "grading", description: "Set percentage bands, points and remarks used in saved results.", terms: "CBC grade range minimum maximum levels competency marks assessment points remarks" },
   ] },
@@ -479,7 +481,12 @@ function buildLoginLinkCard() {
     el("div", { class: "settings-portal-actions" }, [
       linkPreview,
       copyBtn,
-    ])
+    ]),
+    el("p", { class: "settings-card__sub" }, "Add an office email or phone to show a public contact link on your school’s sign-in page."),
+    el("div", { class: "settings-form-grid" }, [
+      field("publicOfficeEmail", "Public office email", settings.publicOfficeEmail, "email"),
+      field("publicOfficePhone", "Public office phone", settings.publicOfficePhone, "tel"),
+    ]),
   );
 
   loginLinkUI = { refreshPreview, refreshDirtyState };
@@ -1117,12 +1124,20 @@ export function init({ profile }) {
       }
       const schoolName = val("schoolName");
       const motto = val("motto");
+      const officeEmail = val("publicOfficeEmail");
+      const officePhone = val("publicOfficePhone");
+      const publicOfficeEmail = normalizePublicOfficeEmail(officeEmail);
+      const publicOfficePhone = normalizePublicOfficePhone(officePhone);
+      if (officeEmail && !publicOfficeEmail) throw new Error("Enter a valid public office email address.");
+      if (officePhone && !publicOfficePhone) throw new Error("Enter a valid public office phone number.");
       const updatedProfile = {
         schoolName,
         motto,
         address: val("address"),
         phone: val("phone"),
         email: val("email"),
+        publicOfficeEmail,
+        publicOfficePhone,
         slug: cleanSlug,
       };
       await saveSchoolBrandingSettings(profile.uid, updatedProfile);
@@ -1373,7 +1388,6 @@ export function init({ profile }) {
         return;
       }
       
-      const { openModal } = await import("../js/components/modal.js");
       const modalBody = el("form", { class: "settings-form-grid" }, [
         el("p", { style: "color: var(--color-ink); margin-bottom: 12px; line-height: 1.5;" }, [
           "You are initiating a transfer of administrative control to ",
@@ -1387,7 +1401,7 @@ export function init({ profile }) {
           el("span", {}, "This will begin a 24-hour cooling-off period. Once 24 hours pass, Platform Support can approve it and you will lose access.")
         ]),
         field("confirm-transfer-text", "Type 'CONFIRM' below to proceed", "", "text", true, null, "CONFIRM"),
-        el("div", { class: "settings-form-actions field--full", style: "justify-content: flex-end;" }, [
+        el("div", { class: "modal__footer" }, [
           el("button", { type: "submit", class: "btn btn--danger" }, [icon("warning"), "Initiate Transfer"])
         ])
       ]);
@@ -1575,8 +1589,9 @@ function buildSecurityPanel(profile) {
         el("button", { 
           class: "btn btn--outline btn--sm",
           onClick: async (e) => {
-            if (!confirm("Cancel this transfer?")) return;
-            const restore = busyButton(e.currentTarget, "Canceling…");
+            const button = e.currentTarget;
+            if (!await confirmAction({ title: "Cancel ownership transfer?", message: "Withdraw the pending ownership request for this school?", label: "Cancel transfer", cancelLabel: "Keep request", danger: true })) return;
+            const restore = busyButton(button, "Canceling…");
             try {
               const { cancelOwnershipTransfer } = await import("../js/services/settings.service.js");
               await cancelOwnershipTransfer(profile.uid, pt.invitationId);
@@ -1632,7 +1647,7 @@ function buildSecurityPanel(profile) {
 
   const resetAllBtn = devicesCard.querySelector("#btn-reset-devices");
   resetAllBtn.addEventListener("click", async () => {
-    if (!confirm("Revoke all trusted devices? You will need to re-verify on your next login.")) return;
+    if (!await confirmAction({ title: "Revoke all trusted devices?", message: "You will need to verify your device again at your next sign-in.", label: "Revoke all", danger: true })) return;
     const restore = busyButton(resetAllBtn, "Revoking…");
     try {
       await resetAllTrustedDevices(profile.uid);
@@ -1676,8 +1691,9 @@ function buildSecurityPanel(profile) {
               title: "Revoke device",
               "aria-label": `Revoke ${d.deviceName || "trusted device"}`,
               onClick: async (event) => {
-                if (!confirm(`Revoke device "${d.deviceName}"?`)) return;
-                const restore = busyButton(event.currentTarget, "Revoking…");
+                const button = event.currentTarget;
+                if (!await confirmAction({ title: "Revoke device?", message: `Stop trusting ${d.deviceName || "this device"}?`, label: "Revoke device", danger: true })) return;
+                const restore = busyButton(button, "Revoking…");
                 try {
                   await removeTrustedDevice(profile.uid, d.id);
                   toast("Device revoked.", "success");

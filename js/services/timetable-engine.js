@@ -1,8 +1,9 @@
 import {
   DAYS, MAX_TEACHER_DAILY_LESSONS, MAX_TEACHER_WEEKLY_LESSONS,
   areAdjacentTeachingPeriods, isBreakPeriod, isDoubleEligibleSubject, isMathematics, isMorningPeriod, morningEnd,
-  checkLessonPeriod, roomBookingKey, timeToMinutes, validateBellSchedule, validateTeacherLoads, weeklyTeachingCapacity,
+  checkLessonPeriod, periodsForGrade, periodsOverlap, roomBookingKey, timeToMinutes, validateBellSchedule, validateTeacherLoads,
 } from "./timetable-rules.js";
+import { stageForGrade, subjectAppliesToGrade, subjectsForGrade } from "./curriculum.js";
 
 const DEFAULT_WEEKLY = {
   ENG: 5, KIS: 4, KSL: 4, SCI: 5, AGR: 4, PTS: 4,
@@ -12,6 +13,9 @@ const UPPER_PRIMARY_WEEKLY = {
   ENG: 5, KIS: 4, KSL: 4, RE: 3, CRE: 3, IRE: 3, HRE: 3,
   SCT: 4, AGR: 4, SST: 3, CRA: 6, PPI: 1,
 };
+const LOWER_PRIMARY_WEEKLY = {
+  IND: 2, ENG: 5, KIS: 4, KSL: 4, MATH: 5, RE: 3, CRE: 3, IRE: 3, HRE: 3, ENV: 4, CREATIVE: 7, PPI: 1,
+};
 
 const AREA_CODES = new Map([
   ["english", "ENG"], ["integrated science", "SCI"], ["creative arts and sports", "CRA"],
@@ -19,38 +23,51 @@ const AREA_CODES = new Map([
   ["christian religious education", "CRE"], ["islamic religious education", "IRE"], ["hindu religious education", "HRE"],
   ["social studies", "SST"], ["pre technical studies", "PTS"], ["agriculture and nutrition", "AGR"],
   ["science and technology", "SCT"], ["creative arts", "CRA"],
+  ["indigenous language activities", "IND"], ["indigenous language", "IND"], ["indigenous languages", "IND"],
+  ["english language activities", "ENG"], ["kiswahili language activities", "KIS"], ["kenya sign language activities", "KSL"],
+  ["mathematical activities", "MATH"], ["environmental activities", "ENV"],
+  ["creative activities", "CREATIVE"],
+  ["religious activities", "RE"], ["religious education activities", "RE"],
+  ["pastoral religious instruction programme", "PPI"],
 ]);
 
-export function isUpperPrimary(grade) {
-  return /^(?:grade\s*)?[456]$/i.test(String(grade || "").trim());
+function timetableStage(grade) {
+  const label = String(grade || "").trim();
+  return stageForGrade(/^[1-9]$/.test(label) ? `Grade ${label}` : label);
 }
 
+const planDefaults = {
+  lowerPrimary: { weekly: LOWER_PRIMARY_WEEKLY, double: "CREATIVE" },
+  upperPrimary: { weekly: UPPER_PRIMARY_WEEKLY, double: "CRA" },
+  junior: { weekly: DEFAULT_WEEKLY, double: "SCI" },
+};
+
 export function defaultTimetablePlan(subjects, grade) {
-  const upperPrimary = isUpperPrimary(grade);
-  const weekly = upperPrimary ? UPPER_PRIMARY_WEEKLY : DEFAULT_WEEKLY;
+  const stage = timetableStage(grade);
+  const defaults = planDefaults[stage] || planDefaults.junior;
+  const eligible = new Set(subjectsForGrade(subjects, grade).map(({ code }) => code));
   const codes = subjects.map(({ code, name }) => {
     const key = code.trim().toUpperCase();
-    const area = (name || "").toLowerCase().replace(/&/g, "and").replace(/[-_]/g, " ").trim();
+    const area = (name || "").toLowerCase().replace(/&/g, "and").replace(/[-_/]/g, " ").replace(/\s+/g, " ").trim();
     return AREA_CODES.get(area) || key;
   });
   const alternatives = [["KIS", "KSL"], ["RE", "CRE", "IRE", "HRE"]]
-    .filter((group) => codes.filter((code) => group.includes(code)).length > 1).flat();
+    .filter((group) => codes.filter((key, index) => eligible.has(subjects[index].code) && group.includes(key)).length > 1).flat();
   return subjects.map(({ code, name }, index) => {
     const key = codes[index];
-    const count = isMathematics(code, name) ? 5 : (Object.hasOwn(weekly, key) ? weekly[key] : 0);
-    const double = upperPrimary ? key === "CRA" : key === "SCI";
-    return { code, count: alternatives.includes(key) ? 0 : count, double: double && isDoubleEligibleSubject(code, name), room: "" };
+    const count = eligible.has(code) && !alternatives.includes(key)
+      ? (isMathematics(code, name) ? 5 : defaults.weekly[key] || 0) : 0;
+    return { code, count, double: count >= 2 && key === defaults.double && isDoubleEligibleSubject(code, name), room: "" };
   });
 }
 
-export function suggestedTimetablePlans(subjects, cohorts) {
-  const primary = cohorts.filter(({ grade }) => isUpperPrimary(grade));
-  const allPrimary = primary.length === cohorts.length;
+export function suggestedTimetablePlans(subjects, cohorts, referenceGrade) {
+  const sharedGrade = referenceGrade || cohorts.find(({ grade }) => timetableStage(grade) === "junior")?.grade || cohorts[0]?.grade;
+  const sharedStage = timetableStage(sharedGrade);
   return {
-    plan: defaultTimetablePlan(subjects, allPrimary ? primary[0]?.grade : undefined),
-    cohortPlans: allPrimary ? [] : primary.map(({ grade, stream = "" }) => ({
-      grade, stream, plan: defaultTimetablePlan(subjects, grade),
-    })),
+    plan: defaultTimetablePlan(subjects, sharedGrade),
+    cohortPlans: cohorts.filter(({ grade }) => timetableStage(grade) !== sharedStage)
+      .map(({ grade, stream = "" }) => ({ grade, stream, plan: defaultTimetablePlan(subjects, grade) })),
   };
 }
 
@@ -71,20 +88,44 @@ function teacherCandidates(teachers, cohort, code) {
 }
 
 const cohortKey = ({ grade, stream }) => JSON.stringify([grade, stream || ""]);
+const doubleBlocksFor = ({ count, double }, dayCount) => double ? Math.max(1, count - dayCount) : 0;
 
-function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, fillStudy, useNamedRooms, morningPeriods }) {
-  const dailyCapacity = days.map((day) => weeklyTeachingCapacity(teaching, [day]));
+export function loadTimetablePlans(subjects, cohorts, { plan: savedPlan, cohortPlans = [], slots = [] } = {}) {
+  const savedOverrides = new Map(cohortPlans.map((item) => [cohortKey(item), item.plan]));
+  const scheduledGrades = new Set(slots.filter(({ isFree, isActivity }) => !isFree && !isActivity).map(({ grade }) => grade));
+  const scheduled = cohorts.filter(({ grade }) => scheduledGrades.has(grade));
+  const reference = scheduled.find((cohort) => !savedOverrides.has(cohortKey(cohort))) || scheduled[0];
+  const suggestions = suggestedTimetablePlans(subjects, cohorts, savedPlan ? reference?.grade : undefined);
+  const plan = mergeTimetablePlan(savedPlan, suggestions.plan);
+  const suggestionsByClass = new Map(suggestions.cohortPlans.map((item) => [cohortKey(item), item.plan]));
+  const scheduledStages = new Set(scheduled.map(({ grade }) => timetableStage(grade)));
+  const overrides = [];
+  for (const cohort of cohorts) {
+    const key = cohortKey(cohort);
+    const saved = savedOverrides.get(key);
+    const stage = timetableStage(cohort.grade);
+    const newStage = scheduledStages.size > 0 && !scheduledStages.has(stage) &&
+      subjects.some((subject) => subject.curriculumStages?.includes(stage));
+    const defaults = (!savedPlan || newStage) && suggestionsByClass.get(key);
+    if (saved || defaults) {
+      overrides.push({ ...cohort, plan: mergeTimetablePlan(saved, defaults || plan) });
+    }
+  }
+  return { plan, cohortPlans: overrides, suggestions };
+}
+
+function createAttempt({ cohorts, teaching, days, bells, overlaps, demands, lockedSlots, fillStudy, useNamedRooms }) {
   const classStates = new Map(cohorts.map((cohort) => [cohortKey(cohort), {
-    busy: new Map(), remaining: [...dailyCapacity], bySubject: new Map(), pendingDoubles: 0,
+    busy: new Map(), remaining: bells.get(cohort.grade).byDay.map(({ indices }) => indices.length),
+    bySubject: new Map(), pendingDoubles: 0,
   }]));
-  for (const { cohort, item } of demands) {
-    if (item.double) classStates.get(cohortKey(cohort)).pendingDoubles++;
+  for (const { cohort, doubleBlocks } of demands) {
+    classStates.get(cohortKey(cohort)).pendingDoubles += doubleBlocks;
   }
   const staff = new Map();
   const rooms = new Map();
   const slots = [];
   const unstaffedSingles = [];
-  const singlePeriods = teaching.map((_, index) => index);
   let filled = 0;
   let staffed = 0;
   let doubles = 0;
@@ -134,14 +175,14 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
 
   // Count disjoint free pairs in bell order. One single can consume at most
   // one such block, so only inspect individual cells when all blocks matter.
-  function protectedPairTimes(state) {
+  function protectedPairTimes(state, bell) {
     const protectedTimes = new Set();
     if (!state.pendingDoubles) return protectedTimes;
     function countPairs(day, exclude = -1) {
       const offset = day * teaching.length;
       let count = 0;
       let last = -1;
-      for (const [first, second] of pairs[day]) {
+      for (const [first, second] of bell.byDay[day].pairs) {
         if (first === last || first === exclude || second === exclude ||
             state.busy.has(offset + first) || state.busy.has(offset + second)) continue;
         count++;
@@ -153,17 +194,22 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
     if (counts.reduce((sum, n) => sum + n, 0) > state.pendingDoubles) return protectedTimes;
     counts.forEach((count, day) => {
       if (!count) return;
-      for (const index of singlePeriods) {
+      for (const index of bell.byDay[day].indices) {
         if (countPairs(day, index) < count) protectedTimes.add(day * teaching.length + index);
       }
     });
     return protectedTimes;
   }
 
+  function busyAt(bookings, day, period) {
+    return !!bookings && overlaps[period].some((other) => bookings.has(day * teaching.length + other));
+  }
+
   function place(demand, width, teacherOptions) {
     const { cohort, item } = demand;
     const classState = classStates.get(cohortKey(cohort));
-    const protectedTimes = width === 1 ? protectedPairTimes(classState) : null;
+    const bell = bells.get(cohort.grade);
+    const protectedTimes = width === 1 ? protectedPairTimes(classState, bell) : null;
     const subject = subjectState(classState, item.code);
     const roomKey = demand.room;
     const room = roomKey ? roomState(roomKey) : null;
@@ -174,14 +220,14 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
       for (let day = 0; day < days.length; day++) {
         if (subject.days.has(day)) continue;
         if (workload && workload.daily[day] + width > MAX_TEACHER_DAILY_LESSONS) continue;
-        const starts = width === 2 ? pairs[day].keys() : demand.math ? morningPeriods : singlePeriods;
+        const { indices, morning, pairs } = bell.byDay[day];
+        const starts = width === 2 ? pairs.keys() : demand.math ? morning : indices;
         for (const period of starts) {
-          if (teaching[period].weekday && teaching[period].weekday !== days[day]) continue;
           const time = day * teaching.length + period;
-          if (classState.busy.has(time) || room?.has(time) || workload?.busy.has(time)) continue;
-          const second = width === 2 ? pairs[day].get(period) : null;
+          if (classState.busy.has(time) || busyAt(room, day, period) || busyAt(workload?.busy, day, period)) continue;
+          const second = width === 2 ? pairs.get(period) : null;
           const secondTime = day * teaching.length + second;
-          if (width === 2 && (classState.busy.has(secondTime) || room?.has(secondTime) || workload?.busy.has(secondTime))) continue;
+          if (width === 2 && (classState.busy.has(secondTime) || busyAt(room, day, second) || busyAt(workload?.busy, day, second))) continue;
           const uses = (subject.periods.get(period) || 0) + (subject.periods.get(second) || 0);
           const score = Math.random() * 3 - uses * 8 + classState.remaining[day] * 1.2 -
             (workload?.daily[day] || 0) * 1.5 - (workload?.total || 0) * 0.15;
@@ -216,9 +262,9 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
   const ordered = demands.map((demand) => ({ ...demand, score: demand.priority + Math.random() * 14 }))
     .sort((a, b) => b.score - a.score);
   for (const demand of ordered) {
-    const { item, candidates } = demand;
+    const { item, candidates, doubleBlocks } = demand;
     let singles = item.count;
-    if (item.double) {
+    for (let i = 0; i < doubleBlocks; i++) {
       if (place(demand, 2, candidates) || place(demand, 2, [null])) singles -= 2;
       classStates.get(cohortKey(demand.cohort)).pendingDoubles--;
     }
@@ -240,17 +286,17 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
     const state = classStates.get(cohortKey(slot));
     const from = indexById.get(slot.periodId);
     const offset = day * teaching.length;
+    const { indices, morning } = bells.get(slot.grade).byDay[day];
     for (const teacher of demand.candidates) {
       const staff = teacherState(teacher.id);
       if (staff.total >= MAX_TEACHER_WEEKLY_LESSONS || staff.daily[day] >= MAX_TEACHER_DAILY_LESSONS) continue;
-      const to = (demand.math ? morningPeriods : singlePeriods).find((index) => {
-        if (teaching[index].weekday && teaching[index].weekday !== days[day]) return false;
-        if (staff.busy.has(offset + index)) return false;
+      const to = (demand.math ? morning : indices).find((index) => {
+        if (busyAt(staff.busy, day, index)) return false;
         const other = state.busy.get(offset + index);
         if (!other || other === slot) return true;
         if (locked.has(other) || other.isDouble || (useNamedRooms && roomBookingKey(other.room))) return false;
-        if (isMathematics(other.subjectCode, other.subjectName) && !morningPeriods.includes(from)) return false;
-        return !other.teacherId || !teacherState(other.teacherId).busy.has(offset + from);
+        if (isMathematics(other.subjectCode, other.subjectName) && !morning.includes(from)) return false;
+        return !other.teacherId || !busyAt(teacherState(other.teacherId).busy, day, from);
       });
       if (to === undefined) continue;
       const other = state.busy.get(offset + to);
@@ -292,14 +338,14 @@ function createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, f
     for (const cohort of cohorts) {
       const state = classStates.get(cohortKey(cohort));
       for (const [dayIndex, day] of days.entries()) {
-        teaching.forEach((period, index) => {
-          if (period.weekday && period.weekday !== day) return;
-          if (state.busy.has(dayIndex * teaching.length + index)) return;
+        for (const index of bells.get(cohort.grade).byDay[dayIndex].indices) {
+          const period = teaching[index];
+          if (state.busy.has(dayIndex * teaching.length + index)) continue;
           slots.push({
             ...cohort, day, periodId: period.id, subjectCode: "STUDY",
             subjectName: "Private Study", teacherId: "", teacherName: "", room: "",
           });
-        });
+        }
       }
     }
   }
@@ -323,9 +369,39 @@ export function createTimetableDraft({
     .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
   if (!teaching.length) throw new Error("Add at least one teaching period in Period Configuration.");
   validateBellSchedule(periods);
-  const capacity = weeklyTeachingCapacity(teaching, days);
-  const cutoff = morningEnd(periods);
-  const morningPeriods = teaching.flatMap((p, i) => isMorningPeriod(p, cutoff) ? [i] : []);
+  const indexById = new Map(teaching.map(({ id }, index) => [id, index]));
+  const bells = new Map();
+  for (const grade of new Set(cohorts.map(({ grade }) => grade))) {
+    const bell = periodsForGrade(periods, grade);
+    const ids = new Set(bell.map(({ id }) => id).filter((id) => indexById.has(id)));
+    const cutoff = morningEnd(bell);
+    const byDay = days.map((day) => {
+      const indices = teaching.flatMap((p, i) => ids.has(p.id) && (!p.weekday || p.weekday === day) ? [i] : []);
+      const pairs = new Map(indices.flatMap((i, pos) => {
+        const next = indices[pos + 1];
+        return areAdjacentTeachingPeriods(teaching[i], teaching[next]) ? [[i, next]] : [];
+      }));
+      return { indices, pairs, morning: indices.filter((i) => isMorningPeriod(teaching[i], cutoff)) };
+    });
+    const capacity = byDay.reduce((sum, { indices }) => sum + indices.length, 0);
+    if (!capacity) throw new Error(`Add a teaching period for ${grade} in Period Configuration.`);
+    bells.set(grade, { ids, cutoff, byDay, capacity, canDouble: byDay.some(({ pairs }) => pairs.size) });
+  }
+  const overlapIndices = teaching.map((period) =>
+    teaching.flatMap((other, index) => periodsOverlap(period, other) ? [index] : []));
+  const activeIds = new Set([...bells.values()].flatMap(({ ids }) => [...ids]));
+  const byEndTime = teaching.filter(({ id }) => activeIds.has(id))
+    .sort((a, b) => timeToMinutes(a.endTime) - timeToMinutes(b.endTime));
+  // Count how often a single room can be booked across the combined bells.
+  let roomCapacity = 0;
+  for (const day of days) {
+    let end = 0;
+    for (const period of byEndTime) {
+      if ((period.weekday && period.weekday !== day) || timeToMinutes(period.startTime) < end) continue;
+      end = timeToMinutes(period.endTime);
+      roomCapacity++;
+    }
+  }
   let lessonPlan = plan;
   if (!lessonPlan) {
     const suggested = suggestedTimetablePlans(subjects, cohorts);
@@ -333,16 +409,8 @@ export function createTimetableDraft({
     cohortPlans = [...cohortPlans, ...suggested.cohortPlans.filter((item) => !configured.has(cohortKey(item)))];
     lessonPlan = suggested.plan;
   }
-  const pairs = days.map((day) => {
-    const indices = teaching.flatMap((p, i) => !p.weekday || p.weekday === day ? [i] : []);
-    return new Map(indices.flatMap((i, pos) => {
-      const next = indices[pos + 1];
-      return areAdjacentTeachingPeriods(teaching[i], teaching[next]) ? [[i, next]] : [];
-    }));
-  });
-  const canDouble = pairs.some((dayPairs) => dayPairs.size);
   const byCode = new Map(subjects.map((subject) => [subject.code, subject]));
-  function normalizePlan(entries, explicit) {
+  function normalizePlan(entries) {
     if (new Set(entries.map(({ code }) => code)).size !== entries.length) {
       throw new Error("Enter each subject once in the weekly lesson plan.");
     }
@@ -351,40 +419,45 @@ export function createTimetableDraft({
       const count = typeof rule.count === "number" || (typeof rule.count === "string" && rule.count.trim())
         ? Number(rule.count) : NaN;
       const double = rule.double === true && count >= 2;
-      if (!subject || !Number.isInteger(count) || count < 0 || count > days.length + Number(double)) {
+      if (!subject || !Number.isInteger(count) || count < 0 || count > days.length * (double ? 2 : 1)) {
         throw new Error(`Check the weekly lesson count for ${subject?.name || rule.code}.`);
       }
       if (double && (!isDoubleEligibleSubject(rule.code, subject.name) || isMathematics(rule.code, subject.name))) {
         throw new Error(`${subject.name} is set up for single periods only.`);
       }
-      if (double && !canDouble && (explicit || count > days.length)) {
-        throw new Error(`${subject.name} needs two consecutive teaching periods with no gap or break.`);
-      }
-      return { code: rule.code, count, double: double && canDouble, room: String(rule.room || "").trim() };
+      return { code: rule.code, count, double, room: String(rule.room || "").trim() };
     });
   }
-  const rules = normalizePlan(lessonPlan, !!plan);
+  const rules = normalizePlan(lessonPlan);
   const allowedCohorts = new Set(cohorts.map(cohortKey));
   if (allowedCohorts.size !== cohorts.length) throw new Error("Each class or stream must appear once.");
+  const applies = (item, grade) => !byCode.has(item.code) || subjectAppliesToGrade(byCode.get(item.code), grade);
   const overrides = cohortPlans.filter((item) => allowedCohorts.has(cohortKey(item)))
-    .map(({ grade, stream = "", plan: entries }) => ({ grade, stream, plan: normalizePlan(entries, true) }));
+    .map(({ grade, stream = "", plan: entries }) => ({
+      grade, stream, plan: normalizePlan(entries.filter((item) => applies(item, grade))),
+    }));
   const rulesByCohort = new Map(overrides.map((item) => [cohortKey(item), item.plan]));
   const periodById = new Map(teaching.map((p) => [p.id, p]));
   if (periodById.size !== teaching.length || teaching.some((p) => !p.id)) {
     throw new Error("Each teaching period needs its own identifier.");
   }
   lockedSlots = lockedSlots.filter((slot) =>
-    allowedCohorts.has(cohortKey(slot)) && days.includes(slot.day) && periodById.has(slot.periodId));
-  const booked = new Set();
+    allowedCohorts.has(cohortKey(slot)) && days.includes(slot.day) && bells.get(slot.grade).ids.has(slot.periodId));
+  const booked = new Map();
   validateTeacherLoads(lockedSlots);
   for (const slot of lockedSlots) {
-    checkLessonPeriod(slot, periodById.get(slot.periodId), cutoff);
+    checkLessonPeriod(slot, periodById.get(slot.periodId), bells.get(slot.grade).cutoff);
     const room = useNamedRooms && roomBookingKey(slot.room);
     for (const [resource, id] of [["class", cohortKey(slot)], ["teacher", slot.teacherId], ["room", room]]) {
       if (!id) continue;
-      const key = JSON.stringify([resource, id, slot.day, slot.periodId]);
-      if (booked.has(key)) throw new Error(`Two reserved periods book the same ${resource} on ${slot.day}.`);
-      booked.add(key);
+      const key = JSON.stringify([resource, id, slot.day]);
+      const index = indexById.get(slot.periodId);
+      const prior = booked.get(key) || new Set();
+      if (overlapIndices[index].some((other) => prior.has(other))) {
+        throw new Error(`Two reserved periods book the same ${resource} on ${slot.day}.`);
+      }
+      prior.add(index);
+      booked.set(key, prior);
     }
   }
   const demands = [];
@@ -392,26 +465,34 @@ export function createTimetableDraft({
   const roomPressure = new Map();
   for (const cohort of cohorts) {
     const key = cohortKey(cohort);
+    const { capacity, canDouble } = bells.get(cohort.grade);
     const reservations = lockedSlots.filter((slot) => cohortKey(slot) === key);
     const reserved = reservations.length;
     const available = Math.max(0, capacity - reserved);
     const savedPpi = reservations.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length;
-    const effectiveRules = (rulesByCohort.get(key) || rules).map((item) => item.code === "PPI" && savedPpi
-      ? { ...item, count: Math.max(0, item.count - savedPpi) } : item);
+    const effectiveRules = (rulesByCohort.get(key) || rules).filter((item) => applies(item, cohort.grade))
+      .map((item) => item.code === "PPI" && savedPpi
+        ? { ...item, count: Math.max(0, item.count - savedPpi) } : item);
     const expected = effectiveRules.reduce((sum, item) => sum + item.count, 0);
     if (expected > available) {
       const label = [cohort.grade, cohort.stream].filter(Boolean).join(" ");
       throw new Error(`${label} has ${expected} lessons planned for ${available} available periods. Check the subject counts against your school’s weekly plan.`);
     }
     for (const item of effectiveRules.filter(({ count }) => count)) {
+      const name = byCode.get(item.code).name || item.code;
+      if (item.double && !canDouble && (plan || rulesByCohort.has(key) || item.count > days.length)) {
+        throw new Error(`${name} needs two consecutive teaching periods with no gap or break in ${cohort.grade}.`);
+      }
       const candidates = teacherCandidates(teachers, cohort, item.code);
       const room = useNamedRooms ? roomBookingKey(item.room) : "";
       for (const { id } of candidates) {
         teacherPressure.set(id, (teacherPressure.get(id) || 0) + item.count / candidates.length);
       }
       if (room) roomPressure.set(room, (roomPressure.get(room) || 0) + item.count);
-      const name = byCode.get(item.code).name || item.code;
-      demands.push({ cohort, item, candidates, room, name, math: isMathematics(item.code, name) });
+      demands.push({
+        cohort, item, candidates, room, name, math: isMathematics(item.code, name),
+        doubleBlocks: doubleBlocksFor({ ...item, double: canDouble && item.double && item.count >= 2 }, days.length),
+      });
     }
   }
   for (const demand of demands) {
@@ -423,9 +504,9 @@ export function createTimetableDraft({
 
   const target = demands.reduce((sum, { item }) => sum + item.count, 0);
   let best = null;
-  const requestedDoubles = demands.filter(({ item }) => item.double).length;
+  const requestedDoubles = demands.reduce((sum, { doubleBlocks }) => sum + doubleBlocks, 0);
   for (let i = 0; i < attempts; i++) {
-    const draft = createAttempt({ cohorts, teaching, days, pairs, demands, lockedSlots, fillStudy, useNamedRooms, morningPeriods });
+    const draft = createAttempt({ cohorts, teaching, days, bells, overlaps: overlapIndices, demands, lockedSlots, fillStudy, useNamedRooms });
     const improvement = best && (draft.filled - best.filled || draft.doubles - best.doubles ||
       draft.staffed - best.staffed || best.repeats - draft.repeats);
     if (!best || improvement > 0) best = draft;
@@ -438,13 +519,13 @@ export function createTimetableDraft({
     if (!actual.has(key)) actual.set(key, []);
     if (!slot.isFree && !slot.isActivity) actual.get(key).push(slot);
   }
-  const issues = demands.flatMap(({ cohort, item, candidates, name, room, math }) => {
+  const issues = demands.flatMap(({ cohort, item, candidates, name, room, math, doubleBlocks }) => {
     const lessons = actual.get(JSON.stringify([cohortKey(cohort), item.code])) || [];
     const unscheduled = Math.max(0, item.count - lessons.length);
     const unassigned = lessons.filter((slot) => !slot.teacherId).length;
-    const missingDouble = item.double && !lessons.some((slot) => slot.isDouble);
+    const missingDouble = lessons.filter((slot) => slot.isDouble).length < doubleBlocks * 2;
     if (!unscheduled && !unassigned && !missingDouble) return [];
-    const roomOverCapacity = room && roomPressure.get(room) > capacity ? item.room : "";
+    const roomOverCapacity = room && roomPressure.get(room) > roomCapacity ? item.room : "";
     return [{ ...cohort, subject: name, unscheduled, unassigned, morningOnly: math, missingDouble, roomOverCapacity, hasTeacher: candidates.length > 0 }];
   });
   const keptFreePeriods = lockedSlots.filter((slot) => slot.isFree).length;

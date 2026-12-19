@@ -10,6 +10,8 @@ export function toast(message, type = "info", ms = 4000) {
   }
   const el = document.createElement("div");
   el.className = `toast${type !== "info" ? ` toast--${type}` : ""}`;
+  el.setAttribute("role", type === "error" ? "alert" : "status");
+  el.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
   el.textContent = message;
   root.appendChild(el);
 
@@ -399,25 +401,25 @@ export function attachSearchClear(input, options = {}) {
 // createPasswordField: Reusable password input with show/hide eye toggle
 // --------------------------------------------------------------------------
 export function createPasswordField({
-  id = "password",
-  name,
-  label = "Password",
-  placeholder = "Enter password",
-  required = false,
-  value = "",
-  autocomplete = "current-password",
-  initialVisible = false,
-  helpText = "",
-} = {}) {
-  const input = el("input", {
-    id,
-    ...(name ? { name } : {}),
-    type: initialVisible ? "text" : "password",
-    placeholder,
-    ...(required ? { required: "true" } : {}),
-    ...(autocomplete ? { autocomplete } : {}),
-    value,
-  });
+    id = "password",
+    name,
+    label = "Password",
+    placeholder = "Enter password",
+    required = false,
+    value = "",
+    autocomplete = "current-password",
+    initialVisible = false,
+    helpText = "",
+  } = {}) {
+    const input = el("input", {
+      id,
+      ...(name ? { name } : {}),
+      type: initialVisible ? "text" : "password",
+      placeholder,
+      ...(required ? { required: "true" } : {}),
+      ...(autocomplete ? { autocomplete } : {}),
+      value,
+    });
 
   const toggle = el(
     "button",

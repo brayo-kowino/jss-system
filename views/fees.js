@@ -8,14 +8,12 @@ import {
   saveFeeStructure,
   deleteFeeStructure,
   recordPayment,
-  listPaymentsForClassPeriod,
-  getFeeSummary,
-  syncStudentFeeStatus,
+  getClassLedger,
   backfillAllFeeStatuses,
   formatKES,
 } from "../js/services/fee.service.js";
 import { downloadElementAsPdf, downloadPdfsAsZip, prewarmPdfLibs } from "../js/services/pdf.util.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { datePickerInput } from "../js/components/datepicker.js";
 import { el, icon, toast, formatDate, skeleton, busyButton, attachSearchClear, attachCurrencyInput, makeCopyable, renderEmptyState } from "../js/utils.js";
 import { trackForm } from "../js/services/unsaved-changes.service.js";
@@ -80,7 +78,7 @@ export async function render({ profile, params = {} }) {
     onClick: () => {
       if (!balancesPanel.classList.contains("hidden")) return;
       selectFeesTab(false);
-      if (!balancesMount.hasChildNodes()) loadBalances(profile, balancesMount, paymentsMount, receiptMount, { sync: false });
+      loadBalances(profile, balancesMount, paymentsMount, receiptMount);
     },
   }, [icon("account_balance_wallet", "text-xs"), "Balances & Payments"]);
   const structuresTab = el("button", {
@@ -118,7 +116,7 @@ export async function render({ profile, params = {} }) {
       if (wrap.isConnected) openStructureModal(profile, null, structuresCard);
     }, 150);
   } else if (!startsInStructures) {
-    loadBalances(profile, balancesMount, paymentsMount, receiptMount, { sync: false }).then((loaded) => {
+    loadBalances(profile, balancesMount, paymentsMount, receiptMount).then((loaded) => {
       const targetStudentId = params.studentId || params.id || params.admNo;
       if (loaded && wrap.isConnected && !balancesPanel.classList.contains("hidden") && targetStudentId) {
         const found = balanceRows.find((r) =>
@@ -297,7 +295,7 @@ function openStructureModal(profile, existing, structuresContainer) {
 }
 
 async function handleDeleteStructure(profile, structure, container) {
-  if (!confirm(`Delete the ${structure.grade} · ${structure.term} ${structure.academicYear} fee structure?`)) return;
+  if (!await confirmAction({ title: "Delete fee structure?", message: `Delete the ${structure.grade} · ${structure.term} ${structure.academicYear} fee structure?`, label: "Delete structure", danger: true })) return;
   try {
     await deleteFeeStructure(profile.uid, structure.id);
     structures = await listFeeStructures();
@@ -375,7 +373,7 @@ function renderPicker(container, profile, balancesMount, paymentsMount, receiptM
 
   function updateSelection() {
     selection = { grade: gradeSelect.value, stream: streamSelect.value, academicYear: yearInput.value.trim(), term: termSelect.value };
-    loadBalances(profile, balancesMount, paymentsMount, receiptMount, { sync: false });
+    loadBalances(profile, balancesMount, paymentsMount, receiptMount);
   }
   gradeSelect.addEventListener("change", () => {
     selection.grade = gradeSelect.value;
@@ -410,14 +408,15 @@ function renderPicker(container, profile, balancesMount, paymentsMount, receiptM
     el("button", {
       type: "button",
       class: "btn btn--primary btn--sm",
-      onClick: () => loadBalances(profile, balancesMount, paymentsMount, receiptMount),
+      onClick: () => loadBalances(profile, balancesMount, paymentsMount, receiptMount, { refresh: true }),
     }, [icon("search"), "Load Balances & Records"]),
   ]);
   container.append(actions);
 }
 
-async function loadBalances(profile, balancesMount, paymentsMount, receiptMount, { sync = true } = {}) {
+async function loadBalances(profile, balancesMount, paymentsMount, receiptMount, { refresh = false, paymentId } = {}) {
   const request = ++feeRequest;
+  let payments;
   const { grade, stream, academicYear, term } = selection;
   const hasStreams = streamOptions(grade).length > 0;
   paymentsMount.replaceChildren();
@@ -436,20 +435,14 @@ async function loadBalances(profile, balancesMount, paymentsMount, receiptMount,
     skeleton("", "30%"), skeleton("", "95%"), skeleton("", "95%"), skeleton("", "95%"), skeleton("", "80%"),
   ]));
   try {
-    const students = (await listStudents()).filter((s) => s.grade === grade && (s.stream || "") === stream && s.status === "active")
+    const students = (await listStudents(refresh)).filter((s) => s.grade === grade && (s.stream || "") === stream && s.status === "active")
       .sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
 
     if (request !== feeRequest) return false;
-    const rows = (
-      await Promise.all(
-        students.map(async (student) => ({
-          student,
-          ...(await getFeeSummary({ studentId: student.id, grade, academicYear, term })),
-        }))
-      )
-    );
+    const ledger = await getClassLedger(students, { grade, stream, academicYear, term }, { refresh });
     if (request !== feeRequest) return false;
-    balanceRows = rows;
+    balanceRows = ledger.rows;
+    payments = ledger.payments;
   } catch (err) {
     if (request !== feeRequest) return false;
     balancesMount.innerHTML = "";
@@ -463,18 +456,11 @@ async function loadBalances(profile, balancesMount, paymentsMount, receiptMount,
     return false;
   }
 
-  // Background fire-and-forget sync
-  if (sync) Promise.all(
-    balanceRows.map(({ student, expected, paid, balance }) =>
-      syncStudentFeeStatus({ studentId: student.id, grade, academicYear, term, summary: { expected, paid, balance } }).catch(() => {})
-    )
-  );
-
   renderBalances(balancesMount, profile, paymentsMount, receiptMount);
-  try {
-    await renderPaymentsHistory(paymentsMount, profile, receiptMount, request);
-  } catch {
-    if (request === feeRequest) paymentsMount.replaceChildren(workspaceResults("Payment History", "Could not load payment history for this class."));
+  renderPaymentsHistory(paymentsMount, profile, receiptMount, payments);
+  if (paymentId) {
+    const payment = payments.find(row => row.id === paymentId);
+    if (payment) renderReceipt(receiptMount, payment);
   }
   return request === feeRequest;
 }
@@ -807,7 +793,7 @@ function openPaymentModal(profile, rowData, balancesContainer, paymentsMount, re
         el("span", { class: "text-muted text-xs", style: "display:block;" }, "Outstanding Balance"),
         el("span", {
           class: `badge badge--${(balance || 0) > 0 ? "danger" : "success"}`,
-          style: "font-weight:700; font-family:var(--font-mono, monospace);",
+          style: "font-weight:700; font-size:var(--fs-md); font-variant-numeric:tabular-nums;",
         }, formatKES(balance)),
       ]),
       el("button", {
@@ -881,7 +867,7 @@ function openPaymentModal(profile, rowData, balancesContainer, paymentsMount, re
   );
 
   const paymentModalTitle = `Record Payment: ${student.fullName}`;
-  const close = openModal(paymentModalTitle, body);
+  const close = openModal({ title: "Record payment", body, symbol: "payments", extraClass: "modal--columns" });
   trackForm(body, { name: paymentModalTitle });
 
   body.addEventListener("submit", async (e) => {
@@ -911,9 +897,7 @@ function openPaymentModal(profile, rowData, balancesContainer, paymentsMount, re
     close();
 
     try {
-      await loadBalances(profile, balancesContainer, paymentsMount, receiptMount);
-      const payment = (await listPaymentsForClassPeriod(grade, stream, academicYear, term)).find((p) => p.id === paymentId);
-      if (payment) renderReceipt(receiptMount, payment);
+      await loadBalances(profile, balancesContainer, paymentsMount, receiptMount, { paymentId });
     } catch (refreshErr) {
       console.warn("Post-payment view refresh skipped:", refreshErr);
     }
@@ -942,12 +926,10 @@ function renderPaymentMethodBadge(method) {
 
 // -------------------------------------------------------- Payment History --
 
-async function renderPaymentsHistory(container, profile, receiptMount, request) {
+function renderPaymentsHistory(container, profile, receiptMount, payments) {
   container.innerHTML = "";
   if (!canReadReceipts(profile.role)) return;
   const { grade, stream, academicYear, term } = selection;
-  const payments = await listPaymentsForClassPeriod(grade, stream, academicYear, term);
-  if (request !== feeRequest) return;
   if (!payments.length) return;
 
   const card = el("div", { class: "card" });

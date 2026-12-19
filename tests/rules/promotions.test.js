@@ -7,7 +7,7 @@ const session = vi.hoisted(() => ({ db: null }));
 vi.mock("../../js/firebase-config.js", () => ({ get db() { return session.db; } }));
 vi.mock("../../js/services/auth.service.js", () => ({
   getCurrentSchoolId: () => "school-a",
-  getCurrentProfile: () => ({ uid: "admin-a", role: "admin" }),
+  getCurrentProfile: () => ({ schoolId: "school-a", uid: "admin-a", role: "admin" }),
 }));
 vi.mock("../../js/services/settings.service.js", () => ({
   DEFAULT_SETTINGS: { currentAcademicYear: "2026", currentTerm: "Term 1", terms: ["Term 1", "Term 2", "Term 3"] },

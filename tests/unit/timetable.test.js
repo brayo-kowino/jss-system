@@ -4,6 +4,7 @@ import {
   buildCollisionFreeSchedule,
   createTimetableDraft,
   defaultTimetablePlan,
+  loadTimetablePlans,
   DAYS,
   DEFAULT_PERIODS,
   generateSecureShareToken,
@@ -18,14 +19,54 @@ import {
   MAX_TEACHER_WEEKLY_LESSONS,
   MAX_TEACHER_DAILY_LESSONS,
 } from "../../js/services/timetable.service.js";
-import { buildTimetableGrid } from "../../js/services/timetable-layout.js";
+import { buildTimetableGrid, sharedTimetableDisplay } from "../../js/services/timetable-layout.js";
 import { renderTimetablePdf } from "../../js/services/timetable-pdf.js";
 import { FREE_PERIOD } from "../../js/services/timetable-rules.js";
+import { starterLearningAreas, subjectAppliesToGrade } from "../../js/services/curriculum.js";
 
 describe("Timetable Conflict Detection & Scheduling Engine", () => {
   const coreCodes = ["ENG", "MATH", "SCI", "CRA", "KIS", "CRE", "SST", "PTS", "AGR"];
   const asSubjects = (codes) => codes.map((code) => ({ code, name: code }));
   const standardBell = DEFAULT_PERIODS.map((period, index) => ({ ...period, id: `p${index}` }));
+
+  it("uses each grade's bell while avoiding overlapping rooms and teachers across bells", () => {
+    const cohorts = [{ grade: "Grade 2" }, { grade: "Grade 7" }];
+    const periods = [
+      { id: "lower", curriculumStage: "lowerPrimary", startTime: "08:00", endTime: "08:30" },
+      { id: "junior-overlap", curriculumStage: "junior", startTime: "07:45", endTime: "08:25" },
+      { id: "junior-next", curriculumStage: "junior", startTime: "08:30", endTime: "09:10" },
+    ];
+    const subjects = [
+      { code: "MATH-ACT", name: "Mathematical Activities", curriculumStages: ["lowerPrimary"] },
+      { code: "ENG", name: "English", curriculumStages: ["junior"] },
+    ];
+    const teachers = [{ id: "teacher", fullName: "M. Maina", teachingAssignments: [
+      { grade: "Grade 2", subjectCode: "MATH-ACT" }, { grade: "Grade 7", subjectCode: "ENG" },
+    ] }];
+    const draft = createTimetableDraft({ cohorts, periods, instructionalPeriods: periods, days: ["Monday"], subjects, teachers,
+      plan: subjects.map(({ code }) => ({ code, count: 1, room: "Room A" })), attempts: 1 });
+    expect(draft).toMatchObject({ scheduled: 2, staffed: 2, issues: [] });
+    expect(draft.slots.map(({ periodId }) => periodId)).toEqual(["lower", "junior-next"]);
+    expect(detectTimetableConflicts(draft.slots, { periods })).toEqual([]);
+    const overlapping = [draft.slots[0], { ...draft.slots[1], periodId: "junior-overlap" }];
+    expect(detectTimetableConflicts(overlapping, { periods }).map(({ type }) => type)).toEqual(["teacher", "room"]);
+  });
+
+  it("shows stage-specific breaks and unavailable periods in a shared master timetable", () => {
+    const cohorts = [{ grade: "Grade 5" }, { grade: "Grade 7" }];
+    const periods = [
+      { id: "upper-break", name: "Short Break", curriculumStage: "upperPrimary", startTime: "09:00", endTime: "09:20", isBreak: true },
+      { id: "junior-lesson", name: "Period 3", curriculumStage: "junior", startTime: "09:00", endTime: "09:40" },
+    ];
+    const slot = { grade: "Grade 7", day: "Monday", periodId: "junior-lesson", subjectName: "English" };
+    const { grid } = sharedTimetableDisplay({ type: "master", cohorts, periods, slots: [slot] });
+    expect(grid.groups[0].rows[0].cells).toMatchObject([
+      { empty: "Short Break · Upper Primary", unavailable: true }, { empty: "—", unavailable: true },
+    ]);
+    expect(grid.groups[0].rows[1].cells).toMatchObject([
+      { empty: "—", unavailable: true }, { title: "English" },
+    ]);
+  });
 
   it("keeps the only practical pair open when Maths can use another morning period", () => {
     const periods = [
@@ -83,6 +124,54 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
     });
     expect(counts(["KSL", "HRE", "PPI", "DRAMA"])).toEqual({ KSL: 4, HRE: 4, PPI: 1, DRAMA: 0 });
     expect(counts(["KSL", "KIS", "CRE", "IRE"])).toEqual({ KSL: 0, KIS: 0, CRE: 0, IRE: 0 });
+  });
+
+  it("generates a mixed-school timetable using the learning areas and counts for each grade", () => {
+    const subjects = starterLearningAreas("both");
+    const cohorts = ["Grade 2", "Grade 5", "Grade 7"].map((grade) => ({ grade }));
+    const draft = createTimetableDraft({ cohorts, subjects, instructionalPeriods: standardBell, attempts: 2 });
+    expect(draft.scheduled).toBe(draft.target);
+    expect(draft.issues.every((issue) => !issue.unscheduled && !issue.missingDouble)).toBe(true);
+    const byCode = new Map(subjects.map((subject) => [subject.code, subject]));
+    expect(draft.slots.every((slot) => subjectAppliesToGrade(byCode.get(slot.subjectCode), slot.grade))).toBe(true);
+
+    const creative = draft.slots.filter(({ grade, subjectCode }) => grade === "Grade 2" && subjectCode === "CREATIVE-ACT");
+    expect(creative).toHaveLength(7);
+    expect(creative.filter(({ isDouble }) => isDouble)).toHaveLength(4);
+    expect(new Set(creative.map(({ day }) => day)).size).toBe(5);
+    expect(draft.slots.filter(({ grade, subjectCode }) => grade === "Grade 5" && subjectCode === "SCI-TECH")).toHaveLength(4);
+    expect(draft.slots.filter(({ grade, subjectCode }) => grade === "Grade 7" && subjectCode === "SCI")).toHaveLength(5);
+  });
+
+  it("omits ineligible subjects from shared plans and saved class overrides", () => {
+    const junior = { grade: "Grade 7" };
+    const primary = { grade: "Grade 5" };
+    const subjects = [
+      { code: "SCI", name: "Integrated Science", curriculumStages: ["junior"] },
+      { code: "SCI-TECH", name: "Science and Technology", curriculumStages: ["upperPrimary"] },
+    ];
+    const plan = subjects.map(({ code }) => ({ code, count: 1 }));
+    const draft = createTimetableDraft({ cohorts: [junior, primary], subjects, plan,
+      cohortPlans: [{ ...primary, plan }], instructionalPeriods: standardBell, attempts: 1 });
+    expect(draft.slots.map(({ grade, subjectCode }) => [grade, subjectCode]).sort())
+      .toEqual([["Grade 5", "SCI-TECH"], ["Grade 7", "SCI"]]);
+  });
+
+  it("suggests a newly added stage while keeping the saved shared plan for existing grades", () => {
+    const subjects = starterLearningAreas("both");
+    const existing = { grade: "Grade 7", stream: "Blue" };
+    const newClass = { grade: "Grade 5", stream: "Green" };
+    const pastPlan = [{ code: "ENG", count: 3, room: "Room 4", double: false }];
+    const plans = loadTimetablePlans(subjects, [newClass, existing], {
+      plan: pastPlan, slots: [{ ...existing, subjectCode: "ENG" }],
+    });
+    expect(plans.plan.find(({ code }) => code === "ENG")).toEqual(pastPlan[0]);
+    expect(plans.cohortPlans).toHaveLength(1);
+    expect(plans.cohortPlans[0]).toMatchObject(newClass);
+    expect(plans.cohortPlans[0].plan).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "SCI-TECH", count: 4 }),
+      expect.objectContaining({ code: "SCI", count: 0 }),
+    ]));
   });
 
   it("fits 40 classroom lessons and one reserved Friday PPI in each stream", () => {

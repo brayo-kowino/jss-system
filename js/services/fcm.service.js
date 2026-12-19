@@ -5,7 +5,7 @@
 // saving it to Firestore, and calling the edge function to broadcast pushes.
 
 import { getMessaging, getToken, deleteToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-import { doc, setDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { doc, setDoc, deleteDoc, serverTimestamp } from "./firestore.js";
 import { firebaseApp, db, auth } from "../firebase-config.js";
 
 const VAPID_KEY = "BGjdTQLc6c47J66FeUC81aDh7QwIlil5oeUkmU_4KLboZxXIps971eAT8a1gDdqY942KdMwERbDuQCjpiJAQG34";

@@ -4,7 +4,7 @@
    ========================================================================== */
 :root {
   /* Color */
-  --color-primary-900: #0B2545;
+  --color-primary-900: #073063;
   --color-primary-700: #14538A;
   --color-primary-600: #1E6FB5;
   --color-primary-100: #E4EDF7;
@@ -23,12 +23,13 @@
 
   --color-primary-800: #0E3A62;
   --color-sidebar-bg: var(--color-primary-900);
+  --color-sidebar-ink: #FAF6F0;
   --hero-gradient: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
 
   /* Typography */
-  --font-display: 'Georgia', 'Times New Roman', Times, serif;
-  --font-body: 'Arial', 'Helvetica Neue', Helvetica, sans-serif;
-  --font-mono: 'Courier New', Courier, monospace;
+  --font-display: 'Manrope', 'Arial', sans-serif;
+  --font-body: 'Manrope', 'Arial', sans-serif;
+  --font-mono: 'Consolas', 'Courier New', monospace;
 
   --fs-xs: 0.75rem;
   --fs-sm: 0.875rem;
@@ -50,8 +51,8 @@
 
   /* Shape */
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-seal: 50%;
 
   /* Elevation */
@@ -60,7 +61,7 @@
   --shadow-lg: 0 12px 32px rgba(11, 37, 69, 0.16);
 
   /* Layout */
-  --sidebar-w: 260px;
+  --sidebar-w: 240px;
   --sidebar-w-collapsed: 76px;
   --topbar-h: 64px;
   --transition: 160ms ease;

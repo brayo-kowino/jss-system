@@ -6,6 +6,16 @@ import { applyThemeVariables } from "./theme-engine.js";
 
 const STORAGE_KEY = "eeskia_theme";
 
+function applySavedSchoolBranding(effective) {
+  if (document.documentElement.dataset.portal === "admin") return;
+  try {
+    const raw = localStorage.getItem("eeskia_branding_cache");
+    if (!raw) return;
+    const { primary, secondary } = JSON.parse(raw);
+    if (primary && secondary) applyThemeVariables(primary, secondary, effective);
+  } catch { /* Branding is optional. */ }
+}
+
 /**
  * Returns saved theme mode: 'light', 'dark', or 'system'.
  * @returns {'light' | 'dark' | 'system'}
@@ -50,18 +60,7 @@ export function setTheme(mode) {
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-theme", effective);
 
-    // Apply active branding variables for the new mode immediately
-    try {
-      const raw = localStorage.getItem("eeskia_branding_cache");
-      if (raw) {
-        const { primary, secondary } = JSON.parse(raw);
-        if (primary && secondary) {
-          applyThemeVariables(primary, secondary, effective);
-        }
-      }
-    } catch {
-      // best-effort
-    }
+    applySavedSchoolBranding(effective);
   }
 
   if (typeof window !== "undefined") {
@@ -89,17 +88,7 @@ export function initTheme() {
   const effective = getEffectiveTheme();
   document.documentElement.setAttribute("data-theme", effective);
 
-  try {
-    const raw = localStorage.getItem("eeskia_branding_cache");
-    if (raw) {
-      const { primary, secondary } = JSON.parse(raw);
-      if (primary && secondary) {
-        applyThemeVariables(primary, secondary, effective);
-      }
-    }
-  } catch {
-    // best-effort
-  }
+  applySavedSchoolBranding(effective);
 
   // Watch for system appearance changes when in system mode
   if (window.matchMedia) {

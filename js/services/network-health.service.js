@@ -10,6 +10,9 @@
 // duration tracking for extended offline nudges (> 30 mins).
 // ==========================================================================
 
+import { offlineState, disconnected } from "./offline-store.js";
+import { connectionQuality } from "./connectivity.js";
+
 export const OFFLINE_NUDGE_AFTER_MS = 30 * 60 * 1000; // 30 minutes
 export const LAST_ONLINE_KEY = "jss_last_online_at";
 export const LAST_SYNCED_KEY = "jss_last_synced_at";
@@ -21,10 +24,10 @@ let currentState = {
   isOnline: typeof navigator !== "undefined" ? navigator.onLine !== false : true,
   isSyncing: false,
   lastOnlineAt: readStoredTimestamp(LAST_ONLINE_KEY, Date.now()),
-  lastSyncedAt: readStoredTimestamp(LAST_SYNCED_KEY, Date.now()),
+  lastSyncedAt: readStoredTimestamp(LAST_SYNCED_KEY, 0),
 };
 
-let syncTimer = null;
+let checkId = 0;
 let initialized = false;
 
 function readStoredTimestamp(key, fallback) {
@@ -59,7 +62,10 @@ function notify() {
 }
 
 export function getNetworkHealthState() {
-  return { ...currentState };
+  const quality = connectionQuality();
+  const local = offlineState();
+  const status = quality !== "online" ? quality : currentState.status;
+  return { ...currentState, ...local, status: status === "online" && (local.pending || local.suspended) ? "pending" : status };
 }
 
 export function subscribeNetworkHealth(callback) {
@@ -108,10 +114,7 @@ export function markOnline() {
 }
 
 export function markOffline() {
-  if (syncTimer) {
-    clearTimeout(syncTimer);
-    syncTimer = null;
-  }
+  checkId++;
   currentState.isOnline = false;
   currentState.status = "offline";
   currentState.isSyncing = false;
@@ -119,48 +122,35 @@ export function markOffline() {
 }
 
 export async function triggerSyncCheck() {
-  if (currentState.status !== "syncing") {
-    currentState.status = "syncing";
-    currentState.isSyncing = true;
-    notify();
-  }
-
-  // Attempt to wait for pending writes in Firestore if available
-  let syncSuccess = true;
-  try {
-    const firestorePromise = (async () => {
-      try {
-        const [{ waitForPendingWrites }, cfg] = await Promise.all([
-          import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
-          import("../firebase-config.js"),
-        ]);
-        if (cfg?.db && typeof waitForPendingWrites === "function") {
-          await waitForPendingWrites(cfg.db);
-        }
-      } catch {
-        // If Firestore CDN or network is stubbed, continue cleanly
-      }
-    })();
-
-    // Timeout safety: don't leave the pill spinning longer than 2.5 seconds
-    const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 1500));
-    await Promise.race([firestorePromise, timeoutPromise]);
-  } catch {
-    syncSuccess = false;
-  }
-
-  const now = Date.now();
-  storeTimestamp(LAST_ONLINE_KEY, now);
-  storeTimestamp(LAST_SYNCED_KEY, now);
-
-  currentState.isOnline = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
-  currentState.status = currentState.isOnline ? "online" : "offline";
-  currentState.isSyncing = false;
-  currentState.lastOnlineAt = now;
-  currentState.lastSyncedAt = now;
+  const id = ++checkId;
+  currentState.status = "syncing";
+  currentState.isSyncing = true;
   notify();
-
-  return { success: syncSuccess, lastSyncedAt: now };
+  let timer;
+  let success = false;
+  try {
+    const wait = async () => {
+      const [{ waitForPendingWrites }, cfg] = await Promise.all([
+        import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
+        import("../firebase-config.js"),
+      ]);
+      await waitForPendingWrites(cfg.db);
+    };
+    await Promise.race([wait(), new Promise((_, reject) => { timer = setTimeout(reject, 4000); })]);
+    success = !disconnected() && !offlineState().pending && !offlineState().suspended && !window.__eeskiaEmergencyLockdown;
+  } catch {
+    // No acknowledgement. Keep the previous successful timestamp.
+  } finally { clearTimeout(timer); }
+  if (id !== checkId) return { success: false, lastSyncedAt: currentState.lastSyncedAt };
+  if (success) {
+    currentState.lastSyncedAt = Date.now();
+    storeTimestamp(LAST_SYNCED_KEY, currentState.lastSyncedAt);
+  }
+  currentState.isOnline = !disconnected();
+  currentState.status = disconnected() ? "offline" : success ? "online" : "pending";
+  currentState.isSyncing = false;
+  notify();
+  return { success, lastSyncedAt: currentState.lastSyncedAt };
 }
 
 export function initNetworkHealth() {
@@ -170,7 +160,12 @@ export function initNetworkHealth() {
   const onOnlineEvent = () => markOnline();
   const onOfflineEvent = () => markOffline();
 
-  window.addEventListener("online", onOnlineEvent);
+  window.addEventListener("connection-quality", notify);
+  window.addEventListener("workspace-change", () => {
+    const state = offlineState();
+    if (!state.pending && !state.suspended && !disconnected() && currentState.status === "pending") triggerSyncCheck();
+    else notify();
+  });
   window.addEventListener("actually-online", onOnlineEvent);
   window.addEventListener("offline", onOfflineEvent);
 

@@ -8,16 +8,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { navigate, getDefaultRoute, routes } from "../js/router.js";
 import { resolvePostLoginDestination } from "../js/services/deep-link.service.js";
-import { el, icon, toast, busyButton, setFavicon } from "../js/utils.js";
-import { openModal } from "../js/components/modal.js";
+import { el, icon, toast, busyButton } from "../js/utils.js";
+
 import { getSchoolBySlug, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { applyBranding } from "../js/services/branding.service.js";
-
-const BRAND_POINTS = [
-  { icon: "school", label: "Admissions and classes", text: "Admissions, classes, streams and CBC subjects in one place" },
-  { icon: "assessment", label: "Assessments and report cards", text: "Assessments, marks and auto-generated CBC report cards" },
-  { icon: "payments", label: "Fees, attendance and timetables", text: "Fees, attendance and timetables tracked in real time" },
-];
+import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 
 // ===========================================================================
 // School-aware branding
@@ -26,7 +21,7 @@ const BRAND_POINTS = [
 // auth succeeds) - so branding a returning school's login page is a purely
 // cosmetic problem: look up their public code through the school-code
 // endpoint either from a ?school= link or from what this
-// browser last used, and skin the page before it's ever shown.
+// browser last used, without blocking the sign-in form.
 // ===========================================================================
 
 // Illustrated learner motif for the left brand panel: a seated figure in a
@@ -182,6 +177,7 @@ function storeSlug(slug) {
 function clearStoredSlug() {
   try {
     localStorage.removeItem(LAST_SCHOOL_KEY);
+    localStorage.removeItem(BRAND_CACHE_KEY);
   } catch {
     // Same as above - non-fatal either way.
   }
@@ -191,37 +187,75 @@ function loginUrl(slug) {
   return slug ? `${base}?school=${encodeURIComponent(slug)}#/login` : `${base}#/login`;
 }
 
-// An explicit ?school= link always wins over whatever's remembered on this
-// device, so a freshly shared link never gets overridden by an old code.
-async function resolveSchool() {
-  const urlSlug = new URLSearchParams(location.search).get("school") || "";
-  const candidate = urlSlug || readStoredSlug();
-  if (!candidate) return null;
-  const school = await getSchoolBySlug(candidate);
-  if (!school) {
-    clearStoredSlug();
-    return null;
-  }
+const BRAND_CACHE_KEY = "jss_login_brand";
+const BRAND_MAX_AGE = 24 * 60 * 60 * 1000;
+
+function rememberBrand(school) {
   storeSlug(school.slug);
-  return school;
+  try {
+    const { slug, schoolName, logoUrl, motto, themeColor, secondaryColor } = school;
+    localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({
+      saved: Date.now(), school: { slug, schoolName, logoUrl, motto, themeColor, secondaryColor },
+    }));
+  } catch { /* Storage may be restricted. */ }
+}
+
+function applyLoginBrand(root, school, showPublishedContact = false) {
+  const name = school?.schoolName || "Eeskia";
+  const logo = school?.logoUrl || "/assets/logo.png";
+  root.querySelectorAll(".seal__img").forEach(img => {
+    if (img.getAttribute("src") !== logo) img.src = logo;
+  });
+  root.querySelector(".auth-brand__top-name").textContent = name;
+  root.querySelector(".auth-brand__top-tag").textContent = school
+    ? String(school.motto || "").trim() || "Powered by Eeskia" : "School portal";
+  root.querySelector(".auth-card__header p").textContent = `Sign in to your ${name} account`;
+  root.querySelector("#login-school-picker .school-picker-label").textContent = school ? "Switch school" : "Find your school";
+  root.querySelector(".login-switch-school > span").hidden = !school;
+  root.querySelector("#clear-login-school").hidden = !school;
+  const email = showPublishedContact ? normalizePublicOfficeEmail(school?.publicOfficeEmail) : "";
+  const phone = showPublishedContact ? normalizePublicOfficePhone(school?.publicOfficePhone) : "";
+  const href = email ? `mailto:${email}` : phone ? `tel:${phone}` : "";
+  root.querySelectorAll(".portal-help__contact").forEach(contact => {
+    contact.replaceChildren();
+    contact.hidden = !href;
+    if (href) contact.append(el("a", { href }, "Contact the school office"));
+  });
+  applyBranding(school || {});
+  document.title = school?.schoolName ? `${name} ` : DEFAULT_TITLE;
+}
+
+// Only update cosmetic fields. Never replace a form someone is typing into.
+async function refreshLoginBrand(root) {
+  const url = location.href;
+  const code = slugify(new URLSearchParams(location.search).get("school") || readStoredSlug());
+  let cached;
+  try {
+    const entry = JSON.parse(localStorage.getItem(BRAND_CACHE_KEY));
+    if (code && entry?.school?.slug === code && Date.now() - entry.saved < BRAND_MAX_AGE) {
+      cached = entry.school;
+    }
+  } catch { /* Use default branding. */ }
+  applyLoginBrand(root, cached);
+  if (!code) return;
+  const school = await getSchoolBySlug(code);
+  if (!root.isConnected || location.href !== url || root.dataset.schoolSelected) return;
+  if (school) rememberBrand(school);
+  else clearStoredSlug();
+  history.replaceState(null, "", loginUrl(school?.slug));
+  applyLoginBrand(root, school, true);
+}
+
+function portalHelp(layoutClass) {
+  return el("section", { class: `portal-help ${layoutClass}` }, [
+    //el("h2", {}, "School portal help"),
+    el("p", {}, "New to the portal? Ask your school administrator to set up your account."),
+    el("div", { class: "portal-help__contact", hidden: "" }),
+  ]);
 }
 
 export async function render() {
-  let school = null;
-  try {
-    school = await resolveSchool();
-    // Keep the link shareable even when the code came from local storage.
-    history.replaceState(null, "", loginUrl(school?.slug));
-  } catch {
-    // Keep the school link and remembered code when branding is temporarily unavailable.
-  }
-
-  const logoSrc = school?.logoUrl || "/assets/logo.png";
-  const brandName = school?.schoolName || "Eeskia";
-  const motto = String(school?.motto || "").trim();
-
-  document.title = school?.schoolName ? `${school.schoolName} ` : DEFAULT_TITLE;
-  setFavicon(logoSrc);
+  const logoSrc = "/assets/logo.png";
 
   const wrap = el("div", { class: "auth-screen login-screen" });
 
@@ -229,7 +263,6 @@ export async function render() {
   const illustration = el("div", { class: "auth-brand__illustration", "aria-hidden": "true" });
   illustration.innerHTML = buildLearnerSvg();
 
-  const firstPoint = BRAND_POINTS[0];
   const brand = el("div", { class: "auth-brand" }, [
     el("div", { class: "auth-brand__bg", "aria-hidden": "true" }, [
       el("div", { class: "auth-brand__grid" }),
@@ -239,41 +272,27 @@ export async function render() {
     el("div", { class: "auth-brand__top" }, [
       el("span", { class: "seal" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
       el("div", {}, [
-        el("div", { class: "auth-brand__top-name" }, brandName),
-        el("div", { class: "auth-brand__top-tag" }, school ? (motto || "Powered by Eeskia") : "School Management System"),
+        el("div", { class: "auth-brand__top-name" }, "Eeskia"),
+        el("div", { class: "auth-brand__top-tag" }, "School portal"),
       ]),
     ]),
     illustration,
-    el("div", { class: "auth-brand__content" }, [
-      el("div", { class: "auth-rotator" }, el("div", { class: "auth-rotator__track", id: "login-feature" }, [
-        el("span", { class: "auth-rotator__icon", "aria-hidden": "true" }, icon(firstPoint.icon)),
-        el("span", { class: "auth-rotator__text" }, firstPoint.text),
-      ])),
-      el("div", { class: "auth-rotator__dots", role: "group", "aria-label": "Platform highlights" }, [
-        ...BRAND_POINTS.map(({ label }, index) => el("button", {
-          type: "button", class: "auth-rotator__dot", "aria-controls": "login-feature",
-          "aria-label": label, "aria-pressed": String(index === 0), title: label,
-        })),
-        el("button", {
-          type: "button", class: "auth-rotator__playback", "aria-controls": "login-feature",
-          "aria-label": "Pause highlights", title: "Pause highlights",
-        }, icon("pause", { "aria-hidden": "true" })),
-      ]),
-    ]),
+    portalHelp("auth-brand__content"),
   ]);
 
   const schoolAction = el("button", {
     id: "login-school-picker",
     type: "button",
     class: "login-text-action",
-    "aria-controls": "school-code-form",
+    "aria-haspopup": "dialog",
+    "aria-controls": "school-dialog",
     "aria-expanded": "false",
-  }, school ? "Switch school" : "Enter school code");
+  }, [icon("school", { "aria-hidden": "true" }), el("span", { class: "school-picker-label" }, "Find your school")]);
   const codeInput = el("input", {
     id: "school-code-input", name: "school-code", type: "text", placeholder: "e.g. greenhill-jss",
     autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": "school-code-error",
   });
-  const codeForm = el("form", { id: "school-code-form", class: "login-school-picker", hidden: "" }, [
+  const codeForm = el("form", { id: "school-code-form" }, [
     el("div", { class: "field" }, [
       el("label", { for: codeInput.id }, "School code"),
       el("div", { class: "slug-input-group" }, [el("span", { class: "slug-input__prefix", "aria-hidden": "true" }, `${SLUG_PREFIX}-`), codeInput]),
@@ -281,19 +300,26 @@ export async function render() {
     ]),
     el("div", { class: "login-school-picker__actions" }, [
       el("button", { type: "button", id: "school-code-cancel", class: "btn btn--ghost btn--sm" }, "Cancel"),
-      el("button", { type: "submit", class: "btn btn--primary btn--sm" }, "Use this school"),
+      el("button", { type: "submit", class: "btn btn--primary" }, "Find school"),
     ]),
-    school ? el("a", { href: loginUrl(null), id: "clear-login-school", class: "login-text-action" }, "Continue without a school code") : null,
+    el("p", { class: "school-dialog__help" }, "Need a code? Ask your school administrator."),
+    el("button", { type: "button", id: "clear-login-school", hidden: "", class: "login-text-action" }, "Continue without a school code"),
   ]);
-
-  const offlineBanner = el("div", {
-    id: "login-offline-banner",
-    class: "login-offline",
-    role: "status",
-    hidden: navigator.onLine ? "" : null,
-  }, [
-    icon("wifi_off", { "aria-hidden": "true" }),
-    el("span", {}, "You are offline. An internet connection is required to sign in."),
+  const schoolDialog = el("dialog", { id: "school-dialog", class: "school-dialog", "aria-labelledby": "school-dialog-title" }, [
+    el("div", { class: "school-dialog__body" }, [
+      el("button", { type: "button", class: "school-dialog__close", "aria-label": "Close school lookup" }, icon("close")),
+      el("div", { class: "school-dialog__badge", "aria-hidden": "true" }, icon("school")),
+      el("h2", { id: "school-dialog-title" }, "Find your school"),
+      el("p", { id: "school-dialog-intro" }, "Enter your school code to see its name and logo."),
+      codeForm,
+      el("div", { id: "school-result", hidden: "" }, [
+        el("p", { role: "status" }),
+        el("div", { class: "login-school-picker__actions" }, [
+          el("button", { type: "button", class: "btn btn--ghost", id: "school-code-back" }, "Try another code"),
+          el("button", { type: "button", class: "btn btn--primary", id: "school-code-confirm" }, "Continue"),
+        ]),
+      ]),
+    ]),
   ]);
 
   const form = el("form", { id: "login-form", "aria-labelledby": "login-title" });
@@ -325,9 +351,9 @@ export async function render() {
       el("header", { class: "auth-card__header" }, [
         el("div", { class: "seal seal--lg" }, el("img", { class: "seal__img", src: logoSrc, alt: "" })),
         el("h1", { id: "login-title" }, "Hi, welcome back"),
-        el("p", { class: "text-muted" }, school?.schoolName ? `Sign in to your ${brandName} account` : "Sign in to your Eeskia account"),
+        el("p", { class: "text-muted" }, "Sign in to your Eeskia account"),
       ]),
-      offlineBanner, form,
+      form,
       el("div", { class: "login-help" }, [
         el("span", {}, "Account locked or compromised?"),
         el("button", { type: "button", id: "emergency-support-link", class: "login-text-action" }, [
@@ -335,13 +361,13 @@ export async function render() {
         ]),
       ]),
       el("div", { class: "login-switch-school" }, [
-        school ? el("span", {}, "Not your school?") : null,
+        el("span", { hidden: "" }, "Not your school?"),
         schoolAction,
       ]),
-      codeForm,
+      portalHelp("portal-help--mobile"),
       el("footer", { class: "auth-copyright" }, [
         `© ${new Date().getFullYear()} `,
-        el("b", {}, "ISKIFY360 ERP Softwares"),
+        el("b", {}, "ISKIFY360 Softwares"),
         ". All rights reserved.",
       ]),
     ]),
@@ -355,53 +381,10 @@ export async function render() {
     passwordToggle.setAttribute("aria-label", showing ? "Show password" : "Hide password");
   });
 
-  // Re-theme sidebar/button colors to the resolved school's brand, same
-  // helper the authenticated shell uses. A no-op (falls back to defaults)
-  // when no school was resolved.
-  applyBranding(school);
+  // Branding refresh starts in init after the router mounts this view.
 
-  wrap.append(formside, brand);
+  wrap.append(formside, brand, schoolDialog);
   return wrap;
-}
-
-function initRotator() {
-  const root = document.querySelector(".login-screen .auth-brand__content");
-  const track = root.querySelector(".auth-rotator__track");
-  const featureIcon = track.querySelector(".auth-rotator__icon");
-  const featureText = track.querySelector(".auth-rotator__text");
-  const dots = Array.from(root.querySelectorAll(".auth-rotator__dot"));
-  const playback = root.querySelector(".auth-rotator__playback");
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let index = 0;
-  let paused = false;
-
-  function show(nextIndex) {
-    if (nextIndex === index) return;
-    index = nextIndex;
-    const point = BRAND_POINTS[index];
-    featureIcon.replaceChildren(icon(point.icon));
-    featureText.textContent = point.text;
-    dots.forEach((dot, i) => dot.setAttribute("aria-pressed", String(i === index)));
-    if (!reducedMotion.matches) track.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 });
-  }
-
-  dots.forEach((dot, i) => dot.addEventListener("click", () => show(i)));
-  playback.addEventListener("click", () => {
-    paused = !paused;
-    const label = paused ? "Play highlights" : "Pause highlights";
-    playback.setAttribute("aria-label", label);
-    playback.title = label;
-    playback.replaceChildren(icon(paused ? "play_arrow" : "pause", { "aria-hidden": "true" }));
-  });
-
-  const timer = setInterval(() => {
-    if (!root.isConnected) {
-      clearInterval(timer);
-      return;
-    }
-    if (paused || reducedMotion.matches || document.hidden || !root.offsetWidth || root.matches(":hover, :focus-within")) return;
-    show((index + 1) % BRAND_POINTS.length);
-  }, 6500);
 }
 
 // Small eye-animation state machine for the learner illustration:
@@ -529,8 +512,10 @@ function initEyes() {
 }
 
 export function init() {
+  refreshLoginBrand(document.querySelector(".login-screen")).catch(() => {
+    // Preserve the school link and cached branding during timeouts or throttling.
+  });
   const eyes = initEyes();
-  initRotator();
 
   const form = document.getElementById("login-form");
   const errorEl = document.getElementById("login-error");
@@ -554,7 +539,7 @@ export function init() {
     const password = passwordInput.value;
     const btn = form.querySelector("button[type=submit]");
     if (btn.disabled) return;
-    const restore = busyButton(btn, "Signing in…");
+    const restore = busyButton(btn, "Signing you in…");
     try {
       await setPersistence(auth, rememberCheckbox.checked ? browserLocalPersistence : browserSessionPersistence);
       const result = await login(email, password);
@@ -636,17 +621,71 @@ export function init() {
   const codeInput = document.getElementById("school-code-input");
   const codeErrorEl = document.getElementById("school-code-error");
   const codeSubmit = codeForm.querySelector("button[type=submit]");
-  function showCodeForm(show) {
-    codeForm.hidden = !show;
-    schoolPicker.setAttribute("aria-expanded", String(show));
-    (show ? codeInput : schoolPicker).focus();
+  const dialog = document.getElementById("school-dialog");
+  const root = dialog.closest(".login-screen");
+  const result = dialog.querySelector("#school-result");
+  const confirm = dialog.querySelector("#school-code-confirm");
+  const badge = dialog.querySelector(".school-dialog__badge");
+  let selection;
+  let pendingRestore;
+
+  function showSelection(school) {
+    selection = school;
+    codeForm.hidden = !!school;
+    result.hidden = !school;
+    dialog.querySelector("#school-dialog-intro").hidden = !!school;
+    dialog.querySelector("h2").textContent = school ? "Is this your school?" : "Find your school";
+    result.querySelector("p").textContent = school?.schoolName || school?.slug || "";
+    const fallback = icon("school");
+    badge.replaceChildren(fallback);
+    if (school?.logoUrl) {
+      const logo = el("img", { alt: "", src: school.logoUrl });
+      logo.onerror = () => logo.replaceWith(fallback);
+      badge.replaceChildren(logo);
+    }
+    (school ? confirm : codeInput).focus({ preventScroll: true });
   }
-  schoolPicker.addEventListener("click", () => showCodeForm(codeForm.hidden));
-  document.getElementById("school-code-cancel").addEventListener("click", () => showCodeForm(false));
-  codeForm.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") showCodeForm(false);
+
+  function dismiss() {
+    pendingRestore?.();
+    pendingRestore = null;
+    codeInput.readOnly = false;
+    dialog.close();
+    schoolPicker.setAttribute("aria-expanded", "false");
+    schoolPicker.focus({ preventScroll: true });
+  }
+
+  function chooseSchool(school) {
+    root.dataset.schoolSelected = "true";
+    if (school) rememberBrand(school);
+    else clearStoredSlug();
+    history.replaceState(null, "", loginUrl(school?.slug));
+    applyLoginBrand(root, school, true);
+    dismiss();
+  }
+
+  schoolPicker.addEventListener("click", () => {
+    codeInput.value = "";
+    codeErrorEl.textContent = "";
+    schoolPicker.setAttribute("aria-expanded", "true");
+    dialog.showModal();
+    showSelection(null);
   });
-  document.getElementById("clear-login-school")?.addEventListener("click", clearStoredSlug);
+  dialog.querySelector(".school-dialog__close").addEventListener("click", dismiss);
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dismiss();
+  });
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    dismiss();
+  });
+  document.getElementById("school-code-cancel").addEventListener("click", dismiss);
+  document.getElementById("school-code-back").addEventListener("click", () => showSelection(null));
+  document.getElementById("clear-login-school").addEventListener("click", () => chooseSchool(null));
+  confirm.addEventListener("click", () => {
+    if (selection) chooseSchool(selection);
+  });
+
 
   codeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -661,126 +700,131 @@ export function init() {
     const prefix = `${SLUG_PREFIX}-`;
     const clean = code.startsWith(prefix) ? code : slugify(`${prefix}${code}`);
     const restore = busyButton(codeSubmit, "Checking…");
+    pendingRestore = restore;
+    codeInput.readOnly = true;
     try {
       const school = await getSchoolBySlug(clean);
+      if (pendingRestore !== restore || !dialog.isConnected) return;
       if (!school) {
         codeErrorEl.textContent = "That code wasn't recognized - check with your school administrator.";
         return;
       }
-      storeSlug(school.slug);
-      // Reload to apply the new school name, favicon, and palette together.
-      location.href = loginUrl(school.slug);
+      showSelection(school);
     } catch (err) {
+      if (pendingRestore !== restore || !dialog.isConnected) return;
       const minutes = Math.ceil(err?.retryAfterSeconds / 60);
       codeErrorEl.textContent = err?.status === 429
         ? `Too many school code checks. Try again ${minutes > 0 ? `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "shortly"}.`
         : "Couldn't check that code right now - try again.";
     } finally {
-      restore();
+      if (pendingRestore === restore) {
+        restore();
+        pendingRestore = null;
+        codeInput.readOnly = false;
+      }
     }
   });
-
-  const offlineBannerEl = document.getElementById("login-offline-banner");
-  const updateOnlineState = () => {
-    if (offlineBannerEl.isConnected) {
-      offlineBannerEl.hidden = navigator.onLine;
-    } else {
-      window.removeEventListener("online", updateOnlineState);
-      window.removeEventListener("offline", updateOnlineState);
-    }
-  };
-  window.addEventListener("online", updateOnlineState);
-  window.addEventListener("offline", updateOnlineState);
 }
 
 function openEmergencySupportModal(prefilledEmail = "") {
-  const form = el("form", { style: "display:flex; flex-direction:column; gap:14px;" }, [
-    el("div", { style: "background:rgba(220, 38, 38, 0.06); border:1px solid rgba(220, 38, 38, 0.2); border-radius:8px; padding:12px; font-size:13px; color:#991b1b; line-height:1.5;" }, [
-      "Use this form if you suspect your account has been breached, credentials altered without consent, or if you are locked out by unrecognized 2FA. Our security team will review and contact you via verified school channels.",
-      el("div", { style: "margin-top:8px; font-weight:600;" }, [
-        "Emergency Security Hotline: ",
-        el("a", { href: "tel:+2540107195545", style: "color:inherit; white-space:nowrap;" }, "+254 0107195545"),
+  const opener = document.getElementById("emergency-support-link");
+  const dialog = el("dialog", { class: "support-dialog", "aria-labelledby": "em-title" });
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+    opener.focus({ preventScroll: true });
+  };
+  const closeButton = el("button", {
+    type: "button", class: "modal__close", "aria-label": "Close emergency help", onClick: close,
+  }, icon("close", { "aria-hidden": "true" }));
+  const title = el("h2", { id: "em-title" }, "Emergency account help");
+  const header = el("header", { class: "support-dialog__header" }, [
+    el("span", { class: "support-dialog__badge", "aria-hidden": "true" }, icon("security")),
+    title, closeButton,
+  ]);
+  const hotline = el("a", { class: "support-dialog__hotline", href: "tel:+2540107195545" }, [
+    icon("call", { "aria-hidden": "true" }), "Security hotline", el("strong", {}, "+254 0107195545"),
+  ]);
+  const field = (id, label, placeholder, type = "text", value = "") =>
+    el("div", { class: "field" }, [
+      el("label", { for: id }, label),
+      el("input", { id, type, value, required: "", placeholder }),
+    ]);
+  const error = el("div", { class: "field-error", id: "em-error", role: "alert" });
+  const submit = el("button", { type: "submit", class: "btn btn--primary" }, [
+    icon("send", { "aria-hidden": "true" }), "Send report",
+  ]);
+  const form = el("form", { class: "support-dialog__form" }, [
+    el("div", { class: "support-dialog__body" }, [
+      el("p", {}, "Locked out or noticed changes you didn’t make? Our security team will follow up through verified school contacts."),
+      hotline,
+      el("div", { class: "support-dialog__fields" }, [
+        field("em-school", "School name or code", "Green Hill JSS or ees-greenhill"),
+        field("em-name", "Full name and role", "Alex Otieno, Principal"),
+        field("em-email", "Affected account email", "admin@school.ac.ke", "email", prefilledEmail),
+        field("em-phone", "Alternate phone or WhatsApp", "+254 712 345 678", "tel"),
+        el("div", { class: "field support-dialog__details" }, [
+          el("label", { for: "em-details" }, "What happened?"),
+          el("textarea", { id: "em-details", rows: "2", required: "", "aria-describedby": "em-hint",
+            placeholder: "For example, my password changed and I can’t sign in." }),
+          el("small", { id: "em-hint" }, "Leave out passwords and verification codes."),
+        ]),
       ]),
     ]),
-    el("div", { class: "field" }, [
-      el("label", { for: "em-school" }, "School Name or Code"),
-      el("input", { id: "em-school", type: "text", required: "true", placeholder: "e.g. Green Hill JSS or greenhill-jss" }),
-    ]),
-    el("div", { class: "field" }, [
-      el("label", { for: "em-name" }, "Your Full Name & Role"),
-      el("input", { id: "em-name", type: "text", required: "true", placeholder: "e.g. Mr. Brian Odhiambo (Principal / School Admin)" }),
-    ]),
-    el("div", { class: "field" }, [
-      el("label", { for: "em-email" }, "Affected Account Email"),
-      el("input", { id: "em-email", type: "email", required: "true", value: prefilledEmail, placeholder: "admin@school.ac.ke" }),
-    ]),
-    el("div", { class: "field" }, [
-      el("label", { for: "em-phone" }, "Verified Alternate Phone / WhatsApp Number"),
-      el("input", { id: "em-phone", type: "tel", required: "true", placeholder: "e.g. +254 712 345 678" }),
-    ]),
-    el("div", { class: "field" }, [
-      el("label", { for: "em-details" }, "Incident Description"),
-      el("textarea", { id: "em-details", rows: "3", required: "true", placeholder: "Please explain what happened (e.g. password changed without my consent, unknown device locked me out...)" }),
-    ]),
-    el("div", { id: "em-error", class: "field-error", style: "margin-top:-6px;" }, ""),
-    el("button", { type: "submit", class: "btn btn--danger btn--block" }, [
-      icon("emergency", "text-sm"),
-      " Submit Emergency Report",
+    el("footer", { class: "support-dialog__footer" }, [
+      error,
+      el("button", { type: "button", class: "btn btn--ghost", onClick: close }, "Cancel"),
+      submit,
     ]),
   ]);
+  dialog.append(header, form);
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) close();
+  });
+  opener.closest(".login-screen").append(dialog);
+  dialog.showModal();
+  form.querySelector("#em-school").focus({ preventScroll: true });
 
-  const close = openModal("Account Compromise & Locked-Out Support", form);
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const errorEl = document.getElementById("em-error");
-    if (errorEl) errorEl.textContent = "";
-
-    const schoolCodeOrName = document.getElementById("em-school").value.trim();
-    const reporterName = document.getElementById("em-name").value.trim();
-    const email = document.getElementById("em-email").value.trim();
-    const contactPhone = document.getElementById("em-phone").value.trim();
-    const details = document.getElementById("em-details").value.trim();
-
-    const submitBtn = form.querySelector("button[type=submit]");
-    const restore = busyButton(submitBtn, "Submitting alert…");
-
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    error.textContent = "";
+    const value = id => form.querySelector(id).value.trim();
+    const report = {
+      schoolCodeOrName: value("#em-school"), reporterName: value("#em-name"),
+      email: value("#em-email"), contactPhone: value("#em-phone"), details: value("#em-details"),
+    };
+    const restore = busyButton(submit, "Sending…");
     try {
       const res = await fetch("/emergency-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ schoolCodeOrName, reporterName, email, contactPhone, details }),
+        body: JSON.stringify(report),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to submit incident report.");
-
-      close();
-      toast("Emergency incident reported! Our security response desk has been alerted.", "success");
-
-      let modalClose = null;
-      const successModalBody = el("div", { style: "text-align:center; padding:16px 0;" }, [
-        el("div", { style: "width:60px; height:60px; border-radius:50%; background:#ecfdf5; color:#059669; display:flex; align-items:center; justify-content:center; margin:0 auto 16px;" }, [
-          icon("check_circle", "style: font-size:32px;"),
-        ]),
-        el("h3", { style: "margin:0 0 8px; font-size:18px; color:#0f172a;" }, "Emergency Incident Reported"),
-        el("p", { class: "text-sm text-muted", style: "line-height:1.6; margin-bottom:16px;" }, [
-          "Emergency incident ticket ",
-          el("strong", { style: "color:#0f172a;" }, `#${(data.ticketId || "").slice(0, 8)}`),
-          " has been submitted with the security response desk."
-        ]),
-        el("div", { style: "background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; font-size:12px; color:#475569; text-align:left; line-height:1.5; margin-bottom:16px;" }, [
-          el("strong", {}, "Next steps: "),
-          "Our security engineers will cross-verify your identity using official school registration records and phone lines before recovering your account."
-        ]),
-        el("button", { type: "button", class: "btn btn--primary", onClick: () => modalClose && modalClose() }, "Understood")
-      ]);
-      modalClose = openModal("Emergency Incident Reported", successModalBody);
+      if (!res.ok) throw new Error(data.error || "Couldn’t send the report. Please try again.");
+      if (!dialog.isConnected) return;
+      title.textContent = "Report submitted";
+      const done = el("button", { type: "button", class: "btn btn--primary", onClick: close }, "Done");
+      form.replaceWith(el("div", { class: "support-dialog__body", role: "status" }, [
+        data.ticketId ? el("strong", {}, `Report #${data.ticketId.slice(0, 8)}`) : null,
+        el("p", {}, "Our security team will verify your identity through your school’s registered contacts before helping you recover access."),
+        done,
+      ]));
+      done.focus();
     } catch (err) {
-      if (errorEl) errorEl.textContent = err.message || "Failed to submit report.";
+      error.textContent = err instanceof TypeError || err instanceof SyntaxError
+        ? "Couldn’t confirm delivery. Check your connection or call the hotline."
+        : err.message;
       restore();
     }
   });
 }
+
 
 function friendlyError(err) {
   const code = err?.code || "";

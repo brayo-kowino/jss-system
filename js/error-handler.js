@@ -15,9 +15,14 @@
 //                            start or the shell broke)
 // ==========================================================================
 import { el, icon, toast } from "./utils.js";
+import { startConnectivityMonitor } from "./services/connectivity.js";
+export { confirmOnline } from "./services/connectivity.js";
 
 const STORAGE_KEY = "jss_error_log";
+const PENDING_KEY = "jss_error_pending";
+const PENDING_NOTES_KEY = "jss_error_notes_pending";
 const MAX_STORED_ERRORS = 20;
+const MAX_PENDING_ERRORS = 100;
 
 // ---------------------------------------------------------------------------
 // Error codes - short, shareable, not a security token. Just something a
@@ -34,44 +39,77 @@ function generateErrorCode() {
 // error object, plain string, undefined...) into a stable, human-friendly
 // shape. Never echoes raw messages/stacks back to the user.
 // ---------------------------------------------------------------------------
+function isRecaptchaTimeout(error) {
+  const message = typeof error === "string" ? error : error?.message;
+  return typeof message === "string" && /^reCAPTCHA Timeout(?: \(\d+\))?$/i.test(message.trim());
+}
+
 export function classifyError(err) {
-  const raw = err instanceof Error ? err : new Error(typeof err === "string" ? err : "Unknown error");
-  const code = String(raw.code || "");
-  const msg = String(raw.message || "");
+  const code = String(err?.code || "");
+  const msg = typeof err === "string" ? err : String(err?.message || "");
 
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return { kind: "offline", icon: "wifi_off", title: "You're offline", message: "No internet connection right now. Some things may not save until you're back online." };
+    return { kind: "offline", icon: "wifi_off", title: "You’re offline", message: "Reconnect to continue." };
   }
-  if (/network|fetch|failed to fetch|err_internet|err_connection/i.test(msg) || code.includes("unavailable")) {
-    return { kind: "network", icon: "wifi_off", title: "Connection problem", message: "We couldn't reach the server. Check your internet connection and try again." };
+  if (isRecaptchaTimeout(err)) {
+    return { kind: "timeout", icon: "hourglass_disabled", title: "App verification timed out", message: "Check your connection and try again." };
+  }
+  if (/loading chunk|dynamic import|importing a module script|mime type/i.test(msg)) {
+    return { kind: "load", icon: "sync_problem", title: "A page file couldn’t load", message: "Reload the app to request a fresh copy." };
   }
   if (code.includes("permission-denied") || code.includes("insufficient-permission")) {
-    return { kind: "permission", icon: "lock", title: "You don't have access to that", message: "Your account isn't permitted to view or change this. If that seems wrong, contact your school admin." };
+    return { kind: "permission", icon: "lock", title: "Access restricted", message: "Contact your administrator if your account needs access." };
   }
   if (code.includes("not-found")) {
-    return { kind: "not-found", icon: "search_off", title: "We couldn't find that", message: "That record may have been moved or deleted." };
+    return { kind: "not-found", icon: "search_off", title: "Item unavailable", message: "Open the item again from its list. It may have been moved or removed." };
   }
-  if (code.includes("deadline-exceeded") || code.includes("cancelled")) {
-    return { kind: "timeout", icon: "hourglass_disabled", title: "That took too long", message: "The server didn't respond in time. This usually clears up on its own - please try again." };
+  if (code.includes("deadline-exceeded")) {
+    return { kind: "timeout", icon: "hourglass_disabled", title: "The server took too long to respond", message: "Try again when your connection is stable." };
+  }
+  if (/network|failed to fetch|err_internet|err_connection/i.test(msg) || code.includes("unavailable") || code === "auth/network-request-failed") {
+    return { kind: "network", icon: "wifi_off", title: "Couldn’t reach Eeskia", message: "Check your connection and try again." };
   }
   if (code.startsWith("auth/")) {
     return { kind: "auth", icon: "no_accounts", title: "Sign-in problem", message: authMessage(code) };
   }
-  if (/loading chunk|dynamic import|failed to fetch dynamically imported module|mime type/i.test(msg)) {
-    return { kind: "load", icon: "sync_problem", title: "Couldn't load part of the app", message: "A file failed to load, often after an update. Refreshing usually fixes this." };
-  }
-  if (raw instanceof RangeError || raw instanceof TypeError || raw instanceof ReferenceError) {
-    return { kind: "script", icon: "bug_report", title: "Something went wrong", message: "" };
-  }
-  return { kind: "generic", icon: "error", title: "Something went wrong", message: "That wasn't supposed to happen. Nothing has been lost and your data is safe." };
+  const kind = err instanceof RangeError || err instanceof TypeError || err instanceof ReferenceError ? "script" : "generic";
+  return { kind, icon: "error", title: "Couldn’t confirm the result", message: "Check for the change before trying again." };
 }
 
 function authMessage(code) {
   if (code.includes("user-not-found") || code.includes("wrong-password") || code.includes("invalid-credential")) return "Incorrect email or password.";
   if (code.includes("too-many-requests")) return "Too many attempts. Please wait a moment and try again.";
-  if (code.includes("user-disabled")) return "This account has been disabled. Contact your school admin.";
-  if (code.includes("network-request-failed")) return "Couldn't reach the sign-in server. Check your connection.";
+  if (code.includes("user-disabled")) return "This account is disabled. Contact your administrator.";
   return "We couldn't sign you in. Please try again.";
+}
+
+function screenCopy(info, { where, pageTitle, inline = false } = {}) {
+  if (info.kind === "offline") return {
+    ...info,
+    title: inline ? `${pageTitle || "This page"} needs a connection` : "Waiting for a connection",
+    message: inline ? "Reconnect, then try opening this page again." : "Eeskia will retry when it can reach the server.",
+  };
+  if (info.kind === "permission" && pageTitle) return { ...info, title: `Access to ${pageTitle} is restricted` };
+  if (info.kind === "network" && pageTitle) return { ...info, title: `Couldn’t load ${pageTitle}`, message: "Eeskia couldn’t reach the server." };
+  if (!["generic", "script"].includes(info.kind)) return info;
+  if (inline || pageTitle) return {
+    ...info,
+    title: `Couldn’t open ${pageTitle || "this page"}`,
+    message: inline ? "Try again or choose another page from the menu." : "The workspace stopped while loading this page.",
+  };
+  switch (where) {
+    case "app.boot":
+    case "admin.boot":
+      return { ...info, title: "Eeskia couldn’t start", message: "A problem interrupted startup before the workspace was ready." };
+    case "router.getAuthGateStatus":
+    case "session.recovery":
+    case "admin.session":
+      return { ...info, title: "Couldn’t verify your session", message: "The workspace needs to confirm your sign-in before it can open." };
+    case "resource-load":
+      return { ...info, title: "A required file couldn’t load", message: "Check your connection before reloading the app." };
+    default:
+      return { ...info, title: "This screen stopped working", message: "Eeskia couldn’t display this page." };
+  }
 }
 
 export function friendlyMessage(err) {
@@ -84,7 +122,7 @@ export function friendlyMessage(err) {
 // never itself throw or block the UI response to the error.
 // ---------------------------------------------------------------------------
 function readLog() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); 
+  try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(value) ? value : [];
     
   } catch { return []; }
 }
@@ -92,6 +130,53 @@ function writeLog(list) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-MAX_STORED_ERRORS)));
 
    } catch { /* storage full or blocked - fine, console still has it */ }
+}
+
+function readPending() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PENDING_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function writePending(entries) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(entries.slice(-MAX_PENDING_ERRORS))); }
+  catch { /* Local storage may be disabled. Console still receives the report. */ }
+}
+
+function readPendingNotes() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PENDING_NOTES_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function writePendingNotes(entries) {
+  try { localStorage.setItem(PENDING_NOTES_KEY, JSON.stringify(entries)); return true; }
+  catch { return false; }
+}
+
+let flushing = null;
+export function flushPendingErrors() {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    for (const entry of readPending()) {
+      try {
+        await persistRemote(entry);
+        writePending(readPending().filter((item) => item.code !== entry.code));
+      } catch (error) {
+        // Authentication and connectivity can recover later. Keep the report.
+        if ((typeof navigator !== "undefined" && navigator.onLine === false) || ["permission-denied", "not-authenticated"].includes(error?.code)) break;
+      }
+    }
+    for (const item of readPendingNotes()) {
+      try {
+        await persistNote(item);
+        writePendingNotes(readPendingNotes().filter((note) => note.code !== item.code));
+      } catch { break; }
+    }
+  })().finally(() => { flushing = null; });
+  return flushing;
 }
 
 export function getStoredErrors() {
@@ -107,19 +192,26 @@ export function getStoredErrors() {
 export function reportError(err, context = {}) {
   const code = generateErrorCode();
   const info = classifyError(err);
+  const safeContext = {};
+  for (const [key, value] of Object.entries(context || {}).slice(0, 20)) {
+    safeContext[key.slice(0, 80)] = typeof value === "string" ? value.slice(0, 300) :
+      typeof value === "number" || typeof value === "boolean" ? value : String(value?.message || value).slice(0, 300);
+  }
   const entry = {
     code,
     kind: info.kind,
-    message: (err && err.message) || String(err ?? "Unknown error"),
+    message: String((err && err.message) || err || "Unknown error").slice(0, 8192),
     stack: err && err.stack ? String(err.stack).slice(0, 2000) : null,
-    path: (typeof location !== "undefined" && location.hash) || "/",
-    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+    path: String((typeof location !== "undefined" && location.hash) || "/").slice(0, 500),
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 500) : "",
     time: new Date().toISOString(),
-    context,
+    context: safeContext,
+    severity: context.severity === "warning" ? "warning" : context.severity === "fatal" ? "critical" : "error",
   };
   console.error(`[${code}]`, err, context);
   writeLog([...readLog(), entry]);
-  persistRemote(entry).catch(() => {});
+  writePending([...readPending(), entry]);
+  void flushPendingErrors();
   return code;
 }
 
@@ -131,31 +223,42 @@ async function persistRemote(entry) {
     import("./firebase-config.js"),
     import("./services/auth.service.js").catch(() => null),
   ]);
+  const profile = authSvc?.getCurrentProfile?.();
+  if (!profile?.uid) throw Object.assign(new Error("Waiting for sign-in"), { code: "not-authenticated" });
+  let context = "{}";
+  try { context = JSON.stringify(entry.context || {}).slice(0, 1000); } catch { context = "{\"unavailable\":true}"; }
   await addDoc(collection(cfg.db, "error_logs"), {
     code: entry.code,
     kind: entry.kind,
-    message: entry.message,
+    message: entry.message.slice(0, 8192),
     stack: entry.stack,
     path: entry.path,
     userAgent: entry.userAgent,
-    userId: authSvc?.getCurrentProfile?.()?.uid || null,
+    userId: profile.uid,
     schoolId: authSvc?.getCurrentSchoolId?.() || null,
+    severity: entry.severity || "error",
+    context,
     createdAt: serverTimestamp(),
   });
 }
 
-// Attaches an optional user-supplied note to an already-reported error, and
-// tries to sync it up. Used by the "Report this" modal.
-async function attachNote(code, note) {
+// Queue the note immediately so the dialog doesn't wait for a server response.
+function attachNote(code, note) {
+  if (!writePendingNotes([...readPendingNotes().filter((item) => item.code !== code), { code, note }])) return false;
   const list = readLog().map((e) => (e.code === code ? { ...e, note } : e));
   writeLog(list);
-  try {
-    const [{ collection, addDoc, serverTimestamp }, cfg] = await Promise.all([
-      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
-      import("./firebase-config.js"),
-    ]);
-    await addDoc(collection(cfg.db, "error_reports"), { code, note, createdAt: serverTimestamp() });
-  } catch { /* stored locally at minimum */ }
+  if (navigator.onLine) void flushPendingErrors();
+  return true;
+}
+
+async function persistNote({ code, note }) {
+  const [{ collection, addDoc, serverTimestamp }, cfg, authSvc] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
+    import("./firebase-config.js"),
+    import("./services/auth.service.js").catch(() => null),
+  ]);
+  if (!authSvc?.getCurrentProfile?.()?.uid) throw new Error("Waiting for sign-in");
+  await addDoc(collection(cfg.db, "error_reports"), { code, note, createdAt: serverTimestamp() });
 }
 
 // ---------------------------------------------------------------------------
@@ -176,42 +279,65 @@ function copyCodeButton(code) {
   return btn;
 }
 
-function openReportModal(code, info) {
+async function openReportModal(code) {
   // Lazily import to avoid a hard dependency cycle at module load time.
-  import("./components/modal.js").then(({ openModal }) => {
+  try {
+    const { openModal } = await import("./components/modal.js");
     const note = el("textarea", {
-      rows: "3",
-      placeholder: "Optional - what were you doing when this happened?",
-      style: "width:100%;font-family:inherit;font-size:var(--fs-sm);padding:var(--sp-3);border:1px solid var(--color-line);border-radius:var(--radius-md);resize:vertical;",
+      id: "support-error-note", rows: "3", maxlength: "1000", class: "input",
     });
-    const sendBtn = el("button", { type: "button", class: "btn btn--primary" }, "Send report");
-    const body = el("div", { style: "display:flex;flex-direction:column;gap:var(--sp-3);" }, [
-      el("p", { class: "text-muted" }, `Reference ${code} has already been logged automatically. Add a note if it helps explain what happened.`),
-      note,
-      el("div", { style: "display:flex;justify-content:flex-end;" }, [sendBtn]),
+    const status = el("p", { class: "text-danger text-sm", role: "alert", hidden: "" });
+    const save = el("button", { type: "button", class: "btn btn--primary", disabled: "" }, "Save note");
+    const body = el("div", { class: "error-report" }, [
+      el("div", { class: "field" }, [
+        el("label", { for: note.id }, "What were you doing when the error appeared?"),
+        note,
+      ]),
+      status,
+      el("div", { class: "error-report__actions" }, save),
     ]);
-    const close = openModal("Report this issue", body);
-    sendBtn.addEventListener("click", async () => {
-      sendBtn.disabled = true;
-      sendBtn.textContent = "Sending…";
-      await attachNote(code, note.value.trim().slice(0, 1000));
-      close();
-      toast("Thanks - your report was sent.", "success");
+    const close = openModal("Add a support note", body);
+    note.addEventListener("input", () => {
+      save.disabled = !note.value.trim();
+      status.hidden = true;
     });
-  });
+    save.addEventListener("click", () => {
+      const summary = note.value.trim();
+      if (!summary) return;
+      if (!attachNote(code, summary)) {
+        status.textContent = `Couldn’t save the note on this device. Share it with support using reference ${code}.`;
+        status.hidden = false;
+        return;
+      }
+      close();
+      toast(navigator.onLine ? "Support note saved." : "Support note saved on this device. It can sync when you reconnect.", "success");
+    });
+  } catch {
+    toast(`Couldn’t open the note. Share reference ${code} with support.`, "warning");
+  }
 }
 
-function reassuranceLine() {
-  return el("p", { class: "error-card__reassure" }, [
-    icon("verified_user", "text-gold"),
-    "That was an error but your data is safe. Nothing was lost.",
-  ]);
+function reportButton(code, size = "") {
+  return el("button", { type: "button", class: `btn btn--ghost ${size}`, onClick: () => openReportModal(code) }, [icon("edit_note"), "Add support note"]);
 }
 
 function codeRow(code) {
   return el("div", { class: "error-card__code-row" }, [
+    el("span", { class: "error-card__code-label" }, "Support reference"),
     el("span", { class: "error-card__code" }, code),
     copyCodeButton(code),
+  ]);
+}
+
+function errorCard(info, { actions, code, inline = false }) {
+  return el("div", { class: `error-card error-card--${inline ? "inline" : "fatal"}` }, [
+    el("div", { class: `error-card__icon-wrap${inline ? " error-card__icon-wrap--sm" : ""}`, "aria-hidden": "true" }, icon(info.icon, "error-card__icon")),
+    el("div", { role: "alert" }, [
+      el(inline ? "h3" : "h2", { class: "error-card__title" }, info.title),
+      el("p", { class: "error-card__message" }, info.message),
+    ]),
+    actions.length ? el("div", { class: "error-card__actions" }, actions) : null,
+    code ? codeRow(code) : null,
   ]);
 }
 
@@ -225,51 +351,20 @@ export function showFatalError(err, context = {}) {
   // here, or this card renders invisibly underneath the splash overlay.
   window.__jssHideSplash?.();
 
-  const info = classifyError(err);
-
-  // Boot can't finish without ever reaching the network once (auth, initial
-  // data) - so a first-ever offline visit hits this path too. Unlike
-  // renderInlineError, this used to have no offline check at all, so a
-  // plain "no signal" hiccup landed on the same "Connection problem /
-  // Reload app / Report this" takeover as a real crash. Show a calm
-  // "waiting for a connection" placeholder instead, and let it recover on
-  // its own the moment real connectivity is confirmed.
-  const genuinelyOffline = typeof navigator !== "undefined" && !navigator.onLine;
-  if (genuinelyOffline && (info.kind === "offline" || info.kind === "network" || info.kind === "timeout")) {
-    reportError(err, { ...context, severity: "fatal-offline-suppressed" });
-    const root = document.getElementById("app") || document.body;
-    const card = el("div", { class: "error-card error-card--fatal" }, [
-      el("div", { class: "error-card__icon-wrap" }, [icon("wifi_off", "error-card__icon")]),
-      el("h2", { class: "error-card__title" }, "You're offline"),
-      el("p", { class: "error-card__message" }, "This app needs a connection the first time it opens on this device. It'll pick up automatically once you're back online, or tap below to try again."),
-      el("div", { class: "error-card__actions" }, [
-        el("button", { class: "btn btn--primary", onClick: () => location.reload() }, [icon("refresh"), "Try again"]),
-      ]),
-    ]);
-    root.innerHTML = "";
-    root.append(el("div", { class: "error-screen" }, [card]));
-    window.addEventListener("actually-online", () => location.reload(), { once: true });
-    return;
-  }
-
-  const code = reportError(err, { ...context, severity: "fatal" });
+  const info = screenCopy(classifyError(err), context);
+  const offline = info.kind === "offline";
+  const reference = reportError(err, { ...context, severity: offline ? "fatal-offline-suppressed" : "fatal" });
   const root = document.getElementById("app") || document.body;
-
-  const card = el("div", { class: "error-card error-card--fatal" }, [
-    el("div", { class: "error-card__icon-wrap" }, [icon(info.icon, "error-card__icon")]),
-    el("h2", { class: "error-card__title" }, info.title),
-    el("p", { class: "error-card__message" }, info.message),
-    reassuranceLine(),
-    codeRow(code),
-    el("div", { class: "error-card__actions" }, [
-      el("button", { class: "btn btn--primary", onClick: () => location.reload() }, [icon("refresh"), "Reload app"]),
-      el("button", { class: "btn btn--ghost", onClick: () => openReportModal(code, info) }, [icon("flag"), "Report this"]),
-    ]),
-    el("p", { class: "error-card__hint" }, "If this keeps happening, share the reference code above with your school administrator or IT support."),
-  ]);
-
-  root.innerHTML = "";
-  root.append(el("div", { class: "error-screen" }, [card]));
+  const reload = el("button", { type: "button", class: "btn btn--primary", onClick: () => location.reload() },
+    [icon("refresh"), offline || ["network", "timeout"].includes(info.kind) ? "Try again" : "Reload app"]);
+  const card = errorCard(info, {
+    actions: offline ? [reload] : [reload, reportButton(reference)],
+    code: offline ? null : reference,
+  });
+  root.replaceChildren(el("div", { class: "error-screen" }, card));
+  if (offline) {
+    window.addEventListener("actually-online", () => { if (card.isConnected) location.reload(); }, { once: true });
+  }
 }
 
 /**
@@ -277,62 +372,28 @@ export function showFatalError(err, context = {}) {
  * to render/init) while leaving the surrounding shell/nav intact, so the
  * user isn't fully locked out - they can navigate elsewhere.
  */
-export function renderInlineError(container, err, { onRetry, context = {} } = {}) {
-  const info = classifyError(err);
-
-  // The app is designed for full offline use. When the device is offline
-  // and the error is simply "no network", don't show the full error card
-  // with reference codes and a report button — the top bar's offline pill
-  // already tells the person they're offline, and the inline error would
-  // just make it look like something is broken when it isn't. Show a calm
-  // placeholder instead, with a retry button to refresh once back online.
-  if ((info.kind === "offline" || info.kind === "network") && typeof navigator !== "undefined" && !navigator.onLine) {
-    reportError(err, { ...context, severity: "inline-offline-suppressed" });
-    const actions = [];
-    if (onRetry) {
-      actions.push(el("button", { class: "btn btn--primary btn--sm", onClick: async () => {
-        container.innerHTML = "";
-        container.append(loadingRetryNode());
-        try { await onRetry(); }
-        catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context }); }
-      } }, [icon("refresh"), "Retry"]));
-    }
-    actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
-    container.innerHTML = "";
-    container.append(el("div", { class: "empty-state" }, [
-      icon("cloud_off", "empty-state__icon"),
-      el("h3", {}, "This page's data hasn't been cached yet"),
-      el("p", { class: "text-muted" }, "Visit this page once while online so it's available offline next time."),
-      el("div", { class: "error-card__actions" }, actions),
-    ]));
-    return;
-  }
-
-  const code = reportError(err, { ...context, severity: "inline" });
-
+export function renderInlineError(container, err, options = {}) {
+  const { onRetry, context = {}, offline = globalThis.navigator?.onLine === false, pageTitle,
+    homePath = "/dashboard", homeLabel = "Go to dashboard" } = options;
+  const classified = classifyError(err);
+  const needsConnection = classified.kind === "offline" || (offline && ["network", "timeout"].includes(classified.kind));
+  const info = screenCopy(needsConnection ? { kind: "offline", icon: "wifi_off" } : classified, { ...context, pageTitle, inline: true });
+  const code = reportError(err, { ...context, severity: needsConnection ? "inline-offline-suppressed" : "inline" });
   const actions = [];
-  if (onRetry) {
-    actions.push(el("button", { class: "btn btn--primary btn--sm", onClick: async () => {
-      container.innerHTML = "";
-      container.append(loadingRetryNode());
+  if (info.kind === "load") {
+    actions.push(el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => location.reload() }, [icon("refresh"), "Reload app"]));
+  } else if (onRetry && !["permission", "not-found", "auth"].includes(info.kind)) {
+    actions.push(el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: async () => {
+      container.replaceChildren(loadingRetryNode());
       try { await onRetry(); }
-      catch (retryErr) { renderInlineError(container, retryErr, { onRetry, context }); }
+      catch (retryErr) { if (container.isConnected) renderInlineError(container, retryErr, options); }
     } }, [icon("refresh"), "Try again"]));
   }
-  actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => { location.hash = "/dashboard"; } }, [icon("home"), "Go to dashboard"]));
-  actions.push(el("button", { class: "btn btn--ghost btn--sm", onClick: () => openReportModal(code, info) }, [icon("flag"), "Report this"]));
-
-  const card = el("div", { class: "error-card error-card--inline" }, [
-    el("div", { class: "error-card__icon-wrap error-card__icon-wrap--sm" }, [icon(info.icon, "error-card__icon")]),
-    el("h3", { class: "error-card__title" }, info.title),
-    el("p", { class: "error-card__message" }, info.message),
-    reassuranceLine(),
-    codeRow(code),
-    el("div", { class: "error-card__actions" }, actions),
-  ]);
-
-  container.innerHTML = "";
-  container.append(card);
+  if (location.hash.split("?")[0] !== `#${homePath}`) {
+    actions.push(el("a", { class: `btn ${actions.length ? "btn--ghost" : "btn--primary"} btn--sm`, href: `#${homePath}` }, [icon("home"), homeLabel]));
+  }
+  if (!needsConnection) actions.push(reportButton(code, "btn--sm"));
+  container.replaceChildren(errorCard(info, { actions, code: needsConnection ? null : code, inline: true }));
 }
 
 function loadingRetryNode() {
@@ -372,6 +433,22 @@ let installed = false;
 export function initErrorHandling() {
   if (installed) return;
   installed = true;
+  // Capture diagnostics that a feature handles locally and only writes to
+  // the console. The reportError console line is excluded to avoid recursion.
+  for (const level of ["warn", "error"]) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => {
+      original(...args);
+      if (typeof args[0] === "string" && /^\[EKA-[A-Z0-9-]+\]$/.test(args[0])) return;
+      if (flushing && typeof args[0] === "string" && /(?:@firebase|firestore)/i.test(args[0])) return;
+      const source = args.find((arg) => arg instanceof Error);
+      const message = typeof args[0] === "string" ? args[0] : source?.message || `Console ${level}`;
+      reportError(source || new Error(message.slice(0, 8192)), { where: `console.${level}`, severity: level === "warn" ? "warning" : "error" });
+    };
+  }
+  window.addEventListener("online", () => { void flushPendingErrors(); });
+  window.setInterval(() => { if (readPending().length || readPendingNotes().length) void flushPendingErrors(); }, 60_000);
+  void flushPendingErrors();
 
   window.addEventListener("error", (event) => {
     // Broken resource loads (script/img/link) surface here with no message.
@@ -389,80 +466,38 @@ export function initErrorHandling() {
       return;
     }
     if (event.error || event.message) {
-      handleUncaught(event.error || new Error(event.message), { where: "window.onerror" });
+      if (handleUncaught(event.error || new Error(event.message), { where: "window.onerror" })) event.preventDefault();
     }
   }, true);
 
   window.addEventListener("unhandledrejection", (event) => {
-    handleUncaught(event.reason, { where: "unhandledrejection" });
+    if (handleUncaught(event.reason, { where: "unhandledrejection" })) event.preventDefault();
   });
 
   window.addEventListener("offline", () => toast("You're offline - some actions may not save until you're back online.", "error", 6000));
   
-  let actualOnlineStatus = true; // assume true initially if no offline event
-  const verifyLoop = async () => {
-    if (!navigator.onLine) return;
-    const ok = await confirmOnline();
-    if (ok) {
-      if (!actualOnlineStatus) {
-        actualOnlineStatus = true;
-        toast("Back online.", "success", 3000);
-        window.dispatchEvent(new Event("actually-online"));
-      }
-      return; // we are online, stop polling
-    }
-    
-    // If we reach here, we are on a network but no actual internet
-    if (actualOnlineStatus) {
-      actualOnlineStatus = false;
-      window.dispatchEvent(new Event("offline"));
-    }
-    setTimeout(verifyLoop, 5000); // poll every 5s until real internet is found
-  };
-  
-  window.addEventListener("online", () => {
-    actualOnlineStatus = false; // reset flag
-    verifyLoop();
-  });
-  
-  // Also verify on initial load if the browser claims we are online
-  if (typeof navigator !== "undefined" && navigator.onLine) {
-    verifyLoop();
-  }
+  startConnectivityMonitor(() => toast("Back online.", "success", 3000));
 }
 
-// ---------------------------------------------------------------------------
-// Single real-connectivity probe: does navigator.onLine === true actually
-// mean we can reach the internet, not just that the network interface is
-// up? verifyLoop() above uses this to poll in the background, but boot-time
-// code that's about to trust navigator.onLine for an important decision
-// (firebase-config.js's initial App Check attach, notably) can also await
-// this directly instead of firing on the unverified flag and finding out
-// three seconds later that it guessed wrong.
-// ---------------------------------------------------------------------------
-export async function confirmOnline() {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return false;
-  try {
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch("/status", { method: "HEAD", cache: "no-store", signal: controller.signal });
-    clearTimeout(id);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 // A crashed render loop can throw the same error repeatedly; avoid spamming
 // full-screen takeovers for the exact same message within a short window.
 let lastSig = "";
 let lastAt = 0;
 function handleUncaught(err, context) {
+  const verificationTimeout = isRecaptchaTimeout(err);
   const sig = (err && (err.stack || err.message)) || String(err);
   const now = Date.now();
-  if (sig === lastSig && now - lastAt < 4000) return;
+  if (sig === lastSig && now - lastAt < 4000) return verificationTimeout;
   lastSig = sig;
   lastAt = now;
+
+  // App Check can time out in the background while the auth gate is still
+  // mounted. Keep that gate in control of verification and recovery.
+  if (verificationTimeout) {
+    reportError(err, { ...context, severity: "warning" });
+    return true;
+  }
 
   // Suppress offline/network noise entirely when the device is genuinely
   // offline — the shell's persistent offline pill already communicates

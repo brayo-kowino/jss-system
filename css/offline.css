@@ -1,0 +1,68 @@
+/* Offline tools share the school's theme and use one column on phones. */
+.shell--offline :is(.nav-group[hidden], .nav-link[hidden], .topbar__center, [data-online-only], [data-tour="tour-trigger"]),
+.local-workspace [hidden] { display: none !important; }
+.local-workspace {
+  display: grid;
+  gap: 20px;
+  color: var(--color-ink);
+  margin: 0 auto;
+  max-width: 1200px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.local-workspace :is(h2, p) { margin: 0; }
+.local-workspace p, .local-workspace small {
+  color: var(--color-ink-soft);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.shell--offline .topbar__network-pill { display: inline-flex; align-items: center; gap: 5px; }
+.shell--offline .topbar__network-pill .network-pill__icon-slot { display: inline-flex; }
+.local-workspace small { display: block; margin-top: 2px; }
+.local-panel {
+  min-width: 0;
+  padding: clamp(18px, 2vw, 28px);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.local-heading, .local-roster__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.local-tag {
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: var(--color-primary-100);
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--color-primary-700);
+}
+.local-roster p { margin: 6px 0 18px; }
+.local-roster__filters, .local-roster__row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.local-roster__filters :is(input, select) {
+  min-height: 44px;
+  color: var(--color-ink);
+  background-color: var(--color-surface-alt);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  font: inherit;
+}
+.local-roster__filters :is(input, select):focus-visible {
+  outline: 2px solid var(--color-primary-700);
+  outline-offset: 1px;
+}
+.local-roster__filters select { width: min(36%, 240px); }
+.local-roster__filters input { min-width: 0; flex: 1; }
+.local-roster__row { border-bottom: 1px solid var(--color-line); padding: 12px 0; font-size: 14px; overflow-wrap: anywhere; }
+.local-roster__row span { text-align: right; }
+.local-roster__list { margin: 12px 0 16px; }
+.local-roster .local-heading:last-child { font-size: 13px; color: var(--color-ink-soft); }
+@media (max-width: 540px) {
+  .local-roster__filters { align-items: stretch; flex-direction: column; }
+  .local-roster__filters select { width: 100%; }
+}

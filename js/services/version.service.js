@@ -78,8 +78,10 @@ export async function fetchServerVersion({ timeoutMs = 2500 } = {}) {
     }
 
     const data = await res.json();
+    if (data?.buildId) window.dispatchEvent(new Event("version-reachable"));
     return data;
   } catch (err) {
+    globalThis.window?.dispatchEvent(new Event("connection-suspect"));
     // Gracefully handle aborts, network errors, and offline modes
     if (err?.name !== "AbortError") {
       console.warn("[Version] Could not verify server version (offline or unreachable):", err?.message || err);
@@ -141,7 +143,7 @@ function recordReloadAttempt(targetVersion, reason) {
 
 /**
  * Forces a clean, hard refresh of the application:
- * 1. Clears all Service Worker CacheStorage entries.
+ * 1. Preserves the offline shell during upgrades.
  * 2. Asks active Service Workers to update.
  * 3. Rewrites the URL with an explicit cache-busting search parameter so
  *    neither the browser HTTP cache nor Netlify edge cache serves stale HTML.
@@ -149,13 +151,11 @@ function recordReloadAttempt(targetVersion, reason) {
  * @param {Object} [options]
  * @param {string} [options.reason="manual"]
  * @param {string} [options.targetVersion=null]
- * @param {boolean} [options.clearCaches=true]
  * @returns {Promise<boolean>} True if refresh initiated, false if prevented by loop guard
  */
 export async function forceHardRefresh({
   reason = "manual",
   targetVersion = null,
-  clearCaches = true,
 } = {}) {
   const versionKey = targetVersion || "unknown";
 
@@ -176,17 +176,7 @@ export async function forceHardRefresh({
     if (statusEl) statusEl.textContent = "Updating Eeskia to latest version…";
   }
 
-  // 1. Purge all Service Worker caches in CacheStorage
-  if (clearCaches && typeof window !== "undefined" && "caches" in window) {
-    try {
-      const cacheNames = await window.caches.keys();
-      await Promise.all(cacheNames.map((name) => window.caches.delete(name)));
-      console.info(`[Version] Cleared ${cacheNames.length} CacheStorage entries`);
-    } catch (err) {
-      console.warn("[Version] Error clearing CacheStorage:", err);
-    }
-  }
-
+  // Retain the last working offline shell until the replacement activates.
   // 2. Trigger updates on registered Service Workers
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     try {
@@ -300,7 +290,7 @@ function showLoopPreventedBanner(targetVersion) {
 
   banner.innerHTML =
     '<p style="margin:0 0 8px;font-weight:bold;">Version update in progress</p>' +
-    '<p style="margin:0 0 10px;line-height:1.4;">A new version is available on the server. If this screen does not update automatically, tap below to clear cache and reload.</p>';
+    '<p style="margin:0 0 10px;line-height:1.4;">A new version is available on the server. If this screen does not update automatically, tap below to reload.</p>';
 
   const btn = document.createElement("button");
   btn.textContent = "Force Refresh Now";

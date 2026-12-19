@@ -1,3 +1,5 @@
+import { stageForGrade } from "./curriculum.js";
+
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 export const MAX_TEACHER_WEEKLY_LESSONS = 28;
 export const MAX_TEACHER_DAILY_LESSONS = 6;
@@ -5,18 +7,19 @@ export const MAX_TEACHER_DAILY_LESSONS = 6;
 export const FREE_PERIOD = { subjectCode: "FREE", subjectName: "Free period", isFree: true };
 
 export const DOUBLE_ELIGIBLE_SUBJECTS = new Set([
-  "SCI", "INT_SCI", "INTEGRATED_SCIENCE", "SCIENCE",
+  "SCI", "INT_SCI", "INTEGRATED_SCIENCE", "SCIENCE", "SCT", "SCI-TECH", "SCIENCE_AND_TECHNOLOGY",
   "AGR", "AGRICULTURE",
   "PTS", "PRE_TECH", "PRE_TECHNICAL", "PRE_TECHNICAL_STUDIES",
   "COMP", "COMPUTER", "COMPUTER_SCIENCE",
   "HOM", "HOME_SCIENCE",
-  "CRA", "CREATIVE_ARTS", "PA", "PERFORMING_ARTS", "VA", "VISUAL_ARTS",
+  "CRA", "UP-CRA", "CREATIVE_ARTS", "PP-CREATIVE", "CREATIVE-ACT", "PA", "PERFORMING_ARTS", "VA", "VISUAL_ARTS",
   "PE", "PHE", "PHYSICAL_EDUCATION",
 ]);
 
 export function isDoubleEligibleSubject(code, name) {
   return DOUBLE_ELIGIBLE_SUBJECTS.has(String(code || "").toUpperCase().trim()) ||
-    /^creative arts(?:\s+(?:and|&)\s+sports)?$/i.test(String(name || "").trim());
+    /^(?:science (?:and|&) technology|creative arts(?:\s+(?:and|&)\s+sports)?|(?:psychomotor and )?creative activities)$/i
+      .test(String(name || "").trim());
 }
 
 export function isDoubleAllowed(slot) {
@@ -34,7 +37,8 @@ export function timeToMinutes(time) {
 }
 
 export function isMathematics(code, name) {
-  return [code, name].some((value) => /^(mat|math|maths|mathematics)$/i.test(String(value || "").trim()));
+  return [code, name].some((value) =>
+    /^(mat|math|maths|mathematics|mathematical activities|pp-math|math-act)$/i.test(String(value || "").trim()));
 }
 
 export function morningEnd(periods) {
@@ -51,9 +55,27 @@ export function weeklyTeachingCapacity(periods, days) {
     p.weekday ? Number(days.includes(p.weekday)) : days.length), 0);
 }
 
+export function periodsForGrade(periods, grade) {
+  const scoped = periods.filter((period) => period.curriculumStage === stageForGrade(grade));
+  return scoped.length ? scoped : periods.filter((period) => !period.curriculumStage);
+}
+
+export function timetableDisplayPeriods(periods, grades, slots = []) {
+  if (!grades.length) return periods;
+  const ids = new Set(grades.flatMap((grade) => periodsForGrade(periods, grade).map(({ id }) => id)));
+  for (const slot of slots) ids.add(slot.periodId);
+  return periods.filter(({ id }) => ids.has(id));
+}
+
+export function periodsOverlap(first, second) {
+  return !!first && !!second &&
+    timeToMinutes(first.startTime) < timeToMinutes(second.endTime) &&
+    timeToMinutes(second.startTime) < timeToMinutes(first.endTime);
+}
+
 export function validateBellSchedule(periods) {
   const sorted = [...periods].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
-  const previousByDay = new Map();
+  const previousByBellAndDay = new Map();
   const validTime = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
   for (const period of sorted) {
     if (!validTime.test(period.startTime) || !validTime.test(period.endTime) ||
@@ -64,11 +86,12 @@ export function validateBellSchedule(periods) {
       throw new Error("Choose a school weekday for a weekly teaching period.");
     }
     for (const day of period.weekday ? [period.weekday] : DAYS) {
-      const previous = previousByDay.get(day);
+      const key = `${period.curriculumStage || ""}:${day}`;
+      const previous = previousByBellAndDay.get(key);
       if (previous && timeToMinutes(period.startTime) < timeToMinutes(previous.endTime)) {
         throw new Error(`${period.name} overlaps ${previous.name} on ${day}. Adjust the bell schedule first.`);
       }
-      previousByDay.set(day, period);
+      previousByBellAndDay.set(key, period);
     }
   }
 }

@@ -8,13 +8,12 @@ import {
   getDoc,
   setDoc, writeBatch,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
+import { securityRequest } from "./session-security.js";
 
 const DEFAULT_SECURITY_SETTINGS = {
-  // Device approval is disabled by default for platform admin so logging in across
-  // different devices (phone, laptop, home PC) works seamlessly without approval locks.
   requireDeviceApproval: true,
   twoFactorRequiredForStaff: false,
   sessionTimeoutMins: 60,
@@ -32,27 +31,13 @@ const DEFAULT_EMAIL_SETTINGS = {
 };
 
 export async function getPlatformSecuritySettings() {
-  try {
-    const snap = await getDoc(doc(db, "platform_settings", "security"));
-    if (snap.exists()) {
-      return { ...DEFAULT_SECURITY_SETTINGS, ...snap.data() };
-    }
-  } catch (err) {
-    console.warn("getPlatformSecuritySettings: failed to read, using defaults", err);
-  }
-  return { ...DEFAULT_SECURITY_SETTINGS };
+  const snap = await getDoc(doc(db, "platform_settings", "security"));
+  const saved = snap.data();
+  return { ...DEFAULT_SECURITY_SETTINGS, ...saved, requireDeviceApproval: saved?.requireDeviceApproval !== false };
 }
 
-export async function savePlatformSecuritySettings(superAdminUid, settings) {
-  const ref = doc(db, "platform_settings", "security");
-  const payload = {
-    ...settings,
-    updatedAt: serverTimestamp(),
-    updatedBy: superAdminUid,
-  };
-  await setDoc(ref, payload, { merge: true });
-  await logAction(superAdminUid, "update_platform_security_settings", "platform_settings", "security");
-  return payload;
+export function savePlatformSecuritySettings(requireDeviceApproval) {
+  return securityRequest("/platform-device-policy", { requireDeviceApproval });
 }
 
 export async function getPlatformEmailSettings() {

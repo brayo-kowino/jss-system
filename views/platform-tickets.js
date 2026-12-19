@@ -1,11 +1,11 @@
 import { getSupportTicket, listAllPlatformTickets } from "../js/services/support.service.js";
 import { listSchools } from "../js/services/school.service.js";
-import { openAccountRecoveryModal } from "../js/services/recovery.service.js";
+import { createSupportAccountLookup } from "../js/components/support-account-lookup.js";
 import { getTicketTiming } from "../js/support-workflow.js";
 import { openSupportTicket } from "../js/components/support-ticket.js";
 import { platformIntro } from "../js/components/platform-admin.js";
 import { caseStatus, recordEmpty, recordField } from "../js/components/records-workspace.js";
-import { el, icon, formatDate } from "../js/utils.js";
+import { el, icon, formatDate, toast } from "../js/utils.js";
 
 const FILTERS = [["open", "Open tickets"], ["overdue", "Overdue"], ["follow-up", "Follow-up requested"], ["resolved", "Resolved"], ["all", "All tickets"]];
 const dueLabel = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -19,7 +19,7 @@ function dueLine(label, date, overdue) {
     `${label} ${overdue ? "overdue" : "due"} · ${dueLabel.format(date)} EAT`) : null;
 }
 
-function ticketRow(ticket, school, profile, show) {
+function ticketRow(ticket, school, show, lookup) {
   const timing = getTicketTiming(ticket);
   const critical = isCritical(ticket);
   const subject = ticket.subject || "Support ticket";
@@ -44,8 +44,8 @@ function ticketRow(ticket, school, profile, show) {
     el("div", { class: "support-ticket-item__view records-actions" }, [
       ticket.schoolId && !["unresolved", "unassigned"].includes(ticket.schoolId) ? el("button", {
         type: "button", class: `btn btn--sm ${critical ? "btn--danger" : "btn--outline"}`,
-        onClick: () => openAccountRecoveryModal(ticket.schoolId, ticket.contactEmail || ticket.raisedBy, profile),
-      }, [icon("shield"), "Account recovery"]) : null,
+        onClick: () => lookup(ticket.schoolId),
+      }, [icon("manage_search"), "Account snapshot"]) : null,
       el("button", { type: "button", class: "btn btn--ghost btn--sm", "aria-label": `View ticket: ${subject}`, onClick: () => show(ticket) },
         ["View ticket", icon("chevron_right", { "aria-hidden": "true" })]),
     ]),
@@ -62,6 +62,12 @@ export async function render({ profile, params = {} }) {
   let state = "loading";
   const schoolPromise = listSchools().catch(() => []);
   let schools = new Map();
+  const metrics = el("dl", { class: "platform-admin__metrics support-queue-metrics" }, [
+    ["Open", "pending_actions"], ["Overdue", "schedule"], ["Critical", "priority_high"]
+  ].map(([label, symbol]) => el("div", { class: "platform-admin__metric" }, [
+    icon(symbol, "platform-admin__metric-icon"),
+    el("div", {}, [el("dt", {}, label), el("dd", { "data-support-metric": label.toLowerCase() }, "—")]),
+  ])));
 
   function matches(ticket) {
     const timing = getTicketTiming(ticket);
@@ -76,6 +82,14 @@ export async function render({ profile, params = {} }) {
     openSupportTicket(ticket, { profile, platform: true, onUpdate: reload });
   }
 
+  const accountLookup = createSupportAccountLookup({ profile, onOpenTicket: async (id) => {
+    try {
+      const ticket = await getSupportTicket(id);
+      if (ticket) show(ticket);
+      else toast("This ticket is no longer available.", "error");
+    } catch (error) { toast("Couldn’t open the ticket. Try again.", "error"); console.warn("Could not open linked support ticket", error.code || error.name); }
+  } });
+
   function update() {
     results.textContent = "";
     if (state === "loading") {
@@ -84,11 +98,17 @@ export async function render({ profile, params = {} }) {
       list.replaceChildren(recordEmpty("error_outline", "Tickets couldn’t load", "Try loading the support queue again.",
         el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: reload }, "Retry")));
     } else {
+      const openTickets = tickets.filter((ticket) => ticket.status === "open");
+      const counts = { open: openTickets.length, overdue: openTickets.filter((ticket) => {
+        const timing = getTicketTiming(ticket);
+        return timing.firstResponseOverdue || timing.resolutionOverdue;
+      }).length, critical: openTickets.filter(isCritical).length };
+      for (const [name, count] of Object.entries(counts)) metrics.querySelector(`[data-support-metric="${name}"]`).textContent = String(count);
       const visible = tickets.filter(matches);
       visible.sort((a, b) => Number(isCritical(b)) - Number(isCritical(a)) || Number(!!b.followUpRequestedAt) - Number(!!a.followUpRequestedAt));
       results.textContent = `${visible.length} ${visible.length === 1 ? "ticket" : "tickets"}`;
       list.replaceChildren(visible.length
-        ? el("ul", { class: "support-ticket-list" }, visible.map((ticket) => ticketRow(ticket, schools.get(ticket.schoolId), profile, show)))
+        ? el("ul", { class: "support-ticket-list" }, visible.map((ticket) => ticketRow(ticket, schools.get(ticket.schoolId), show, accountLookup.search)))
         : recordEmpty("confirmation_number", "No matching tickets", "Choose another queue or change your search."));
     }
   }
@@ -118,6 +138,8 @@ export async function render({ profile, params = {} }) {
   searchField.classList.add("platform-admin__search");
   const page = el("div", { class: "records-workspace platform-admin" }, [
     platformIntro("Review school requests, response deadlines, and follow-ups."),
+    metrics,
+    accountLookup.element,
     el("section", { class: "platform-admin__surface", "aria-labelledby": "platform-queue-heading" }, [
       el("div", { class: "platform-admin__section-head" }, [
         el("h2", { id: "platform-queue-heading" }, "Support queue"),
@@ -127,6 +149,8 @@ export async function render({ profile, params = {} }) {
       el("div", { class: "records-result" }, results), list,
     ]),
   ]);
+  page.addEventListener("platform-support-changed", () => { void reload(); });
+  if (params.lookup && /^[\w-]{3,128}$/.test(params.lookup)) accountLookup.search(params.lookup);
   if (params.ticket) {
     const linked = /^[\w-]{1,128}$/.test(params.ticket) ? getSupportTicket(params.ticket).catch(() => null) : null;
     const [ticket] = await Promise.all([linked, reload()]);

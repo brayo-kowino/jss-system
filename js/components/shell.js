@@ -1,17 +1,20 @@
-import { logout } from "../services/auth.service.js";
+import { offlineMode } from "./offline-workspace.js";
+import { offlineState, disconnected } from "../services/offline-store.js";
+import { refreshSession } from "../services/auth.service.js";
 import { navigate } from "../router.js";
-import { el, icon, setFavicon, toast } from "../utils.js";
+import { el, icon, toast } from "../utils.js";
 import { ROLES } from "../services/auth.service.js";
 import { getSchoolSettings } from "../services/settings.service.js";
 import { startTour } from "./tour.js";
 import { TOUR_STEPS } from "../tour-steps.js";
 import { isInstallable, isRunningInstalled, installMethod, promptInstall, onInstallabilityChange } from "../services/install-prompt.js";
 import { mountAnnouncementBanner } from "./announcement-banner.js";
-import { watchPendingApprovals, approveLogin, denyLogin } from "../services/login-approval.service.js";
-import { generateDeviceFingerprint } from "../services/device.service.js";
-import { is2FAEnabled, verify2FAForStepUp } from "../services/two-factor.service.js";
+import { watchDeviceApprovals } from "./device-approval.js";
+import { startIdleTimeoutWatcher } from "./idle-session.js";
+export { showApprovalModal } from "./device-approval.js";
+export { stopIdleTimeoutWatcher } from "./idle-session.js";
 import { subscribeToNotifications, getNotificationsLastSeen, countUnreadNotifications } from "../services/notification.service.js";
-import { subscribeToActiveAnnouncements, countUndismissedAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
+import { subscribeToActiveAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
 import { registerFCMToken } from "../services/fcm.service.js";
 import { mountTrialBanner } from "./trial-banner.js";
 import { getEffectiveTheme, getTheme, toggleTheme, setTheme } from "../theme.js";
@@ -26,6 +29,7 @@ function getCommandPalette() {
 }
 import {
   subscribeNetworkHealth,
+  triggerSyncCheck,
   getOfflineDurationInfo,
 } from "../services/network-health.service.js";
 
@@ -109,16 +113,6 @@ const NAV = [
       { path: "/support", icon: "support_agent", text: "Contact Support", roles: ["admin", "principal", "deputy_principal", "registrar", "bursar", "academic_master", "class_teacher"] },
     ],
   },
-  {
-    label: "Platform",
-    links: [
-      { path: "/schools", icon: "corporate_fare", text: "Schools", roles: ["super_admin"] },
-      { path: "/platform-announcements", icon: "campaign", text: "Announcements", roles: ["super_admin"] },
-      { path: "/platform-tickets", icon: "confirmation_number", text: "Support Tickets", roles: ["super_admin"] },
-      { path: "/platform-error-logs", icon: "bug_report", text: "Error Logs", roles: ["super_admin"] },
-      { path: "/platform-settings", icon: "settings", text: "Platform Settings", roles: ["super_admin"] },
-    ],
-  },
 ];
 
 function roleLabel(roleValue) {
@@ -156,7 +150,7 @@ function showIosInstallHint() {
 // Network Status Pill (Cloud Sync indicator)
 //
 // Displays a sleek, non-intrusive compact icon indicator in the topbar:
-//   - "online":  Compact cloud icon with tooltip ("Connected • Cloud synchronized")
+//   - "online":  Compact cloud icon with tooltip ("Connected")
 //                without expanding text or dropdown popovers.
 //   - "syncing": Primary blue badge + spinning sync icon + "Syncing…"
 //   - "offline": Amber badge + "Offline" (with duration tooltip)
@@ -172,7 +166,7 @@ function networkHealthPill() {
     {
       class: "badge topbar__network-pill topbar__network-pill--online",
       "aria-label": "Network & Cloud Sync Status",
-      title: "Connected • Cloud synchronized",
+      title: "Connected",
     },
     [iconSlot, textLabel]
   );
@@ -189,19 +183,27 @@ function networkHealthPill() {
 
     iconSlot.replaceChildren();
 
+    if (state.status === "slow" || state.status === "reconnecting") {
+      const slow = state.status === "slow";
+      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
+      iconSlot.append(icon(slow ? "wifi" : "sync", slow ? "" : "icon-spin"));
+      textLabel.textContent = slow ? "Slow connection" : "Reconnecting…";
+      textLabel.style.display = "inline-block";
+      pillEl.title = slow ? "Loading may take longer than usual." : "Checking your connection…";
+      return;
+    }
+
     if (state.status === "offline") {
       pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill topbar__network-pill--offline";
       iconSlot.append(icon("wifi_off"));
-      textLabel.textContent = "Offline";
+      textLabel.textContent = state.pending ? "Offline - " + state.pending + " pending" : "Offline";
       textLabel.style.display = "inline-block";
 
       const updateOfflineLabel = () => {
         const info = getOfflineDurationInfo(state.lastOnlineAt);
-        if (info.needsNudge) {
-          pillEl.title = `Offline ${info.readableDuration} - reconnect to sync. Local edits safe on this device.`;
-        } else {
-          pillEl.title = "Offline - edits are saved in local cache and will sync automatically when reconnected.";
-        }
+        pillEl.title = "Offline " + info.readableDuration + (state.trusted
+          ? ". Only marks and attendance labelled On device are queued."
+          : ". Reconnect to save changes.");
       };
 
       updateOfflineLabel();
@@ -209,6 +211,14 @@ function networkHealthPill() {
       return;
     }
 
+    if (state.status === "pending" || state.problem) {
+      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
+      iconSlot.append(icon("cloud_off"));
+      textLabel.textContent = state.problem ? "Sync failed - retry" : state.pending ? state.pending + " pending" : "Check sync";
+      textLabel.style.display = "inline-block";
+      pillEl.title = state.problem || "Click to retry synchronization.";
+      return;
+    }
     if (state.status === "syncing") {
       pillEl.className = "badge badge--primary topbar__network-pill topbar__offline-pill topbar__network-pill--syncing";
       const syncIcon = icon("sync", "icon-spin");
@@ -224,9 +234,24 @@ function networkHealthPill() {
     iconSlot.append(icon("cloud_done"));
     textLabel.textContent = "";
     textLabel.style.display = "none";
-    pillEl.title = "Connected • Cloud synchronized";
+    pillEl.title = "Connected";
   }
 
+  pillEl.tabIndex = 0;
+  pillEl.setAttribute("role", "button");
+  pillEl.addEventListener("click", async () => {
+    const { problem, pending } = offlineState();
+    if (pending) {
+      const { reviewDrafts } = await import("./sync-review.js");
+      return reviewDrafts(problem);
+    }
+    if (disconnected()) return toast(pillEl.title, "info");
+    if (offlineState().suspended) await refreshSession();
+    await triggerSyncCheck();
+  });
+  pillEl.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") pillEl.click();
+  });
   const unsub = subscribeNetworkHealth(applyState);
 
   if (offlinePillCleanup) offlinePillCleanup();
@@ -297,7 +322,7 @@ function updateBadge(uid) {
   }
 }
 
-function fireOsPush(title, body) {
+function fireOsPush(title, body, path = "/notifications") {
   if (typeof Notification === "undefined") return;
   if (Notification.permission !== "granted") return;
   try {
@@ -308,7 +333,7 @@ function fireOsPush(title, body) {
     });
     n.addEventListener("click", () => {
       window.focus();
-      navigate("/notifications");
+      navigate(path);
     });
   } catch {
     // Some browsers restrict Notification() in certain contexts — non-fatal.
@@ -326,6 +351,22 @@ function teardownNotifListeners() {
   notifBadgeEl = null;
   latestSchoolNotifs = [];
   latestAnnouncements = [];
+}
+
+let shellOwner = null;
+let stopModeWatch;
+let stopApprovalWatch;
+let banner;
+export function stopShellListeners() {
+  shellOwner = null;
+  stopModeWatch?.();
+  banner = null;
+  invalidateSchoolSettingsCache();
+  window.dispatchEvent(new Event("shell-closed"));
+  offlinePillCleanup?.();
+  teardownNotifListeners();
+  stopApprovalWatch?.();
+  stopApprovalWatch = null;
 }
 
 function startNotifListeners(profile, badgeEl) {
@@ -368,6 +409,9 @@ function startNotifListeners(profile, badgeEl) {
       }
     }
     latestAnnouncements = announcements;
+    const next = mountAnnouncementBanner(announcements);
+    banner?.replaceWith(next);
+    banner = next;
     updateBadge(profile.uid);
   });
 }
@@ -415,23 +459,30 @@ function saveSidebarCollapsed(collapsed) {
 // fetch them once and reuse the result (avoids a "School Portal" flash on
 // every route change).
 let cachedSettings = null;
-let settingsPromise = null;
-function loadSchoolSettingsOnce() {
-  if (cachedSettings) return Promise.resolve(cachedSettings);
-  if (!settingsPromise) {
-    settingsPromise = getSchoolSettings().then((settings) => {
-      cachedSettings = settings;
-      return settings;
-    });
-  }
-  return settingsPromise;
+let settingsGeneration = 0;
+let settingsUntil = 0;
+async function loadSchoolSettingsOnce() {
+  if (cachedSettings && settingsUntil > Date.now()) return cachedSettings;
+  const token = settingsGeneration;
+  const settings = await getSchoolSettings();
+  if (token !== settingsGeneration) throw new Error("School changed.");
+  cachedSettings = settings;
+  settingsUntil = Date.now() + 60000;
+  return settings;
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("read-cache-reset", invalidateSchoolSettingsCache);
+  window.addEventListener("school-changed", () => {
+    if (shellOwner) refreshSchoolChrome().catch(() => {});
+  });
 }
 // Called after School Settings saves changes, so the cached name/logo/
 // branding shown in the shell picks up the edit on the next navigation
 // instead of staying stale for the rest of the session.
 export function invalidateSchoolSettingsCache() {
   cachedSettings = null;
-  settingsPromise = null;
+  settingsGeneration++;
+  settingsUntil = 0;
 }
 
 // References to the currently-mounted topbar/sidebar chrome, kept live so
@@ -468,264 +519,17 @@ export async function refreshSchoolChrome() {
   return settings;
 }
 
-const dismissedApprovals = new Set();
-
-// Shows the new-device login approval modal on the primary (admin) device.
-export async function showApprovalModal(approval, profile) {
-  // Don't stack duplicate modals for the same approval
-  if (document.getElementById("jss-approval-modal")) return;
-
-  // Do NOT show approval modal on the device that originated the login request.
-  // The requesting device should only display the waiting screen.
-  const currentFingerprint = generateDeviceFingerprint();
-  if (approval.deviceFingerprint && approval.deviceFingerprint === currentFingerprint) {
-    return;
-  }
-
-  const requestedAt = approval.requestedAt?.toDate
-    ? approval.requestedAt.toDate().toLocaleString()
-    : (approval.requestedAt?.seconds ? new Date(approval.requestedAt.seconds * 1000).toLocaleString() : (typeof approval.requestedAt === 'string' ? new Date(approval.requestedAt).toLocaleString() : new Date().toLocaleString()));
-
-  // /login-approval-approve.ts requires a fresh 2FA code on this call when
-  // the account has 2FA enabled - check once up front so the modal can
-  // show the code field only when it's actually needed.
-  const needsCode = await is2FAEnabled(profile.uid).catch(() => false);
-
-  const overlay = el("div", { class: "approval-modal-overlay", id: "jss-approval-modal" });
-  const modal = el("div", { class: "approval-modal", style: "position:relative;" });
-
-  const closeBtn = el("button", {
-    type: "button",
-    class: "approval-modal__close",
-    style: "position:absolute;top:12px;right:12px;background:none;border:none;cursor:pointer;font-size:20px;color:#888;line-height:1;padding:4px 8px;",
-    title: "Dismiss (You can still approve from Settings)",
-    onClick: () => {
-      dismissedApprovals.add(approval.id);
-      overlay.remove();
-    }
-  }, "✕");
-
-  modal.append(
-    closeBtn,
-    el("div", { class: "approval-modal__header" }, [
-      icon("security"),
-      el("div", {}, [
-        el("div", { class: "approval-modal__title" }, "New Device Login Detected"),
-        el("div", { class: "approval-modal__subtitle" }, "Someone is trying to sign in to your account from a new device."),
-      ]),
-    ]),
-    el("div", { class: "approval-modal__device-info" }, [
-      el("div", { class: "approval-modal__device-row" }, [
-        icon("computer"),
-        el("span", { class: "approval-modal__device-label" }, "Device:"),
-        el("span", {}, approval.deviceName || "Unknown"),
-      ]),
-      el("div", { class: "approval-modal__device-row" }, [
-        icon("aspect_ratio"),
-        el("span", { class: "approval-modal__device-label" }, "Screen:"),
-        el("span", {}, approval.screenRes || "Unknown"),
-      ]),
-      el("div", { class: "approval-modal__device-row" }, [
-        icon("public"),
-        el("span", { class: "approval-modal__device-label" }, "Timezone:"),
-        el("span", {}, approval.timezone || "Unknown"),
-      ]),
-      el("div", { class: "approval-modal__device-row" }, [
-        icon("schedule"),
-        el("span", { class: "approval-modal__device-label" }, "Time:"),
-        el("span", {}, requestedAt),
-      ]),
-    ]),
-  );
-
-  const errorEl = el("p", { class: "approval-modal__error", style: "color:#c0392b;min-height:18px;margin:4px 0;" }, "");
-  let codeInput = null;
-  if (needsCode) {
-    modal.append(
-      el("div", { class: "approval-modal__2fa" }, [
-        el("label", { class: "approval-modal__device-label" }, "Confirm with your 2FA code to approve or deny:"),
-      ]),
-    );
-    codeInput = el("input", {
-      type: "text", inputmode: "numeric", maxlength: "6", placeholder: "6-digit code",
-      class: "approval-modal__code-input",
-    });
-    modal.append(codeInput, errorEl);
-  } else {
-    modal.append(errorEl);
-  }
-
-  const approveBtn = el("button", { class: "btn btn--primary" }, [icon("check"), " Approve"]);
-  const denyBtn = el("button", { class: "btn btn--danger" }, [icon("block"), " Deny"]);
-  const actions = el("div", { class: "approval-modal__actions" }, [denyBtn, approveBtn]);
-  modal.append(actions);
-
-  // Resolves the step-up token when 2FA is required, or undefined when
-  // it isn't. Returns null (and shows an error) if the code was wrong.
-  async function resolveStepUpToken() {
-    if (!needsCode) return undefined;
-    const code = (codeInput?.value || "").trim();
-    if (code.length < 6) {
-      errorEl.textContent = "Enter your 6-digit code first.";
-      return null;
-    }
-    try {
-      const data = await verify2FAForStepUp(code);
-      return data.stepUpToken;
-    } catch (err) {
-      errorEl.textContent = "Invalid code. Please try again.";
-      return null;
-    }
-  }
-
-  approveBtn.addEventListener("click", async () => {
-    errorEl.textContent = "";
-    const stepUpToken = await resolveStepUpToken();
-    if (stepUpToken === null) return; // error already shown, nothing disabled yet
-    approveBtn.disabled = true;
-    denyBtn.disabled = true;
-    approveBtn.textContent = "Approving…";
-    try {
-      await approveLogin(profile.uid, approval.id, currentFingerprint, stepUpToken);
-      toast("Login approved. The new device can now access the account.", "success");
-    } catch (err) {
-      toast(err.message || "Failed to approve login. Try again.", "error");
-      approveBtn.disabled = false;
-      denyBtn.disabled = false;
-      approveBtn.textContent = "Approve";
-      return;
-    }
-    overlay.remove();
-  });
-
-  denyBtn.addEventListener("click", async () => {
-    errorEl.textContent = "";
-    const stepUpToken = await resolveStepUpToken();
-    if (stepUpToken === null) return;
-    approveBtn.disabled = true;
-    denyBtn.disabled = true;
-    denyBtn.textContent = "Denying…";
-    try {
-      await denyLogin(profile.uid, approval.id, currentFingerprint, stepUpToken);
-      toast("Login denied. The device has been blocked.", "info");
-    } catch (err) {
-      toast(err.message || "Failed to deny login. Try again.", "error");
-      approveBtn.disabled = false;
-      denyBtn.disabled = false;
-      denyBtn.textContent = "Deny";
-      return;
-    }
-    overlay.remove();
-  });
-
-  overlay.append(modal);
-  document.body.appendChild(overlay);
-}
-
-// ---------------------------------------------------------------------------
-// Idle Auto-Logout with Curious Mascot Warning
-// ---------------------------------------------------------------------------
-let idleWarningTimer = null;
-let idleLogoutTimer = null;
-let isIdleModalOpen = false;
-
-// 30 minutes total idle time. Warn at 28 mins, logout 2 mins after.
-const IDLE_WARNING_MS = 28 * 60 * 1000;
-const IDLE_LOGOUT_MS = 2 * 60 * 1000;
-
-function resetIdleTimer() {
-  if (isIdleModalOpen) return;
-  clearTimeout(idleWarningTimer);
-  clearTimeout(idleLogoutTimer);
-  idleWarningTimer = setTimeout(showIdleWarning, IDLE_WARNING_MS);
-}
-
-function showIdleWarning() {
-  const existing = document.getElementById("idle-warning-overlay");
-  if (existing) existing.remove();
-
-  isIdleModalOpen = true;
-  
-  const overlay = el("div", { id: "idle-warning-overlay", class: "approval-modal-overlay", style: "z-index: 9999;" });
-  
-  idleLogoutTimer = setTimeout(() => {
-    overlay.remove();
-    isIdleModalOpen = false;
-    handleLogout();
-  }, IDLE_LOGOUT_MS);
-  const modal = el("div", { class: "approval-modal", style: "text-align: center; max-width: 320px;" });
-  
-  const mascotWrap = el("div", { style: "margin: -48px auto 16px; width: 80px; height: 80px; border-radius: 50%; background: var(--color-surface); padding: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);" });
-  mascotWrap.innerHTML = `
-    <svg viewBox="0 0 100 100" width="100%" height="100%">
-      <path d="M 20 80 Q 20 30 50 30 Q 80 30 80 80" fill="var(--color-primary-700)" />
-      <circle cx="35" cy="55" r="12" fill="white" />
-      <circle cx="65" cy="55" r="12" fill="white" />
-      <circle cx="32" cy="55" r="5" fill="var(--color-ink)" />
-      <circle cx="62" cy="55" r="5" fill="var(--color-ink)" />
-      <polygon points="45,65 55,65 50,75" fill="var(--color-gold)" />
-    </svg>
-  `;
-  
-  modal.append(
-    mascotWrap,
-    el("h3", { style: "margin-bottom: 8px; color: var(--color-ink);" }, "Are you still there?"),
-    el("p", { style: "color: var(--color-ink-soft); font-size: var(--fs-sm); margin-bottom: 24px; line-height: 1.5;" }, "For your security, you will be logged out in 2 minutes due to inactivity."),
-    el("button", {
-      class: "btn btn--primary",
-      style: "width: 100%; justify-content: center;",
-      onClick: () => {
-        overlay.remove();
-        isIdleModalOpen = false;
-        resetIdleTimer();
-      }
-    }, "I'm still here!")
-  );
-  
-  overlay.append(modal);
-  document.body.appendChild(overlay);
-}
-
-let throttleTimeout = null;
-function handleUserActivity() {
-  if (throttleTimeout) return;
-  throttleTimeout = setTimeout(() => {
-    resetIdleTimer();
-    throttleTimeout = null;
-  }, 1000);
-}
-
-let idleListenersAttached = false;
-function startIdleTimeoutWatcher() {
-  if (idleListenersAttached) {
-    resetIdleTimer(); // Re-trigger just in case
-    return;
-  }
-  idleListenersAttached = true;
-  const events = ["mousemove", "mousedown", "keydown", "touchstart", "scroll"];
-  events.forEach(e => document.addEventListener(e, handleUserActivity, { passive: true }));
-  resetIdleTimer();
-}
-
-  
-export function stopIdleTimeoutWatcher() {
-  clearTimeout(idleWarningTimer);
-  clearTimeout(idleLogoutTimer);
-  idleWarningTimer = null;
-  idleLogoutTimer = null;
-  isIdleModalOpen = false;
-  const existing = document.getElementById("idle-warning-overlay");
-  if (existing) existing.remove();
-  if (idleListenersAttached) {
-    const events = ["mousemove", "mousedown", "keydown", "touchstart", "scroll"];
-    events.forEach(e => document.removeEventListener(e, handleUserActivity, { passive: true }));
-    idleListenersAttached = false;
-  }
-}
-
-export function renderShell(app, profile, activePath, initialContent) {
-  teardownNotifListeners();
-  getCommandPalette().then((m) => m.initCommandPalette(profile)).catch(() => {});
+export function renderShell(app, profile, activePath, initialContent, pages = null, loadOfflinePages) {
+  const offline = offlineMode();
+  const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration, offline]);
+  const reuse = shellOwner === owner;
+  if (!reuse) stopShellListeners();
+  shellOwner = owner;
+  if (settingsUntil <= Date.now()) cachedSettings = null;
+  const enablePalette = () => getCommandPalette().then((m) => {
+    if (shellOwner === owner && !offlineMode()) m.initCommandPalette(profile);
+  }).catch(() => {});
+  if (!offline) enablePalette();
   // The whole shell rebuilds on every navigation, which would otherwise
   // reset the sidebar's scroll position back to the top each time.
   const previousSidebar = app.querySelector(".sidebar");
@@ -744,15 +548,8 @@ export function renderShell(app, profile, activePath, initialContent) {
   // The school name now lives in the topbar, above the page title.
   const schoolNameEl = el("div", { class: "topbar__school-name", title: cachedSettings?.schoolName || "School Portal" }, cachedSettings?.schoolName || "School Portal");
 
-  // Fetch the real school settings in the background (super_admin has
-  // no schoolId - they get the platform default look instead). Cached
-  // after the first load, so it won't flash back to the placeholder
-  // every time the shell re-renders on navigation.
-  if (profile.role === "super_admin") {
-    setSchoolNameText(schoolNameEl, "Platform Admin");
-    document.title = "Platform Admin";
-    setFavicon();
-  } else if (cachedSettings) {
+  // Reuse the school branding across navigation while refreshing it in the background.
+  if (cachedSettings) {
     if (cachedSettings.schoolName) setSchoolNameText(schoolNameEl, cachedSettings.schoolName);
     if (cachedSettings.logoUrl) {
       logoMount.innerHTML = "";
@@ -789,11 +586,7 @@ export function renderShell(app, profile, activePath, initialContent) {
   let mainNavBadge = null;
 
   for (const group of NAV) {
-    const visibleLinks = group.links.filter((l) =>
-      profile.role === "super_admin"
-        ? (l.roles || []).includes("super_admin")
-        : l.allRoles || (l.roles || []).includes(profile.role)
-    );
+    const visibleLinks = group.links.filter(link => link.allRoles || link.roles?.includes(profile.role));
     if (!visibleLinks.length) continue;
 
     const hasActiveLink = visibleLinks.some((l) => l.path === activePath);
@@ -824,6 +617,7 @@ export function renderShell(app, profile, activePath, initialContent) {
         {
           class: `nav-link${isActive ? " active" : ""}`,
           "data-tour": `nav-${link.path.slice(1)}`,
+          "data-route": link.path,
           title: link.text,
           onClick: () => navigate(link.path),
         },
@@ -901,7 +695,7 @@ export function renderShell(app, profile, activePath, initialContent) {
   sidebar.append(
     el("div", { class: "sidebar__footer" }, [
       `© ${new Date().getFullYear()} `,
-      el("b", {}, "ISKIFY360 ERP Softwares"),
+      el("b", {}, "ISKIFY360 Softwares"),
     ])
   );
 
@@ -1057,6 +851,7 @@ export function renderShell(app, profile, activePath, initialContent) {
         {
           type: "button",
           class: "topbar__profile-item",
+          "data-online-only": "",
           title: "View all keyboard shortcuts and letter jump instructions (Ctrl+K or ?)",
           onClick: () => {
             dropdown.classList.remove("open");
@@ -1069,25 +864,12 @@ export function renderShell(app, profile, activePath, initialContent) {
           el("kbd", { class: "topbar__search-kbd", style: "margin-left:auto; font-size:10px;" }, "Ctrl K / ?"),
         ]
       ),
-      ...(profile.role === "super_admin" ? [
-        el(
-          "button",
-          {
-            type: "button",
-            class: "topbar__profile-item",
-            onClick: () => {
-              dropdown.classList.remove("open");
-              location.hash = "/platform-settings";
-            },
-          },
-          [icon("settings"), "Platform Settings"]
-        ),
-      ] : []),
       el(
         "button",
         {
           type: "button",
           class: "topbar__profile-item",
+          "data-online-only": "",
           onClick: () => {
             dropdown.classList.remove("open");
             location.hash = "/change-password";
@@ -1140,74 +922,95 @@ export function renderShell(app, profile, activePath, initialContent) {
   // grid row previously did.
   const content = el("div", { class: "shell__content" }, [
     topbar,
-    mountTrialBanner(profile),
-    mountAnnouncementBanner(),
+    offline ? null : mountTrialBanner(profile),
+    (banner = mountAnnouncementBanner(latestAnnouncements)),
     main,
   ]);
   shell.append(content);
 
+  // Keep an open marks or attendance form intact across network changes.
+  // Its sidebar must still switch modes even when the router skips remounting.
+  stopModeWatch?.();
+  const syncNavigation = () => {
+    const local = offlineMode();
+    shell.classList.toggle("shell--offline", local);
+    for (const group of sidebar.querySelectorAll(".nav-group")) {
+      let visible = false;
+      for (const link of group.querySelectorAll("[data-route]")) {
+        const path = link.dataset.route;
+        const supported = pages ? pages.has(path) : ["/dashboard", "/attendance", "/marks", "/timetable", "/students"].includes(path);
+        link.hidden = local && !supported;
+        if (!link.hidden) visible = true;
+      }
+      group.hidden = !visible;
+    }
+    if (!local && offline) enablePalette();
+  };
+  const switchOffline = async () => {
+    syncNavigation();
+    if (!loadOfflinePages) return;
+    const saved = await loadOfflinePages().catch(() => new Set());
+    if (shell.isConnected && offlineMode()) {
+      pages = saved;
+      syncNavigation();
+    }
+  };
+  syncNavigation();
+  window.addEventListener("workspace-change", syncNavigation);
+  window.addEventListener("offline", switchOffline);
+  stopModeWatch = () => {
+    window.removeEventListener("workspace-change", syncNavigation);
+    window.removeEventListener("offline", switchOffline);
+    window.removeEventListener("workspace-verified", resumeEditorShell);
+  };
   app.replaceChildren(shell);
   sidebar.scrollTop = savedScrollTop;
 
   // Auto-launch the tour once per account, the first time it lands on the
-  // dashboard after login. Deferred a tick so the route's own content has
-  // painted underneath it, and skipped entirely for super_admin's minimal
-  // Schools-only shell where most of the tour's targets don't apply.
+  // dashboard after login. Deferred a tick so the route's own content has painted.
   // Also skipped on phone-width screens - same reason the tour trigger
   // button is hidden there (see [data-tour="tour-trigger"] in layout.css):
   // the tour points at sidebar text/search that's off-canvas and awkward
   // to reach on a phone. Left unmarked-as-seen so it still auto-plays the
   // first time this account opens the dashboard on a larger screen.
   const isPhoneWidth = window.matchMedia("(max-width: 860px)").matches;
-  if (activePath === "/dashboard" && profile.role !== "super_admin" && !isPhoneWidth && !hasSeenTour(profile.uid)) {
+  if (!offline && activePath === "/dashboard" && !isPhoneWidth && !hasSeenTour(profile.uid)) {
     markTourSeen(profile.uid);
     if (sidebar.classList.contains("sidebar--collapsed")) {
       saveSidebarCollapsed(false);
       applyCollapsedState(false);
     }
-    setTimeout(() => startTour(TOUR_STEPS), 400);
+    setTimeout(() => { if (shell.isConnected && !offlineMode()) startTour(TOUR_STEPS); }, 400);
   }
 
-  // -----------------------------------------------------------------------
-  // Admin account protection: watch for new-device login approval requests.
-  // Only runs for admin/super_admin roles. Uses a real-time Firestore
-  // listener to detect when someone (possibly the account holder from a
-  // new browser/device) is waiting for approval to complete their login.
-  // Shows a non-dismissible modal with device details and Approve/Deny.
-  // -----------------------------------------------------------------------
-  if (profile.role === "admin" || profile.role === "super_admin") {
-    // Tear down any previous listener (e.g. from a re-render of the shell
-    // on the same page without a full reload).
-    if (window.__jssApprovalUnsub) {
-      window.__jssApprovalUnsub();
-      window.__jssApprovalUnsub = null;
-    }
-    window.__jssApprovalUnsub = watchPendingApprovals(profile.uid, async (pending) => {
-      // Remove any existing approval modal before potentially showing a new one
-      document.getElementById("jss-approval-modal")?.remove();
-      if (!pending || pending.length === 0) return;
+  function listenForApprovals() {
+    if (profile.role !== "admin") return;
+    stopApprovalWatch?.();
+    stopApprovalWatch = watchDeviceApprovals(profile);
+  }
 
-      const unapproved = pending.filter(req => req.expiresAt > Date.now() && !dismissedApprovals.has(req.id));
-      if (unapproved.length === 0) return;
-
-      // Sort incoming by requestedAt descending so the newest request is always shown first
-      unapproved.sort((a, b) => {
-        const tA = a.requestedAt?.toDate ? a.requestedAt.toDate().getTime() : (a.requestedAt?.seconds ? a.requestedAt.seconds * 1000 : (typeof a.requestedAt === "string" ? new Date(a.requestedAt).getTime() : 0));
-        const tB = b.requestedAt?.toDate ? b.requestedAt.toDate().getTime() : (b.requestedAt?.seconds ? b.requestedAt.seconds * 1000 : (typeof b.requestedAt === "string" ? new Date(b.requestedAt).getTime() : 0));
-        return tB - tA;
-      });
-
-      // Show the most recent pending approval from an unapproved device
-      const req = unapproved[0];
-      showApprovalModal(req, profile);
-    });
+  // A verified reconnect intentionally preserves the current editor.
+  // Restore the listeners that were never started during cold offline boot.
+  function resumeEditorShell() {
+    if (shellOwner !== owner || !shell.isConnected || offlineMode() || main.querySelector("[data-offline-page]")) return;
+    listenForApprovals();
+    startNotifListeners(profile, mainNavBadge);
+  }
+  if (!offline && !reuse) listenForApprovals();
+  if (offline && ["/marks", "/attendance"].includes(activePath)) {
+    window.addEventListener("workspace-verified", resumeEditorShell, { once: true });
   }
 
   // -------------------------------------------------------------------------
   // Start the notification badge / OS push listener orchestration
   // -------------------------------------------------------------------------
-  requestOsPushPermission(profile.uid, profile.schoolId);
-  startNotifListeners(profile, mainNavBadge);
+  if (reuse) {
+    notifBadgeEl = mainNavBadge;
+    updateBadge(profile.uid);
+  } else if (!offline) {
+    if (!disconnected()) requestOsPushPermission(profile.uid, profile.schoolId);
+    startNotifListeners(profile, mainNavBadge);
+  }
   startIdleTimeoutWatcher();
 
   return main;

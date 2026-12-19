@@ -8,7 +8,8 @@ import {
   where,
   limit,
   orderBy,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  onSnapshot,
+} from "./firestore.js";
 import { auth, db } from "../firebase-config.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 
@@ -72,6 +73,24 @@ export async function listAllPlatformTickets(statusFilter = null) {
       if (a.status !== b.status) return a.status === "open" ? -1 : 1;
       return (b.raisedAt?.seconds || 0) - (a.raisedAt?.seconds || 0);
     });
+}
+
+export function subscribeToPlatformTickets(onChange, onError) {
+  const recent = query(collection(db, "support_tickets"), orderBy("raisedAt", "desc"), limit(100));
+  return onSnapshot(recent, (snapshot) => onChange(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onError);
+}
+
+export async function lookupSupportAccount(value) {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error("Sign in to use support lookup.");
+  const response = await fetch("/.netlify/functions/support-account-lookup", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query: value }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.school) throw new Error(data?.error || "Couldn’t load the account snapshot.");
+  return data;
 }
 
 export async function listErrorLogs(codeQuery = null) {

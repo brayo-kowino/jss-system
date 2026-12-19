@@ -1,22 +1,18 @@
 // ==========================================================================
 // Emergency Platform Killswitch & Maintenance Service
 //
-// Allows Super Administrators to globally cut off inbound Firestore client
-// connections, freeze pending background writes / auto-saves, and mount
-// a full-screen maintenance lockdown across all connected client tabs worldwide.
+// Surfaces the school-access lockdown and pauses school browsers while active.
 // ==========================================================================
 
 import {
   doc,
-  getDoc,
-  setDoc,
   onSnapshot,
-  serverTimestamp,
   enableNetwork,
   disableNetwork,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "../firebase-config.js";
-import { logAction } from "./audit.service.js";
+import { getDoc } from "./firestore.js";
+import { securityRequest } from "./session-security.js";
 
 export const MAINTENANCE_DOC_PATH = ["platform_settings", "maintenance"];
 export const LOCKDOWN_EVENT = "eeskia-platform-lockdown";
@@ -55,16 +51,8 @@ export function isPlatformLockedDown() {
  * Reads the latest maintenance document directly from Firestore.
  */
 export async function fetchMaintenanceStatus() {
-  try {
-    const snap = await getDoc(doc(db, ...MAINTENANCE_DOC_PATH));
-    if (snap.exists()) {
-      activeState = { ...activeState, ...snap.data() };
-      return activeState;
-    }
-  } catch (err) {
-    console.warn("[maintenance] Failed to fetch maintenance status:", err);
-  }
-  return { ...activeState, active: false };
+  const snap = await getDoc(doc(db, ...MAINTENANCE_DOC_PATH));
+  return snap.data() ?? { active: false };
 }
 
 /**
@@ -76,6 +64,7 @@ export function subscribeMaintenanceStatus(callback) {
     return onSnapshot(
       ref,
       (snap) => {
+        if (snap.metadata?.fromCache) return;
         if (snap.exists()) {
           activeState = { ...activeState, ...snap.data() };
         } else {
@@ -99,43 +88,10 @@ export function subscribeMaintenanceStatus(callback) {
 }
 
 /**
- * Engages or disengages the platform emergency killswitch.
- * Only callable by super_admin per firestore.rules.
+ * Requests a server-verified lockdown change.
  */
-export async function setEmergencyKillswitch(superAdminUid, { active, reason, estimatedDuration }) {
-  if (!superAdminUid) {
-    throw new Error("Super admin credentials required to alter platform killswitch.");
-  }
-
-  const ref = doc(db, ...MAINTENANCE_DOC_PATH);
-  const payload = {
-    active: Boolean(active),
-    reason: (reason || "").trim() || "Emergency platform maintenance. Inbound connections paused.",
-    estimatedDuration: (estimatedDuration || "").trim() || "Temporary",
-    updatedAt: serverTimestamp(),
-    updatedBy: superAdminUid,
-  };
-
-  if (active) {
-    payload.activatedAt = serverTimestamp();
-    payload.activatedBy = superAdminUid;
-  } else {
-    payload.deactivatedAt = serverTimestamp();
-    payload.deactivatedBy = superAdminUid;
-  }
-
-  await setDoc(ref, payload, { merge: true });
-
-  await logAction(
-    superAdminUid,
-    active ? "activate_emergency_killswitch" : "deactivate_emergency_killswitch",
-    "platform_settings",
-    "maintenance",
-    { reason: payload.reason, estimatedDuration: payload.estimatedDuration }
-  );
-
-  activeState = { ...activeState, ...payload };
-  return activeState;
+export function setEmergencyKillswitch({ active, reason, estimatedDuration, confirmation, code }) {
+  return securityRequest("/platform-lockdown", { active, reason, estimatedDuration, confirmation, code });
 }
 
 /**
@@ -156,7 +112,7 @@ export function stopMaintenanceWatchdog() {
  */
 export function initMaintenanceWatchdog(getProfileFn) {
   currentProfileGetter = getProfileFn;
-  stopMaintenanceWatchdog();
+  if (watchdogUnsubscribe) return watchdogUnsubscribe;
 
   // If there is no authenticated profile, do NOT start an unauthenticated Firestore stream
   const profile = typeof currentProfileGetter === "function" ? currentProfileGetter() : null;
@@ -178,7 +134,28 @@ export function initMaintenanceWatchdog(getProfileFn) {
 /**
  * Enforces the maintenance policy on the current browser tab.
  */
+let recoveryListener;
+async function watchRestoration() {
+  const [{ initializeApp, deleteApp }, { getFirestore }, config] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
+    import("../firebase-config.js"),
+  ]);
+  const probe = initializeApp(config.firebaseApp.options, "maintenance-recovery");
+  config.attachAppCheck(probe);
+  const stop = onSnapshot(doc(getFirestore(probe), ...MAINTENANCE_DOC_PATH), { includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache || snap.data()?.active) return;
+    activeState = { active: false };
+    void applyClientMaintenancePolicy(activeState);
+  });
+  return () => { stop(); void deleteApp(probe); };
+}
+
 export async function applyClientMaintenancePolicy(state) {
+  if (!state.active && recoveryListener) {
+    recoveryListener.then(stop => stop?.());
+    recoveryListener = null;
+  }
   const profile = typeof currentProfileGetter === "function" ? currentProfileGetter() : null;
   const isSuperAdmin = profile?.role === "super_admin";
 
@@ -197,6 +174,7 @@ export async function applyClientMaintenancePolicy(state) {
       mountSuperAdminWarningBanner(state);
     } else {
       if (typeof window !== "undefined") window.__eeskiaEmergencyLockdown = true;
+      try { localStorage.setItem("eeskia_lockdown", "1"); } catch {}
       // Normal staff / students / anonymous visitors: SEVER NETWORK & LOCK SCREEN
       removeSuperAdminWarningBanner();
       if (!isNetworkDisabledByKillswitch) {
@@ -218,9 +196,15 @@ export async function applyClientMaintenancePolicy(state) {
       }
 
       mountLockdownOverlay(state);
+      // The main listener cannot observe recovery while its network is disabled.
+      // This public, read-only probe uses a separate Firebase instance.
+      if (!recoveryListener && !import.meta.env.TEST) {
+        recoveryListener = watchRestoration().catch(() => { recoveryListener = null; });
+      }
     }
   } else {
     // Normal operation
+    try { localStorage.removeItem("eeskia_lockdown"); } catch {}
     if (typeof window !== "undefined") window.__eeskiaEmergencyLockdown = false;
     removeSuperAdminWarningBanner();
     removeLockdownOverlay();
@@ -361,8 +345,7 @@ function mountLockdownOverlay(state) {
         text-align: left;
         line-height: 1.5;
       ">
-        <strong style="color: #334155;">Data Protection Active:</strong>
-        All client-side database connections have been temporarily disconnected to ensure zero data corruption. Auto-saves and unsaved background syncs are paused.
+        School data access is paused. This browser has paused autosaves and background sync.
       </div>
 
       <button id="eeskia-recheck-btn" style="
@@ -443,9 +426,9 @@ function mountSuperAdminWarningBanner(state) {
   bannerElement.innerHTML = `
     <div style="display:flex; align-items:center; gap:8px;">
       <span style="font-size: 16px;">🚨</span>
-      <span>EMERGENCY PLATFORM KILLSWITCH IS ACTIVE — Inbound client Firestore connections are severed worldwide.</span>
+      <span>Emergency lockdown is active. School data access is paused.</span>
     </div>
-    <a href="#/platform-settings?tab=security" style="
+    <a href="/admin/#/platform-settings?tab=security" style="
       background: #FFFFFF;
       color: #DC2626;
       padding: 4px 10px;
@@ -454,7 +437,7 @@ function mountSuperAdminWarningBanner(state) {
       font-size: 12px;
       white-space: nowrap;
     ">
-      Manage Killswitch
+      Manage lockdown
     </a>
   `;
 }

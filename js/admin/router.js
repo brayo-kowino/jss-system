@@ -1,0 +1,107 @@
+import { getAuthGateStatus, getCurrentProfile } from "../services/auth.service.js";
+import { SCHOOL_HOME } from "../services/portal-location.js";
+import { parseDeepLink } from "../services/deep-link.service.js";
+import { bounded } from "../services/query-cache.js";
+import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "../components/auth-gate.js";
+import { el, skeletonPage } from "../utils.js";
+import { renderInlineError, showFatalError } from "../error-handler.js";
+import { mountAdminLogin } from "./login.js";
+import { closeAdminShell, renderAdminShell } from "./shell.js";
+import { ADMIN_DEFAULT_PATH, adminRoutes } from "./routes.js";
+
+const gates = {
+  approval: renderApprovalGate,
+  "2fa": renderTwoFactorGate,
+  device_limit: renderDeviceLimitGate,
+  registration_error: renderRegistrationErrorGate,
+};
+let generation = 0;
+let lastUid;
+
+function goToOverview() {
+  history.replaceState(null, "", `#${ADMIN_DEFAULT_PATH}`);
+  return renderAdminRoute();
+}
+
+export async function renderAdminRoute() {
+  const app = document.getElementById("app");
+  if (!app) return;
+  const token = ++generation;
+  const current = () => token === generation;
+
+  try {
+    const profile = getCurrentProfile();
+    if (!profile || profile.role !== "super_admin") {
+      closeAdminShell();
+      lastUid = null;
+      if (profile) {
+        app.replaceChildren();
+        location.replace(SCHOOL_HOME);
+      } else {
+        document.title = "Eeskia Admin";
+        mountAdminLogin(app, renderAdminRoute);
+      }
+      return;
+    }
+
+    if (lastUid !== profile.uid) {
+      closeAdminShell();
+      app.replaceChildren(el("div", { class: "admin-entry", role: "status" }, "Checking administrator access…"));
+      lastUid = profile.uid;
+    }
+
+    if (profile.mustChangePassword) {
+      closeAdminShell();
+      const view = await adminRoutes["/change-password"].view();
+      if (!current()) return;
+      const content = await view.render({ profile, forced: true });
+      if (!current()) return;
+      content.classList.add("admin-forced-password");
+      app.replaceChildren(content);
+      view.init({ onDone: goToOverview });
+      return;
+    }
+
+    const gate = await getAuthGateStatus(profile);
+    if (!current()) return;
+    if (gate) {
+      closeAdminShell();
+      const renderGate = gates[gate.type] || renderRegistrationErrorGate;
+      renderGate(gate, renderAdminRoute);
+      return;
+    }
+
+    const { path: requested, params } = parseDeepLink(location.hash);
+    const path = ["/", "/login"].includes(requested) ? ADMIN_DEFAULT_PATH : requested;
+    if (requested === "/login") history.replaceState(null, "", `#${ADMIN_DEFAULT_PATH}`);
+    const route = Object.hasOwn(adminRoutes, path) ? adminRoutes[path] : null;
+    const mount = renderAdminShell(app, profile, path, route?.title || "Page not found");
+    if (!route) {
+      mount.replaceChildren(el("div", { class: "platform-admin__surface admin-console__missing" }, [
+        el("p", {}, "This page isn’t available in the admin console."),
+        el("a", { href: `#${ADMIN_DEFAULT_PATH}`, class: "btn btn--primary" }, "Back to overview"),
+      ]));
+      return;
+    }
+
+    mount.replaceChildren(skeletonPage({ cards: path === ADMIN_DEFAULT_PATH ? 4 : 0, rows: 5 }));
+    const options = { profile, title: route.title, params, onBack: goToOverview, onDone: goToOverview };
+    try {
+      const view = await bounded(route.view(), 30000);
+      if (!current()) return;
+      const content = await bounded(view.render(options), 60000);
+      if (!current()) return;
+      mount.replaceChildren(content);
+      await view.init?.({ ...options, content });
+    } catch (error) {
+      if (current()) renderInlineError(mount, error, {
+        context: { where: `admin:${path}` }, pageTitle: route.title,
+        onRetry: renderAdminRoute, homePath: ADMIN_DEFAULT_PATH, homeLabel: "Go to overview",
+      });
+    }
+  } catch (error) {
+    if (!current()) return;
+    closeAdminShell();
+    showFatalError(error, { where: "admin.route" });
+  }
+}

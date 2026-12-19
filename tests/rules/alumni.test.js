@@ -7,7 +7,7 @@ const session = vi.hoisted(() => ({ db: null }));
 vi.mock("../../js/firebase-config.js", () => ({ get db() { return session.db; } }));
 vi.mock("../../js/services/auth.service.js", () => ({
   getCurrentSchoolId: () => "school-a",
-  getCurrentProfile: () => ({ uid: "registrar-a", role: "registrar" }),
+  getCurrentProfile: () => ({ schoolId: "school-a", uid: "registrar-a", role: "registrar" }),
 }));
 
 import { issueAlumniCertificate, listAlumni, listAlumniCertificates } from "../../js/services/alumni.service.js";

@@ -10,13 +10,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js";
 import {
   getAuth,
-  setPersistence,
-  browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore,
   memoryLocalCache,
-  clearIndexedDbPersistence,
   enableNetwork,
   disableNetwork,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -75,34 +72,15 @@ if (!isTestEnvironment) {
 export const auth = getAuth(firebaseApp);
 
 export const db = initializeFirestore(firebaseApp, { localCache: memoryLocalCache() });
-// Clear any IndexedDB cache created by an earlier build before the first query.
-if (!isTestEnvironment) await clearIndexedDbPersistence(db).catch(() => {});
-
-// ==========================================================================
-// Keep Firestore's network layer in sync with the browser's own online/
-// offline signal, instead of leaving every read to discover a dead
-// connection on its own. Left alone, getDoc()/getDocs() always attempt a
-// server round-trip first (see query-cache.js's header comment) and only
-// fall back to persistentLocalCache once the SDK's internal connection
-// probe gives up - which isn't instant, especially for a connection that
-// dies mid-session rather than a clean "airplane mode" toggle. Aggregate
-// reads (getCountFromServer/getAggregateFromServer, used on the dashboard)
-// have no cache fallback at all and just hang the same way until that
-// probe resolves.
-//
-// disableNetwork() short-circuits that: every subsequent read is served
-// straight from the local cache with no server attempt, so a view that's
-// already fetched its data once doesn't sit on a spinner waiting to
-// discover what navigator.onLine already told us. enableNetwork() reverses
-// it the moment we're back. Writes queued while disabled still flush
-// automatically once network is re-enabled, same as Firestore's normal
-// offline queueing - this only changes how fast reads notice we're offline.
+// The SDK cache is per tab. Trusted offline data is managed separately.
+// Never erase an older SDK's unsent writes at startup.
 if (typeof window !== "undefined") {
-  const syncNetworkState = () => {
-    if (window.__eeskiaEmergencyLockdown) return;
-    const op = navigator.onLine ? enableNetwork(db) : disableNetwork(db);
-    op.catch(() => {}); 
+  const reconnect = () => {
+    if (!isTestEnvironment) attachAppCheck(firebaseApp);
+    if (!window.__eeskiaEmergencyLockdown && navigator.onLine) enableNetwork(db).catch(() => {});
   };
-  window.addEventListener("actually-online", syncNetworkState);
-  window.addEventListener("offline", syncNetworkState);
+  const disconnect = () => disableNetwork(db).catch(() => {});
+  window.addEventListener("actually-online", reconnect);
+  window.addEventListener("offline", disconnect);
+  if (!navigator.onLine) disconnect();
 }

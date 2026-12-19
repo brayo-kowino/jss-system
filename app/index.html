@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-icons-pending>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -44,19 +44,19 @@
   })();
 </script>
 
+<link rel="preload" href="/fonts/material-symbols-rounded.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="manifest" href="/site.webmanifest" />
 <link rel="stylesheet" href="../css/variables.css" />
 <link rel="stylesheet" href="../css/base.css" />
 <link rel="stylesheet" href="../css/layout.css" />
 <link rel="stylesheet" href="../css/components.css" />
+<link rel="stylesheet" href="../css/offline.css" />
 <link rel="stylesheet" href="../css/datepicker.css" />
 <link rel="stylesheet" href="../css/report-card.css" />
 <link rel="stylesheet" href="../css/newsletter.css" />
 <link rel="stylesheet" href="../css/tour.css" />
 <link rel="stylesheet" href="../css/school-settings.css" />
 <link rel="stylesheet" href="../css/records-workspace.css" />
-<link rel="stylesheet" href="../css/platform-admin.css" />
-<link rel="stylesheet" href="../css/platform-announcements.css" />
 
 <link rel="stylesheet" href="../css/fonts.css" />
 <link rel="icon" type="image/png" href="/assets/logo.png" />
@@ -164,7 +164,7 @@
     } catch (e) {
       // If the retry cannot be recorded or started, leave recovery to the user.
     }
-    showBootFallback("This is taking longer than expected to load. The internet connection may be slow.");
+    showBootFallback("The workspace still hasn’t opened after the startup check.");
   }
   function armTimer(customMs) {
     if (settled) return;
@@ -175,7 +175,10 @@
 
   window.__jssBootPing = armTimer;
   window.__jssBootOk = bootReady;
-  window.__jssCancelWatchdog = settle;
+  window.__jssIconFailure = function () {
+    showBootFallback("Check your connection before reloading the app.", "Icons couldn’t load");
+    settle();
+  };
   armTimer(90000);
 
   window.addEventListener("error", function (e) {
@@ -189,21 +192,14 @@
       clearTimeout(timer);
       window.removeEventListener("online", recoverAfterTimeout);
       showBootFallback(
-        "A required file failed to load. This is usually a connection issue.",
+        "A required app file didn’t load. Reload to request a fresh copy.",
         "Eeskia couldn't start",
-        forceReloadWithCachePurge
+        reloadLatestBuild
       );
     }
   }, true);
 
-  function forceReloadWithCachePurge() {
-    try {
-      if (window.caches) {
-        caches.keys().then(function(keys) {
-          keys.forEach(function(k) { caches.delete(k); });
-        });
-      }
-    } catch (e) {}
+  function reloadLatestBuild() {
     try {
       var url = new URL(location.href);
       url.searchParams.set("_v", Date.now().toString(36));
@@ -224,12 +220,8 @@
           '<h2 style="color:#0B2545;margin:0 0 8px;font-family:Georgia,serif;">' + (title || "Eeskia couldn't start") + '</h2>' +
           '<p style="color:#5C6A73;margin:0 0 12px;line-height:1.5;">' +
             reason +
-            ' Your data is safe and nothing has been lost or changed.' +
           '</p>' +
           '<button type="button" style="background:#14538A;color:#fff;border:none;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;">Reload page</button>' +
-          '<p style="color:#5C6A73;font-size:12px;margin-top:16px;">' +
-            'If this keeps happening, check your internet connection or report the issue to us.' +
-          '</p>' +
         '</div>' +
       '</div>';
     app.querySelector("button").addEventListener("click", function () {

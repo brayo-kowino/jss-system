@@ -71,7 +71,7 @@ vi.mock("../../js/services/pdf.util.js", async (importOriginal) => ({
 import {
   assignDoubleSlot, assignSlot, clearClassTimetableSlots, clearDoubleSlot, createSharedTimetable, getMasterTimetable,
   getTeacherTimetable, getTimetableRoomMode, listPeriods, loadTimetableDraftInputs, markSlotFree,
-  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod, DEFAULT_PERIODS, defaultTimetablePlan,
+  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod, resetToStandardPeriods, DEFAULT_PERIODS, defaultTimetablePlan,
 } from "../../js/services/timetable.service.js";
 import { listClasses, listSubjects } from "../../js/services/academic.service.js";
 import { triggerBlobDownload } from "../../js/services/pdf.util.js";
@@ -115,6 +115,76 @@ describe("Publishing a timetable draft", () => {
     await assignSlot("admin", { ...invalid, periodId: "p1" });
     await expect(updatePeriod("admin", "p1", { ...late, startTime: "14:00", endTime: "14:40" })).rejects.toThrow(/morning/);
     expect(firestore.docs.get("periods/p1").startTime).toBe("08:00");
+  });
+
+  it("rejects saving a newly assigned lesson outside the grade's current curriculum", async () => {
+    const subject = { code: "SCI", name: "Integrated Science", curriculumStages: ["junior"] };
+    const slot = { grade: "Grade 5", day: "Monday", periodId: "p1", subjectCode: subject.code };
+    listSubjects.mockResolvedValueOnce([subject]);
+    await expect(assignSlot("admin", slot)).rejects.toThrow(/Integrated Science.*Grade 5/);
+    const base = await loadTimetableDraftInputs();
+    listSubjects.mockResolvedValueOnce([subject]);
+    await expect(publishTimetableDraft("admin", { slots: [slot], issues: [], plan: [] }, base))
+      .rejects.toThrow(/Integrated Science.*Grade 5/);
+    expect(await getMasterTimetable(true)).toEqual([{ ...legacy, id: "legacy-slot" }]);
+  });
+
+  it("keeps level schedules separate and rejects cross-level bookings when periods overlap", async () => {
+    firestore.docs.delete("timetable_slots/legacy-slot");
+    firestore.docs.set("periods/junior", { schoolId: "school", name: "Period 1", startTime: "08:35", endTime: "09:15", curriculumStage: "junior" });
+    firestore.docs.set("periods/lower", { schoolId: "school", name: "Period 1", startTime: "08:00", endTime: "08:30", curriculumStage: "lowerPrimary" });
+    const lower = { ...legacy, grade: "Grade 2", periodId: "lower", teacherId: "teacher" };
+    const junior = { ...legacy, periodId: "junior", teacherId: "teacher" };
+    await expect(assignSlot("admin", { ...junior, periodId: "lower" })).rejects.toThrow(/outside the bell schedule/);
+    await assignSlot("admin", lower);
+    await assignSlot("admin", junior);
+    await expect(updatePeriod("admin", "lower", { name: "Period 1", endTime: "08:40" })).rejects.toThrow(/double-booked/);
+    expect(firestore.docs.get("periods/lower").endTime).toBe("08:30");
+    await expect(resetToStandardPeriods("admin", "prePrimary")).rejects.toThrow("Choose a curriculum level.");
+    await resetToStandardPeriods("admin", "upperPrimary");
+    expect(await listPeriods(true)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "junior", curriculumStage: "junior", endTime: "09:15" }),
+      expect.objectContaining({ id: "lower", curriculumStage: "lowerPrimary", endTime: "08:30" }),
+      expect.objectContaining({ name: "Period 1", curriculumStage: "upperPrimary", startTime: "08:00", endTime: "08:40" }),
+    ]));
+  });
+
+  it("groups the bell schedules and loads lower-primary times without changing JSS or the shared schedule", async () => {
+    listClasses.mockResolvedValueOnce([{ grade: "Grade 3", streams: [] }, { grade: "Grade 7", streams: [] }]);
+    firestore.docs.set("periods/upper", { schoolId: "school", name: "Upper lesson", startTime: "08:30", endTime: "09:10", curriculumStage: "upperPrimary" });
+    firestore.docs.set("periods/junior", { schoolId: "school", name: "Junior lesson", startTime: "08:00", endTime: "08:40", curriculumStage: "junior" });
+    firestore.docs.set("periods/old-pp", { schoolId: "school", name: "Old period", startTime: "07:30", endTime: "08:00", curriculumStage: "prePrimary" });
+    await listPeriods(true);
+    const context = { profile: { role: "admin", uid: "admin" }, params: { tab: "periods" } };
+    document.body.append(await timetableView.render(context));
+    const card = stage => document.querySelector(`[data-bell-stage="${stage}"]`);
+    const editor = () => document.querySelector("#tt-bell-editor");
+    expect(card("upperPrimary").closest('[role="group"]').getAttribute("aria-label")).toBe("Primary");
+    expect(card("junior").closest('[role="group"]').getAttribute("aria-label")).toBe("Junior Secondary");
+    expect(card("prePrimary")).toBeNull();
+    expect(editor().textContent).toContain("Junior lesson");
+    card("upperPrimary").click();
+    expect(editor().textContent).toContain("Upper lesson");
+    expect(editor().textContent).not.toContain("Junior lesson");
+    card("lowerPrimary").click();
+    expect(editor().textContent).toContain("Using the shared schedule");
+    expect(editor().textContent).not.toMatch(/\bnull\b/);
+    expect(card("lowerPrimary").textContent).toContain("30 min");
+    const button = (label, root = document) => [...root.querySelectorAll("button")]
+      .find(el => el.textContent.trim() === label);
+    [...editor().querySelectorAll("button")].find(el => el.textContent.includes("Add Custom Period")).click();
+    const periodDialog = document.querySelector(".modal");
+    expect(periodDialog.textContent).not.toMatch(/\bnull\b/);
+    periodDialog.querySelector(".modal__close").click();
+    const starter = [...editor().querySelectorAll("button")].find(el => el.textContent.includes("Load starter schedule"));
+    starter.click();
+    button("Load schedule", document.querySelector(".modal")).click();
+    await vi.waitFor(() => expect(card("lowerPrimary").textContent).toContain("8 saved periods"));
+    const lower = (await listPeriods(true)).filter(({ curriculumStage }) => curriculumStage === "lowerPrimary");
+    expect(lower.find(period => period.name === "Period 1").endTime).toBe("08:30");
+    expect(firestore.docs.get("periods/p1").endTime).toBe("08:40");
+    expect(firestore.docs.get("periods/junior").name).toBe("Junior lesson");
+    expect(firestore.docs.has("periods/old-pp")).toBe(true);
   });
 
   it("counts the revised teacher workload on manual edits and rejects overloaded drafts", async () => {
@@ -265,6 +335,36 @@ describe("Publishing a timetable draft", () => {
     });
   });
 
+  it("defaults to JSS and scopes the master chart and Excel export to the selected group", async () => {
+    listClasses.mockResolvedValueOnce([
+      { grade: "PP2", streams: [] }, { grade: "Grade 3", streams: [] },
+      { grade: "Grade 6", streams: [] }, { grade: "Grade 7", streams: ["Blue"] },
+    ]);
+    firestore.docs.set("timetable_slots/primary", { ...legacy, grade: "Grade 6", stream: "", subjectCode: "SCI-TECH" });
+    await listPeriods(true);
+    await getMasterTimetable(true);
+    triggerBlobDownload.mockClear();
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const scope = (label) => [...document.querySelectorAll('[aria-label="Master timetable scope"] button')]
+      .find((button) => button.textContent === label);
+    const rows = () => [...new Set([...document.querySelectorAll(".tt-chart-class[scope=row]")].map((row) => row.textContent))];
+    expect(scope("JSS").getAttribute("aria-pressed")).toBe("true");
+    expect(rows()).toEqual(["Grade 7 Blue"]);
+
+    scope("Primary").click();
+    expect(rows()).toEqual(["Grade 3", "Grade 6"]);
+    [...document.querySelectorAll("button")].find((button) => button.textContent.includes("Export Excel (.xlsx)")).click();
+    await vi.waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(expect.any(Blob), expect.stringContaining("Primary")));
+    const [blob] = triggerBlobDownload.mock.calls[0];
+    const XLSX = await import("xlsx/xlsx.mjs");
+    const workbook = XLSX.read(await blob.arrayBuffer());
+    const flat = XLSX.utils.sheet_to_json(workbook.Sheets["All Lessons Flat"]);
+    expect(flat.map(({ Grade }) => Grade)).toEqual(["Grade 6"]);
+
+    scope("Combined").click();
+    expect(rows()).toEqual(["PP2", "Grade 3", "Grade 6", "Grade 7 Blue"]);
+  });
+
   it("takes the user from a 41-of-40 warning directly to Grade 5 suggestions while preserving the Grade 7 plan", async () => {
     const courses = ["MATH", "ENG", "KIS", "CRE", "SST", "AGR", "CRA", "PPI", "SCI", "PTS", "SCT"]
       .map((code) => ({ code, name: code }));
@@ -294,6 +394,78 @@ describe("Publishing a timetable draft", () => {
     button("Preview timetable").click();
     await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("75 of 75 requested lessons placed"));
     expect(firestore.docs.get("timetable_slots/school__timetable_state").plan).toEqual(shared);
+  });
+
+  it("shows separate class plans and publishes each allocation against the matching bells", async () => {
+    listClasses.mockResolvedValueOnce([
+      { grade: "Grade 2", streams: [] }, { grade: "Grade 5", streams: [] }, { grade: "Grade 7", streams: ["Blue"] },
+    ]);
+    firestore.docs.set("periods/lower", { schoolId: "school", name: "Period 1",
+      startTime: "08:00", endTime: "08:30", curriculumStage: "lowerPrimary" });
+    firestore.docs.set("periods/junior", { schoolId: "school", name: "Period 1",
+      startTime: "08:40", endTime: "09:20", curriculumStage: "junior" });
+    await listPeriods(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const button = label => [...document.querySelectorAll("button")].find(node => node.textContent.includes(label));
+    button("Generate timetable").click();
+    await vi.waitFor(() => expect(button("Preview timetable")).toBeDefined());
+    const picker = document.querySelector("#tt-plan-scope");
+    const plans = [
+      ["Grade 2", "Lower Primary", "Lower Primary", 2, "lower"],
+      ["Grade 5", "Upper Primary", "Shared bell schedule", 3, "p1"],
+      ["Grade 7 Blue", "Junior School (JSS)", "Junior School (JSS)", 4, "junior"],
+    ];
+    for (const [name, group, bell, count] of plans) {
+      const option = [...picker.options].find(node => node.textContent === name);
+      expect(option.parentElement.label).toBe(group);
+      picker.value = option.value;
+      picker.dispatchEvent(new Event("change"));
+      expect(document.querySelector(".tt-plan-bell-hint").textContent).toBe(`${bell} · 5 teaching periods per week`);
+      const input = document.querySelector('[aria-label="Weekly periods for Mathematics"]');
+      input.value = String(count);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    button("Preview timetable").click();
+    await vi.waitFor(() => expect(button("Replace saved timetable")).toBeDefined());
+    button("Replace saved timetable").click();
+    await vi.waitFor(async () => {
+      const slots = await getMasterTimetable(true);
+      expect(slots).toHaveLength(9);
+      for (const [, , , count, period] of plans) {
+        expect(slots.filter(slot => slot.periodId === period)).toHaveLength(count);
+      }
+    });
+  });
+
+  it("filters manual lesson choices and class plan rows by curriculum", async () => {
+    listClasses.mockResolvedValueOnce([{ grade: "Grade 5", streams: [] }, { grade: "Grade 7", streams: ["Blue"] }]);
+    listSubjects.mockResolvedValueOnce([
+      { code: "SCI-TECH", name: "Science and Technology", curriculumStages: ["upperPrimary"] },
+      { code: "SCI", name: "Integrated Science", curriculumStages: ["junior"] },
+    ]);
+    await listPeriods(true);
+    await getMasterTimetable(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const lesson = [...document.querySelectorAll(".tt-chart-cell-button")].find((node) => node.textContent.includes("ENG"));
+    lesson.click();
+    await vi.waitFor(() => expect(document.querySelector(".tt-slot-modes")).not.toBeNull());
+    const editor = document.querySelector(".tt-slot-modes").closest("form");
+    const options = [...editor.querySelectorAll("select option")].map(({ value }) => value);
+    expect(options).toContain("SCI");
+    expect(options).not.toContain("SCI-TECH");
+    const overlay = editor.closest(".modal-backdrop");
+    overlay.click();
+
+    const button = [...document.querySelectorAll("button")].find((n) => n.textContent.includes("Generate timetable"));
+    button.click();
+    await vi.waitFor(() => expect(document.querySelector("#tt-plan-scope")).not.toBeNull());
+    const scope = document.querySelector("#tt-plan-scope");
+    const primaryOption = [...scope.options].find((option) => option.textContent === "Grade 5");
+    scope.value = primaryOption.value;
+    scope.dispatchEvent(new Event("change"));
+    const visible = [...document.querySelectorAll(".tt-plan-table tbody tr:not([hidden])")].map((row) =>
+      row.querySelector("th").textContent);
+    expect(visible).toEqual(["Science and Technology"]);
   });
 
   it("opens the editor without null text and keeps a marked free slot when previewing", async () => {

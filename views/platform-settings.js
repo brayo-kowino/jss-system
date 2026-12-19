@@ -25,7 +25,7 @@ import {
   disable2FA,
 } from "../js/services/two-factor.service.js";
 import { auth } from "../js/firebase-config.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { platformIntro } from "../js/components/platform-admin.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
@@ -54,7 +54,7 @@ function getActiveTabFromUrl() {
   return "security";
 }
 
-export async function render({ profile }) {
+export async function render({ profile, params }) {
   if (profile.role !== "super_admin") {
     return el("div", { class: "card", style: "padding:var(--sp-6); text-align:center;" }, [
       icon("lock", "text-danger", "style: font-size:48px;"),
@@ -64,7 +64,7 @@ export async function render({ profile }) {
   }
 
   [securitySettings, emailSettings, trialConfig, trustedDevices, has2FA, maintenanceState] = await Promise.all([
-    getPlatformSecuritySettings(),
+    getPlatformSecuritySettings().catch(() => null),
     getPlatformEmailSettings(),
     getPlatformTrialConfig(),
     listTrustedDevices(profile.uid).catch(() => null),
@@ -113,7 +113,7 @@ export async function render({ profile }) {
     tabsNav.querySelector(`[data-tab="${id}"]`).focus();
   });
 
-  panels.security.append(buildSecurityTab(profile));
+  panels.security.append(buildSecurityTab(profile, params?.section === "lockdown"));
   panels.email.append(buildEmailTab(profile));
   panels.trials.append(buildTrialsTab(profile));
   panels.account.append(buildAccountTab(profile));
@@ -141,11 +141,11 @@ function switchTab(tabId, tabsNav, panels) {
 // Tab 1: Security & Devices
 // =========================================================================
 
-function buildSecurityTab(profile) {
+function buildSecurityTab(profile, prioritizeLockdown) {
   const container = el("div", { class: "platform-admin__settings-grid" });
   const devices = trustedDevices || [];
 
-  // 0. Emergency Platform Killswitch (Inbound Cutoff)
+  // Emergency school-access lockdown
   const isKillswitchActive = maintenanceState?.active === true;
   const killswitchCard = el("div", {
     class: `platform-admin__surface platform-admin__settings-card platform-admin__wide${isKillswitchActive ? " platform-admin__settings-card--attention" : ""}`,
@@ -157,7 +157,7 @@ function buildSecurityTab(profile) {
           "Emergency platform lockdown",
         ]),
         el("p", { class: "text-muted text-xs", style: "margin:4px 0 0;" },
-          "Pause school access and autosaves during a platform incident."
+          "Pause school data access and connected school workspaces during an incident."
         ),
       ]),
       el("span", {
@@ -177,61 +177,76 @@ function buildSecurityTab(profile) {
 
     el("div", { class: "platform-admin__actions" }, [
       maintenanceState === null ? el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: reloadSettings }, "Retry status")
+        : has2FA !== true
+        ? el("p", { class: "text-muted text-sm" }, has2FA === null
+            ? "Authenticator status is unavailable." : "Set up an authenticator to manage lockdown.")
         : isKillswitchActive
         ? el("button", {
             type: "button",
             class: "btn btn--success btn--sm",
-            onClick: () => openRestorePlatformModal(profile),
-          }, [icon("restart_alt", "text-xs"), "Deactivate Killswitch & Restore Platform"])
+            onClick: () => openLockdownModal(false),
+          }, [icon("restart_alt", "text-xs"), "Restore school access"])
         : el("button", {
             type: "button",
             class: "btn btn--danger btn--sm",
-            onClick: () => openActivateKillswitchModal(profile),
-          }, [icon("power_settings_new", "text-xs"), "Engage Emergency Killswitch"]),
+            onClick: () => openLockdownModal(true),
+          }, [icon("power_settings_new", "text-xs"), "Activate lockdown"]),
     ]),
   ]);
-  if (isKillswitchActive) container.append(killswitchCard);
+  if (isKillswitchActive || prioritizeLockdown) container.append(killswitchCard);
 
   // 1. Device Approval Policy
-  const isApprovalReq = securitySettings.requireDeviceApproval === true;
+  let savedApproval = securitySettings?.requireDeviceApproval;
+  const policyStatus = el("span", { role: "status" });
+  const approvalCheckbox = el("input", {
+    type: "checkbox",
+    id: "ps-device-approval",
+    checked: savedApproval === true ? "" : null,
+    disabled: savedApproval === undefined ? "" : null,
+  });
+  const savePolicy = el("button", {
+    type: "button",
+    class: "btn btn--primary btn--sm",
+    disabled: "",
+    onClick: async () => {
+      const restore = busyButton(savePolicy, "Saving…");
+      approvalCheckbox.disabled = true;
+      let error;
+      try {
+        const saved = await savePlatformSecuritySettings(approvalCheckbox.checked);
+        savedApproval = saved.requireDeviceApproval;
+      } catch (err) {
+        error = err;
+      } finally {
+        restore();
+        approvalCheckbox.disabled = false;
+        updatePolicy();
+      }
+      if (error) toast(error.message || "Failed to update device policy.", "error");
+      else toast("Device policy updated.", "success");
+    },
+  }, [icon("save", "text-xs"), "Save"]);
+  function updatePolicy() {
+    policyStatus.className = `badge badge--${savedApproval === undefined ? "muted" : savedApproval ? "warning" : "success"}`;
+    policyStatus.textContent = savedApproval === undefined ? "Status unavailable" : savedApproval ? "Approval required" : "Approval off";
+    savePolicy.disabled = savedApproval === undefined || approvalCheckbox.checked === savedApproval;
+  }
+  approvalCheckbox.addEventListener("change", updatePolicy);
+  updatePolicy();
   const policyCard = el("div", { class: "platform-admin__surface platform-admin__settings-card" }, [
     el("div", { class: "platform-admin__section-head" }, [
       el("h3", { style: "margin:0; font-size:16px;" }, "Device approval policy"),
-      el("span", { class: `badge badge--${isApprovalReq ? "warning" : "success"}` },
-        isApprovalReq ? "Approval Required" : "No Approval Required"
-      ),
+      policyStatus,
     ]),
 
     el("div", { style: "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;" }, [
       el("label", { style: "display:flex; align-items:center; gap:8px; cursor:pointer; font-size:var(--fs-sm);" }, [
-        el("input", {
-          type: "checkbox",
-          id: "ps-device-approval",
-          checked: isApprovalReq,
-          style: "width:18px; height:18px; cursor:pointer;",
-        }),
+        approvalCheckbox,
         "Require approval from another device when signing in from a new browser",
       ]),
-      el("button", {
-        type: "button",
-        class: "btn btn--primary btn--sm",
-        onClick: async (e) => {
-          const restore = busyButton(e.currentTarget, "Saving…");
-          const checked = document.getElementById("ps-device-approval").checked;
-          try {
-            await savePlatformSecuritySettings(profile.uid, {
-              requireDeviceApproval: checked,
-            });
-            securitySettings.requireDeviceApproval = checked;
-            toast("Device policy updated.", "success");
-            const { renderRoute } = await import("../js/router.js");
-            renderRoute();
-          } catch (err) {
-            toast(err.message || "Failed to update device policy.", "error");
-            restore();
-          }
-        },
-      }, [icon("save", "text-xs"), "Save"]),
+      savedApproval === undefined
+        ? el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: reloadSettings }, "Retry policy")
+        : savePolicy,
     ]),
   ]);
   container.append(policyCard);
@@ -269,13 +284,13 @@ function buildSecurityTab(profile) {
             type: "button",
             class: "btn btn--danger btn--xs",
             onClick: async (e) => {
-              if (!confirm("Revoke all devices?")) return;
-              const restore = busyButton(e.currentTarget, "Resetting…");
+              const button = e.currentTarget;
+              if (!await confirmAction({ title: "Revoke all trusted devices?", message: "You will need to verify your device again at your next sign-in.", label: "Revoke all", danger: true })) return;
+              const restore = busyButton(button, "Resetting…");
               try {
                 await resetAllTrustedDevices(profile.uid);
                 toast("Devices cleared.", "success");
-                const { renderRoute } = await import("../js/router.js");
-                renderRoute();
+                await reloadSettings();
               } catch (err) {
                 toast(err.message || "Failed to reset devices.", "error");
                 restore();
@@ -316,13 +331,13 @@ function buildSecurityTab(profile) {
                     type: "button",
                     class: "btn btn--ghost btn--xs btn--danger",
                     onClick: async (e) => {
-                      if (!confirm(`Revoke this device?`)) return;
-                      const restore = busyButton(e.currentTarget, "Removing…");
+                      const button = e.currentTarget;
+                      if (!await confirmAction({ title: "Revoke device?", message: `Stop trusting ${d.deviceName || "this device"}?`, label: "Revoke device", danger: true })) return;
+                      const restore = busyButton(button, "Removing…");
                       try {
                         await removeTrustedDevice(profile.uid, d.id || d.fingerprint);
                         toast("Device removed.", "success");
-                        const { renderRoute } = await import("../js/router.js");
-                        renderRoute();
+                        await reloadSettings();
                       } catch (err) {
                         toast(err.message || "Failed to remove device.", "error");
                         restore();
@@ -336,134 +351,81 @@ function buildSecurityTab(profile) {
         ]),
   ]);
   container.append(devicesCard);
-  if (!isKillswitchActive) container.append(killswitchCard);
+  if (!isKillswitchActive && !prioritizeLockdown) container.append(killswitchCard);
 
   return container;
 }
 
 async function reloadSettings() {
-  const { renderRoute } = await import("../js/router.js");
-  renderRoute();
+  if (location.hash.split("?")[0] !== "#/platform-settings") return;
+  const { renderAdminRoute } = await import("../js/admin/router.js");
+  return renderAdminRoute();
 }
 
 // -------------------------------------------------------------------------
 // Emergency Killswitch Modals
 // -------------------------------------------------------------------------
 
-function openActivateKillswitchModal(profile) {
-  const reasonInput = el("textarea", {
-    id: "killswitch-reason",
-    rows: "3",
-    class: "input",
-    style: "width:100%; resize:vertical; font-size:13px; font-family:inherit; padding:8px;",
-    placeholder: "e.g. Emergency platform maintenance. Inbound connections paused.",
+function openLockdownModal(active) {
+  const word = active ? "LOCKDOWN" : "RESTORE";
+  const title = active ? "Activate school lockdown" : "Restore school access";
+  const field = (label, input) => el("div", { class: "field" }, [el("label", { for: input.id }, label), input]);
+  const reason = el("textarea", {
+    id: "lockdown-reason", rows: "2", class: "input", maxlength: 300,
+  }, "Emergency platform maintenance.");
+  const duration = el("input", { id: "lockdown-duration", class: "input", maxlength: 60, placeholder: "e.g. 15 minutes" });
+  const confirmation = el("input", {
+    id: "lockdown-confirmation", class: "input", required: "", maxlength: 12,
+    autocomplete: "off", autocapitalize: "characters", spellcheck: "false",
   });
-  reasonInput.value = "Emergency platform maintenance. Inbound connections and writes have been paused to protect your records.";
-
-  const durationInput = el("input", {
-    type: "text",
-    id: "killswitch-duration",
-    class: "input",
-    placeholder: "e.g. 15 minutes, 1 hour",
-    value: "15 minutes",
-    style: "width:100%; font-size:13px; font-family:inherit; padding:8px;",
+  const code = el("input", {
+    id: "lockdown-authenticator", class: "input", required: "", maxlength: 6,
+    inputmode: "numeric", autocomplete: "one-time-code", pattern: "[0-9]{6}",
   });
-
-  const confirmInput = el("input", {
-    type: "text",
-    id: "killswitch-confirm",
-    class: "input",
-    placeholder: "Type LOCKDOWN to confirm",
-    style: "width:100%; font-weight:700; text-align:center; letter-spacing:1px; border-color:#ef4444; padding:8px;",
-  });
-
-  const form = el("form", { style: "display:flex; flex-direction:column; gap:14px;" }, [
-    el("div", { style: "background:#fee2e2; border:1px solid #f87171; border-radius:8px; padding:12px; color:#991b1b; font-size:13px; line-height:1.5;" }, [
-      el("strong", { style: "display:block; margin-bottom:4px;" }, "Extreme Caution: Global Network Cutoff"),
-      "Activating the Emergency Killswitch will immediately sever client-side database connections across all schools worldwide, discard pending auto-saves, and mount a full-screen maintenance lock on all active devices.",
-    ]),
-
-    el("div", { class: "field" }, [
-      el("label", { style: "font-weight:600; font-size:13px; display:block; margin-bottom:4px;" }, "Public Maintenance Notice (Visible to Users)"),
-      reasonInput,
-    ]),
-
-    el("div", { class: "field" }, [
-      el("label", { style: "font-weight:600; font-size:13px; display:block; margin-bottom:4px;" }, "Estimated Duration (Optional)"),
-      durationInput,
-    ]),
-
-    el("div", { class: "field" }, [
-      el("label", { style: "font-weight:600; font-size:13px; color:#b91c1c; display:block; margin-bottom:4px;" }, "Type LOCKDOWN to confirm:"),
-      confirmInput,
-    ]),
-
-    el("div", { style: "display:flex; justify-content:flex-end; gap:8px; margin-top:8px;" }, [
-      el("button", {
-        type: "submit",
-        class: "btn btn--danger btn--block",
-      }, [icon("power_settings_new", "text-xs"), "Engage Global Killswitch"]),
-    ]),
+  const submit = el("button", { type: "submit", class: active ? "btn btn--danger" : "btn btn--primary" }, title);
+  const form = el("form", { class: "platform-admin__stack" }, [
+    el("p", { class: "text-muted text-sm" }, active
+      ? "School data access will pause, and connected school workspaces will show the maintenance notice."
+      : "School data access will reopen, and connected school workspaces can resume."),
+    active ? field("Public maintenance notice", reason) : null,
+    active ? field("Estimated duration (optional)", duration) : null,
+    field("Type " + word + " to confirm", confirmation),
+    field("Authenticator code", code),
+    el("div", { class: "platform-admin__actions" }, submit),
   ]);
+  const close = openModal(title, form);
 
-  const close = openModal("Engage Emergency Killswitch", form);
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (confirmInput.value.trim().toUpperCase() !== "LOCKDOWN") {
-      return toast("Type LOCKDOWN to confirm activation.", "warning");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const typed = confirmation.value.trim().toUpperCase();
+    if (typed !== word) {
+      confirmation.focus();
+      toast("Type " + word + " to confirm.", "warning");
+      return;
     }
 
-    const restore = busyButton(e.submitter, "Severing connections…");
+    const restore = busyButton(submit, active ? "Activating…" : "Restoring…");
+    let error;
     try {
-      await setEmergencyKillswitch(profile.uid, {
-        active: true,
-        reason: reasonInput.value.trim(),
-        estimatedDuration: durationInput.value.trim(),
+      await setEmergencyKillswitch({
+        active, confirmation: typed, code: code.value.trim(),
+        ...(active && { reason: reason.value.trim(), estimatedDuration: duration.value.trim() }),
       });
-      toast("Emergency Killswitch engaged. Inbound connections severed.", "success");
-      close();
-      const { renderRoute } = await import("../js/router.js");
-      renderRoute();
     } catch (err) {
-      toast(err.message || "Failed to activate killswitch.", "error");
+      error = err;
+    } finally {
       restore();
+      code.value = "";
     }
-  });
-}
-
-function openRestorePlatformModal(profile) {
-  const form = el("form", { style: "display:flex; flex-direction:column; gap:14px;" }, [
-    el("div", { style: "background:#ecfdf5; border:1px solid #6ee7b7; border-radius:8px; padding:12px; color:#065f46; font-size:13px; line-height:1.5;" }, [
-      el("strong", { style: "display:block; margin-bottom:4px;" }, "Restore Inbound Database Connections"),
-      "Deactivating the killswitch will re-enable Firestore network connections globally, dismiss the maintenance overlay, and restore normal operations across all schools.",
-    ]),
-
-    el("div", { style: "display:flex; justify-content:flex-end; gap:8px; margin-top:8px;" }, [
-      el("button", {
-        type: "submit",
-        class: "btn btn--success btn--block",
-      }, [icon("restart_alt", "text-xs"), "Restore All Client Connections"]),
-    ]),
-  ]);
-
-  const close = openModal("Restore Platform Operations", form);
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const restore = busyButton(e.submitter, "Restoring…");
-    try {
-      await setEmergencyKillswitch(profile.uid, {
-        active: false,
-      });
-      toast("Platform restored. Inbound connections re-established.", "success");
-      close();
-      const { renderRoute } = await import("../js/router.js");
-      renderRoute();
-    } catch (err) {
-      toast(err.message || "Failed to restore platform.", "error");
-      restore();
+    if (error) {
+      code.focus();
+      toast(error.message || "Couldn’t change school access.", "error");
+      return;
     }
+    close();
+    toast(active ? "School lockdown is active." : "School access restored.", "success");
+    await reloadSettings();
   });
 }
 
@@ -533,8 +495,7 @@ async function openEnable2FAModal(profile) {
           actions: [{ label: "Done", variant: "primary" }],
           onClose: async () => {
             codesBody.replaceChildren();
-            const { renderRoute } = await import("../js/router.js");
-            renderRoute();
+            await reloadSettings();
           },
         });
       } catch (err) {
@@ -574,8 +535,7 @@ async function openDisable2FAModal(profile) {
       await disable2FA(profile.uid, code);
       toast("2FA disabled.", "success");
       close();
-      const { renderRoute } = await import("../js/router.js");
-      renderRoute();
+      await reloadSettings();
     } catch (err) {
       toast(err.message || "Invalid code.", "error");
       restore();

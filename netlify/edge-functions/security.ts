@@ -275,10 +275,10 @@ export default async (request: Request, context: Context) => {
     const cookieToken = getCookie(request, BYPASS_COOKIE);
     const isBypassed = bypassToken && cookieToken === bypassToken;
 
-    // Only apply the 503 maintenance block to the /app/ dashboard and 
+    // Only apply the 503 maintenance block to the authenticated portals and
     // internal edge functions. The public marketing site, /results/ lookup, 
     // and all their static assets remain accessible.
-    const isApp = url.pathname.startsWith("/app");
+    const isApp = ["/app", "/admin"].some(path => url.pathname === path || url.pathname.startsWith(path + "/"));
     const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status");
 
     if (!isBypassed && (isApp || isApi)) {

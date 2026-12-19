@@ -3,6 +3,7 @@
 // Fast keyboard-first search & action overlay for navigation, actions & records
 // ==========================================================================
 
+import { offlineMode } from "./offline-workspace.js";
 import { el, icon, toast } from "../utils.js";
 import { navigate, navigateWithParams } from "../router.js";
 import { toggleTheme, getEffectiveTheme } from "../theme.js";
@@ -18,6 +19,11 @@ export const MODIFIER_LABEL = isMac ? "⌘" : "Ctrl";
 
 let paletteBackdrop = null;
 let currentProfile = null;
+export function resetCommandPalette() {
+  currentProfile = null;
+  cachedStudents = cachedTeachers = cachedClasses = null;
+  if (paletteBackdrop) closeCommandPalette();
+}
 let cachedStudents = null;
 let cachedClasses = null;
 let cachedTeachers = null;
@@ -47,12 +53,6 @@ export const NAV_CATALOG = [
   { id: "nav-settings", title: "School Settings", subtitle: "School logo, motto, branding colors & grading scale", icon: "settings", category: "Navigation", path: "/settings", letter: "L", roles: ["admin"] },
   { id: "nav-audit", title: "Audit Trail", subtitle: "Security logs, fee modifications & score change logs", icon: "policy", category: "Navigation", path: "/audit", letter: "B", roles: ["admin"] },
   { id: "nav-support", title: "Contact Support Desk", subtitle: "Submit engineering tickets & feature requests", icon: "support_agent", category: "Navigation", path: "/support", letter: "H", roles: ["admin", "principal", "deputy_principal", "registrar", "bursar", "academic_master", "class_teacher"] },
-  // Super admin routes
-  { id: "nav-schools", title: "Schools Directory", subtitle: "Manage registered school tenants & subscriptions", icon: "corporate_fare", category: "Platform", path: "/schools", letter: "1", roles: ["super_admin"] },
-  { id: "nav-plat-ann", title: "Platform Announcements", subtitle: "Broadcast global system banners", icon: "campaign", category: "Platform", path: "/platform-announcements", letter: "2", roles: ["super_admin"] },
-  { id: "nav-plat-tick", title: "Support Tickets Desk", subtitle: "Manage incoming school tickets", icon: "confirmation_number", category: "Platform", path: "/platform-tickets", letter: "3", roles: ["super_admin"] },
-  { id: "nav-plat-err", title: "System Error Logs", subtitle: "Review client & edge runtime logs", icon: "bug_report", category: "Platform", path: "/platform-error-logs", letter: "4", roles: ["super_admin"] },
-  { id: "nav-plat-set", title: "Platform Settings", subtitle: "System-wide security & configuration", icon: "settings", category: "Platform", path: "/platform-settings", letter: "5", roles: ["super_admin"] },
 ];
 
 // Predefined Shortcut Groups for the Key Hints & Instruction Guide
@@ -76,12 +76,6 @@ export const SHORTCUT_GROUPS = [
     name: "Care & Communications",
     icon: "forum",
     letters: ["I", "N", "H"],
-  },
-  {
-    name: "Platform Management",
-    icon: "corporate_fare",
-    letters: ["1", "2", "3", "4", "5"],
-    superAdminOnly: true,
   },
 ];
 
@@ -228,10 +222,10 @@ async function prefetchEntities(profile) {
   if (profile?.role === "super_admin") return;
   try {
     const promises = [];
-    if (!cachedStudents) promises.push(listStudents().then((s) => { cachedStudents = s; }).catch(() => {}));
-    if (!cachedClasses) promises.push(listClasses().then((c) => { cachedClasses = c; }).catch(() => {}));
-    if (!cachedTeachers && ["admin", "principal", "deputy_principal"].includes(profile?.role)) {
-      promises.push(listTeachers().then((t) => { cachedTeachers = t; }).catch(() => {}));
+    promises.push(listStudents().then((s) => { if (profile === currentProfile) cachedStudents = s; }).catch(() => {}));
+    promises.push(listClasses().then((c) => { if (profile === currentProfile) cachedClasses = c; }).catch(() => {}));
+    if (["admin", "principal", "deputy_principal"].includes(profile?.role)) {
+      promises.push(listTeachers().then((t) => { if (profile === currentProfile) cachedTeachers = t; }).catch(() => {}));
     }
     await Promise.allSettled(promises);
   } catch {}
@@ -1223,13 +1217,16 @@ export function executeShortcutLetter(letter, profile = currentProfile) {
  */
 let isListenerAttached = false;
 export function initCommandPalette(profile) {
+  if (profile !== currentProfile) resetCommandPalette();
   currentProfile = profile;
-  prefetchEntities(profile);
 
   if (isListenerAttached || typeof window === "undefined") return;
   isListenerAttached = true;
+  window.addEventListener("shell-closed", resetCommandPalette);
+  window.addEventListener("offline", closeCommandPalette);
 
   window.addEventListener("keydown", (e) => {
+    if (!currentProfile || offlineMode()) return;
     const isCmdOrCtrl = e.metaKey || e.ctrlKey;
     const isAlt = e.altKey;
     const isK = e.key === "k" || e.key === "K";

@@ -37,11 +37,15 @@ import {
   where,
   getDocs,
   onSnapshot,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { auth, db, firebaseApp, attachAppCheck } from "../firebase-config.js";
+import { bounded, connectivityFailure, expireReads } from "./query-cache.js";
+import { disconnected, forgetWorkspace, lockWorkspace, pauseWorkspace, rememberWorkspace, restoreWorkspace,
+  resumeWorkspace, scopeOf, trustedFor, offlineState } from "./offline-store.js";
+import { getSubscriptionState } from "./subscription.service.js";
 import { logAction } from "./audit.service.js";
 import { cached, invalidate, clearAll as clearReadCache } from "./query-cache.js";
-import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPrimaryDevice, listTrustedDevices } from "./device.service.js";
+import { generateDeviceFingerprint, getDeviceInfo, registerTrustedDevice, getPrimaryDevice } from "./device.service.js";
 import { TRUSTED_DEVICE_LIMIT } from "./trusted-device-limit.js";
 import { findOrCreatePendingApproval } from "./login-approval.service.js";
 import { clearPostLoginRedirect } from "./deep-link.service.js";
@@ -125,35 +129,64 @@ let currentSchool = null;
 let unsubscribeSchoolListener = null;
 let unsubscribeProfileListener = null;
 
-function watchCurrentUser(uid, onChange) {
+let authCallback, attempt = 0, retryTimer, pendingConsent = false;
+let liveSession = null;
+let verifiedSession = null;
+let loading;
+
+function canReadInThisTab(user, profile) {
+  return !!user && profile.role !== "super_admin" && !globalThis.window?.__eeskiaEmergencyLockdown &&
+    verifiedSession?.user === user && verifiedSession.scope === scopeOf(profile) && verifiedSession.until > Date.now();
+}
+
+function canReadOffline(user, profile) {
+  return trustedFor(user, profile) || canReadInThisTab(user, profile);
+}
+
+function stopWatching() {
   unsubscribeProfileListener?.();
-  unsubscribeProfileListener = onSnapshot(
-    doc(db, "users", uid),
-    async (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (["suspended", "inactive"].includes(data.status)) {
-          currentProfile = null;
-          currentSchool = null;
-          syncSchoolIdCookie(null);
-          unsubscribeProfileListener?.();
-          unsubscribeProfileListener = null;
-          unsubscribeSchoolListener?.();
-          unsubscribeSchoolListener = null;
-          await signOut(auth);
-          const { toast } = await import("../utils.js");
-          toast(data.status === "suspended" ? "Your account has been suspended." : "Your account is inactive.", "error");
-          onChange(null);
-          return;
-        }
-        if (currentProfile?.role !== data.role || currentProfile?.schoolId !== data.schoolId ||
-            currentProfile?.securityGeneration !== data.securityGeneration || currentProfile?.twoFactorEnabled !== data.twoFactorEnabled) clearReadCache();
-        currentProfile = { uid, ...data };
-      }
-      onChange(currentProfile);
-    },
-    () => {}
-  );
+  unsubscribeSchoolListener?.();
+  unsubscribeProfileListener = unsubscribeSchoolListener = null;
+  clearTimeout(retryTimer);
+}
+
+function resetSession() {
+  stopWatching();
+  currentProfile = currentSchool = liveSession = null;
+  verifiedSession = null;
+  syncSchoolIdCookie(null);
+  clearReadCache();
+}
+
+async function revoke() {
+  const token = ++attempt;
+  const user = auth.currentUser;
+  pendingConsent = false;
+  resetSession();
+  await forgetWorkspace().catch(() => {});
+  if (attempt !== token || user !== auth.currentUser) return;
+  authCallback?.(null);
+  await signOut(auth);
+}
+
+function watchCurrentUser(uid) {
+  unsubscribeProfileListener?.();
+  unsubscribeProfileListener = onSnapshot(doc(db, "users", uid), { includeMetadataChanges: true }, (snap) => {
+    if (uid !== currentProfile?.uid || snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) return;
+    const data = snap.data();
+    if (!snap.exists() || ["suspended", "inactive"].includes(data.status)) return void revoke();
+    const profile = { ...data, uid };
+    if (scopeOf(profile) !== scopeOf(currentProfile) || !!profile.mustChangePassword !== !!currentProfile.mustChangePassword) {
+      resetSession();
+      void forgetWorkspace().catch(() => {});
+      authCallback?.(null);
+      void refreshSession();
+      return;
+    }
+    Object.assign(currentProfile, profile);
+  }, error => {
+    if (uid === currentProfile?.uid && !connectivityFailure(error)) void revoke();
+  });
 }
 
 function watchCurrentSchool(schoolId, onChange) {
@@ -193,10 +226,19 @@ function watchCurrentSchool(schoolId, onChange) {
   scheduleExpiry();
   const stopWatching = onSnapshot(
     doc(db, "schools", schoolId),
+    { includeMetadataChanges: true },
     (snap) => {
+      if (currentProfile?.schoolId !== schoolId || snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) return;
       if (snap.exists()) {
         const newData = snap.data();
-        currentSchool = { id: schoolId, ...newData };
+        const changed = JSON.stringify(currentSchool) !== JSON.stringify({ ...newData, id: schoolId });
+        if (changed) currentSchool = { ...newData, id: schoolId };
+        if (changed) {
+          invalidate("school_settings:" + schoolId);
+          window.dispatchEvent(new Event("school-changed"));
+          if (!getSubscriptionState(currentSchool).active) void forgetWorkspace().catch(() => {});
+          else if (liveSession) void updateLease(liveSession, currentProfile);
+        }
 
         scheduleExpiry();
         const newLockState = getLockState(newData);
@@ -209,6 +251,7 @@ function watchCurrentSchool(schoolId, onChange) {
         }
       } else {
         currentSchool = null;
+        void forgetWorkspace().catch(() => {});
         clearReadCache();
         onChange();
       }
@@ -216,6 +259,7 @@ function watchCurrentSchool(schoolId, onChange) {
     error => {
       if (error.code === "permission-denied" || error.code === "unauthenticated") {
         currentSchool = null;
+        void forgetWorkspace().catch(() => {});
         clearReadCache();
         onChange();
       }
@@ -224,77 +268,141 @@ function watchCurrentSchool(schoolId, onChange) {
   unsubscribeSchoolListener = () => { clearTimeout(expiryTimer); stopWatching(); };
 }
 
-export function onAuthChange(callback) {
-  return onAuthStateChanged(auth, async (fbUser) => {
-    if (!fbUser || fbUser.uid !== currentProfile?.uid) { clearReadCache(); currentProfile = null; currentSchool = null; }
-    unsubscribeSchoolListener?.();
-    unsubscribeSchoolListener = null;
-    unsubscribeProfileListener?.();
-    unsubscribeProfileListener = null;
-    if (!fbUser) {
-      currentProfile = null;
-      currentSchool = null;
-      syncSchoolIdCookie(null);
-      callback(null);
-      return;
-    }
-    try {
-      const liveProfile = await fetchSignInProfile(fbUser);
-      if (auth.currentUser !== fbUser) return;
-      if (["suspended", "inactive"].includes(liveProfile?.status)) {
-        currentProfile = null;
-        currentSchool = null;
-        syncSchoolIdCookie(null);
-        await signOut(auth);
-        const { toast } = await import("../utils.js");
-        toast(liveProfile.status === "suspended" ? "This account has been suspended." : "This account is inactive.", "error");
-        callback(null);
-        return;
-      }
-      currentProfile = liveProfile;
-      const school = liveProfile?.schoolId ? await fetchSchool(liveProfile.schoolId) : null;
-      if (auth.currentUser !== fbUser) return;
-      currentSchool = school;
-    } catch (err) {
-      if (auth.currentUser !== fbUser) return;
-      if (!currentProfile || currentProfile.uid !== fbUser.uid || err.code === "permission-denied") {
-        currentProfile = null;
-        currentSchool = null;
-        syncSchoolIdCookie(null);
-        const { errorToast } = await import("../error-handler.js");
-        errorToast(err, { where: "auth.onAuthChange.fetchProfile" });
-        callback(null);
-        return;
-      }
-    }
-
-    if (!currentProfile || currentProfile.status === "suspended") {
-      callback(null);
-      return;
-    }
-
-    // Set once here, not re-synced on every school snapshot change below -
-    // schoolId itself doesn't change while signed in, unlike the old
-    // status cookie this replaced (see the comment above
-    // syncSchoolIdCookie() for why that distinction matters).
-    syncSchoolIdCookie(currentProfile?.schoolId || null);
-    if (navigator.onLine) {
-      // Real-time account status watcher: instantly signs out if suspended by admin
-      watchCurrentUser(fbUser.uid, (p) => callback(p));
-      if (currentProfile?.schoolId) {
-        // Re-render on every subsequent change so a suspension/expiry (or a
-        // reactivation/renewal) shows up immediately without a page reload.
-        watchCurrentSchool(currentProfile.schoolId, () => callback(currentProfile));
-      }
-    }
-    callback(currentProfile);
-  });
+function loadSession(user) {
+  if (loading?.user === user) return loading.promise;
+  const promise = bounded((async () => {
+    const profile = await fetchSignInProfile(user);
+    const school = profile?.schoolId ? await fetchSchool(profile.schoolId) : null;
+    return { profile, school };
+  })()).finally(() => { if (loading?.promise === promise) loading = null; });
+  loading = { user, promise };
+  return promise;
 }
+
+function retryLater() {
+  clearTimeout(retryTimer);
+  if (!disconnected()) retryTimer = setTimeout(() => refreshSession(), 15000);
+}
+
+async function resolveSession(user, reconnect = false) {
+  const token = ++attempt;
+  const current = () => token === attempt && auth.currentUser === user;
+  const previous = currentProfile;
+  stopWatching();
+  liveSession = null;
+  if (!user || user.uid !== previous?.uid) resetSession();
+  if (reconnect) pauseWorkspace();
+  if (user && previous && user.uid !== previous.uid) {
+    authCallback(null);
+    await forgetWorkspace().catch(() => {});
+    if (!current()) return;
+  }
+  if (!user) {
+    pendingConsent = false;
+    if (previous || offlineState().trusted) await forgetWorkspace({ keepLocked: true }).catch(() => {});
+    resumeWorkspace();
+    if (current()) authCallback(null);
+    return;
+  }
+
+  let session;
+  try {
+    if (disconnected()) throw Object.assign(new Error("Offline"), { code: "unavailable" });
+    session = await loadSession(user);
+    if (!current()) return;
+    if (!session.profile || ["inactive", "suspended"].includes(session.profile.status)) return revoke();
+    liveSession = user;
+  } catch (error) {
+    if (!current()) return;
+    if (!connectivityFailure(error)) return revoke();
+    session = await restoreWorkspace(user).catch(() => null);
+    if (!current()) return;
+    if (!session && reconnect && previous && canReadInThisTab(user, previous) && getSubscriptionState(currentSchool).active) {
+      retryLater();
+      return;
+    }
+    if (!session || !getSubscriptionState(session.school).active) {
+      resetSession();
+      retryLater();
+      authCallback(null);
+      return;
+    }
+    retryLater();
+  }
+  if (!current()) return;
+  const unchanged = previous && scopeOf(previous) === scopeOf(session.profile) &&
+    previous.mustChangePassword === session.profile.mustChangePassword;
+  if (previous && !unchanged) {
+    verifiedSession = null;
+    clearReadCache();
+    await forgetWorkspace().catch(() => {});
+    if (!current()) return;
+  }
+  currentProfile = session.profile;
+  currentSchool = session.school;
+  syncSchoolIdCookie(currentProfile.schoolId);
+  if (!liveSession && reconnect && unchanged && globalThis.document?.querySelector(".shell")) return;
+  if (liveSession) {
+    if (reconnect) expireReads();
+    watchCurrentUser(user.uid);
+    if (currentProfile.schoolId) watchCurrentSchool(currentProfile.schoolId, () => authCallback(currentProfile));
+    if (reconnect) {
+      const gate = await getAuthGateStatus(currentProfile);
+      if (!current()) return;
+      if (!gate && unchanged && !currentProfile.mustChangePassword && getSubscriptionState(currentSchool).active
+          && ["/marks", "/attendance"].includes(location.hash.slice(1).split("?")[0]) && document.querySelector(".shell")
+          && !document.querySelector(".shell .empty-state, .shell .error-card, .shell [data-offline-page]")) {
+        return;
+      }
+    }
+  }
+  authCallback(currentProfile);
+}
+
+export function refreshSession() {
+  if (authCallback && auth.currentUser) return resolveSession(auth.currentUser, true);
+}
+
+export function onAuthChange(callback) {
+  authCallback = callback;
+  const off = onAuthStateChanged(auth, user => resolveSession(user));
+  return () => { attempt++; stopWatching(); off(); authCallback = null; };
+}
+
+async function updateLease(user, profile) {
+  if (user !== auth.currentUser || user !== liveSession || !currentProfile || scopeOf(profile) !== scopeOf(currentProfile)) return;
+  if (profile.mustChangePassword || !getSubscriptionState(currentSchool).active || profile.status !== "active"
+      || profile.role === "super_admin" || !profile.schoolId || profile.schoolId !== currentSchool?.id) {
+    await forgetWorkspace().catch(() => {});
+    return;
+  }
+  if (!pendingConsent && !offlineState().suspended && currentSchool === savedSchool && user === savedUser) return;
+  try {
+    const { claims } = await user.getIdTokenResult();
+    if (user !== liveSession || profile.uid !== currentProfile?.uid || !currentSchool) return;
+    const expiry = currentSchool.subscriptionStatus === "trial" ? currentSchool.trialExpiresAt : currentSchool.subscriptionExpiresAt;
+    let until = Math.min(Date.now() + 86400000, expiry?.toMillis?.() ?? Date.parse(expiry));
+    if (profile.role === "admin" || profile.twoFactorEnabled) {
+      if (claims.firebase?.sign_in_provider !== "custom" || claims.sessionVersion !== 2 ||
+          claims.securityGeneration !== (profile.securityGeneration || 0)) return;
+      if (profile.role === "admin") until = Math.min(until, claims.deviceApprovedUntilMs || 0);
+      if (profile.twoFactorEnabled) until = Math.min(until, claims.twoFactorVerifiedUntilMs || 0);
+    }
+    const stored = await rememberWorkspace(user, profile, currentSchool, until, pendingConsent);
+    savedSchool = currentSchool;
+    savedUser = user;
+    if (!stored && pendingConsent) window.dispatchEvent(new Event("offline-storage-failed"));
+    pendingConsent = false;
+  } catch {
+    window.dispatchEvent(new Event("offline-storage-failed"));
+  }
+}
+let savedSchool, savedUser;
 
 async function fetchProfile(uid) {
   const snap = await getDoc(doc(db, "users", uid));
   if (!snap.exists()) return null;
-  return { uid, ...snap.data() };
+  return { ...snap.data(), uid };
 }
 
 let ownershipAcceptance;
@@ -316,7 +424,7 @@ async function fetchSignInProfile(user) {
 async function fetchSchool(schoolId) {
   const snap = await getDoc(doc(db, "schools", schoolId));
   if (!snap.exists()) return null;
-  return { id: schoolId, ...snap.data() };
+  return { ...snap.data(), id: schoolId };
 }
 
 export function getCurrentProfile() {
@@ -337,8 +445,12 @@ export function getCurrentSchool() {
 export async function refreshCurrentSchool() {
   if (!currentProfile?.schoolId) return null;
   try {
-    currentSchool = await fetchSchool(currentProfile.schoolId);
+    const owner = currentProfile;
+    const school = await bounded(fetchSchool(owner.schoolId));
+    if (owner !== currentProfile) return null;
+    currentSchool = school;
     if (currentSchool) {
+      invalidate("school_settings:" + owner.schoolId);
       if (!unsubscribeSchoolListener && typeof navigator !== "undefined" && navigator.onLine) {
         watchCurrentSchool(currentProfile.schoolId, () => {
           import("../router.js").then(({ renderRoute }) => renderRoute()).catch(() => {});
@@ -363,11 +475,19 @@ export function isSuperAdmin() {
   return currentProfile?.role === "super_admin";
 }
 
-export async function login(email, password) {
-  const cred = await signInWithEmailAndPassword(auth, email, password);
-  let profile;
+export async function login(email, password, trustDevice = false) {
+  if (disconnected()) throw new Error("Reconnect to the internet to sign in.");
+  pendingConsent = trustDevice;
+  let cred;
   try {
-    profile = await fetchSignInProfile(cred.user);
+    cred = await signInWithEmailAndPassword(auth, email, password);
+  } catch (error) {
+    pendingConsent = false;
+    throw error;
+  }
+  let profile, school;
+  try {
+    ({ profile, school } = await loadSession(cred.user));
   } catch (err) {
     await signOut(auth);
     throw err;
@@ -380,14 +500,11 @@ export async function login(email, password) {
     await signOut(auth);
     throw new Error(profile.status === "suspended" ? "This account has been suspended." : "This account is inactive.");
   }
+  if (auth.currentUser !== cred.user) throw new Error("Sign-in changed. Please try again.");
   currentProfile = profile;
-  if (profile.schoolId) {
-    const school = await fetchSchool(profile.schoolId);
-    if (school) {
-      currentSchool = school;
-    }
-  }
-  await logAction(profile.uid, "login", "auth", null);
+  currentSchool = school;
+  liveSession = cred.user;
+  void logAction(profile.uid, "login", "auth", null);
 
   // Admin/super_admin device-trust + 2FA gating is now entirely decided by
   // getAuthGateStatus() below, which router.js also calls on every
@@ -428,26 +545,66 @@ let gateRequest = null;
 export function getAuthGateStatus(profile) {
   if (!profile || profile.mustChangePassword) return null;
   const user = auth.currentUser;
-  if (gateRequest?.uid === profile.uid && gateRequest.user === user) return gateRequest.promise;
+  if (disconnected() || !liveSession && offlineState().suspended) {
+    return canReadOffline(user, profile) ? null : { type: "registration_error", uid: profile.uid, needsSignIn: true };
+  }
+  if (gateRequest?.scope === scopeOf(profile) && gateRequest.user === user) return gateRequest.promise;
   const promise = checkSession(profile).finally(() => {
     if (gateRequest?.promise === promise) gateRequest = null;
   });
-  gateRequest = { uid: profile.uid, user, promise };
+  gateRequest = { scope: scopeOf(profile), user, promise };
   return promise;
 }
 
-async function checkSession(profile) {
+async function checkSession(profile, exchanged = false) {
   try {
-    return await verifySessionGate(profile);
+    const user = auth.currentUser;
+    let claims;
+    const gate = await bounded((async () => {
+      if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
+      ({ claims } = await user.getIdTokenResult());
+      return verifySessionGate(profile, claims);
+    })(), 15000);
+    // Device approval and 2FA exchange the credential for the same UID.
+    // Firebase can replace currentUser without a UID change notification.
+    if (!exchanged && user !== auth.currentUser && auth.currentUser?.uid === profile.uid) {
+      if (liveSession === user) liveSession = auth.currentUser;
+      return checkSession(profile, true);
+    }
+    if (user !== auth.currentUser) return { type: "registration_error", needsSignIn: true };
+    if (!gate && user && liveSession?.uid === user.uid && liveSession !== user) liveSession = user;
+    if (!gate && liveSession === user && currentProfile && scopeOf(profile) === scopeOf(currentProfile)) {
+      await bounded(updateLease(user, profile), 4000).catch(() => window.dispatchEvent(new Event("offline-storage-failed")));
+      if (user === auth.currentUser && user === liveSession && currentProfile && scopeOf(profile) === scopeOf(currentProfile)
+          && !disconnected() && (profile.role === "super_admin" || getSubscriptionState(currentSchool).active)) {
+        verifiedSession = { user, scope: scopeOf(profile), until: Math.min(
+          Date.now() + 86400000,
+          profile.role === "admin" ? claims.deviceApprovedUntilMs : Infinity,
+          profile.twoFactorEnabled ? claims.twoFactorVerifiedUntilMs : Infinity,
+        ) };
+        resumeWorkspace();
+        window.dispatchEvent(new Event("workspace-verified"));
+      }
+    } else if (gate) {
+      verifiedSession = null;
+      await forgetWorkspace({ keepLocked: true }).catch(() => {});
+    }
+    return gate;
   } catch (error) {
+    if (connectivityFailure(error)) {
+      pauseWorkspace();
+      liveSession = null;
+      retryLater();
+      if (canReadOffline(auth.currentUser, profile)) return null;
+    } else {
+      verifiedSession = null;
+      if (requiresSessionSignIn(error)) await forgetWorkspace().catch(() => {});
+    }
     return { type: "registration_error", uid: profile.uid, needsSignIn: requiresSessionSignIn(error) };
   }
 }
 
-async function verifySessionGate(profile) {
-  const user = auth.currentUser;
-  if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
-  const { claims } = await user.getIdTokenResult();
+async function verifySessionGate(profile, claims) {
   const verified = claims.firebase?.sign_in_provider === "custom" && claims.sessionVersion === 2
     && claims.securityGeneration === (profile.securityGeneration || 0);
   if (["admin", "super_admin"].includes(profile.role) && !(verified && claims.deviceApprovedUntilMs > Date.now())) {
@@ -456,11 +613,10 @@ async function verifySessionGate(profile) {
     try {
       await registerTrustedDevice(profile.uid, fingerprint, deviceInfo);
     } catch (err) {
-      if (err.status === 403 && !requiresSessionSignIn(err)) {
-        const devices = await listTrustedDevices(profile.uid);
-        if (devices.length >= TRUSTED_DEVICE_LIMIT && !devices.some(device => device.id === fingerprint)) {
-          return { type: "device_limit", uid: profile.uid, count: devices.length, limit: TRUSTED_DEVICE_LIMIT };
-        }
+      if (err.code === "DEVICE_LIMIT" || (err.status === 403 && !err.code && err.message === "Trusted device limit reached.")) {
+        return { type: "device_limit", uid: profile.uid, limit: TRUSTED_DEVICE_LIMIT };
+      }
+      if (err.code === "DEVICE_APPROVAL_REQUIRED" || (err.status === 403 && !err.code && err.message === "Approval from a trusted device is required.")) {
         const approvalId = await findOrCreatePendingApproval(profile.uid, fingerprint, deviceInfo);
         return { type: "approval", uid: profile.uid, approvalId, fingerprint, deviceInfo };
       }
@@ -473,8 +629,10 @@ async function verifySessionGate(profile) {
   return null;
 }
 
-export async function logout() {
+export async function logout({ idle = false } = {}) {
   const uid = auth.currentUser?.uid || currentProfile?.uid;
+  pendingConsent = false;
+  verifiedSession = null;
   const cleanup = currentProfile ? [logAction(currentProfile.uid, "logout", "auth", null)] : [];
   try {
     const token = localStorage.getItem("eeskia_fcm_registration");
@@ -490,6 +648,15 @@ export async function logout() {
     Promise.allSettled(cleanup),
     new Promise((resolve) => setTimeout(resolve, 2000)),
   ]);
+  attempt++;
+  stopWatching();
+  if (idle && offlineState().pending) {
+    await lockWorkspace().catch(() => forgetWorkspace().catch(() => {}));
+    resetSession();
+    authCallback?.(null);
+  } else {
+    await forgetWorkspace().catch(() => {});
+  }
   await signOutSecuritySession(finishCleanup);
   currentProfile = null;
   currentSchool = null;

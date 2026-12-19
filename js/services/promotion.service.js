@@ -3,11 +3,12 @@
 import {
   arrayUnion, collection, doc, getDocFromServer, getDocsFromServer, query,
   runTransaction, serverTimestamp, where,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { DEFAULT_SETTINGS } from "./settings.service.js";
-import { invalidate } from "./query-cache.js";
+import { invalidate, invalidatePrefix } from "./query-cache.js";
+import { releaseReads } from "./navigation-reads.js";
 
 const DEFAULT_TERMS = DEFAULT_SETTINGS.terms;
 const MAX_CHUNK_WRITES = 200;
@@ -326,6 +327,9 @@ export async function commitPromotionPlan(userId, plan, options) {
       return next;
     });
     invalidate("students:" + schoolId);
+    invalidatePrefix("fees:active-balances-count:");
+    releaseReads("alumni");
+    releaseReads("fee-status");
     if (job.status === "complete") invalidate("school_settings:" + schoolId);
     onProgress?.(job);
   } while (job.status !== "complete");

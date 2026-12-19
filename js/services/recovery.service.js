@@ -5,12 +5,12 @@
 // ==========================================================================
 
 import { auth } from "../firebase-config.js";
-import { openModal } from "../components/modal.js";
-import { el, icon, toast, busyButton, formatDateTime } from "../utils.js";
+import { confirmAction, openModal } from "../components/modal.js";
+import { el, icon, toast, busyButton } from "../utils.js";
 
 async function callRecoveryApi(action, data = {}) {
   if (action !== "get_details") {
-    const code = window.prompt("Enter your authenticator or backup code to authorize this recovery action.");
+    const code = await requestRecoveryCode();
     if (!code) throw new Error("Recovery cancelled.");
     const { verify2FAForStepUp } = await import("./two-factor.service.js");
     await verify2FAForStepUp(code);
@@ -30,6 +30,29 @@ async function callRecoveryApi(action, data = {}) {
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || "Recovery operation failed.");
   return body;
+}
+
+function requestRecoveryCode() {
+  return new Promise((resolve) => {
+    let chosen = null;
+    const code = el("input", { id: "recovery-step-up-code", type: "text", autocomplete: "one-time-code", required: "", placeholder: "Authenticator or backup code" });
+    const cancel = el("button", { type: "button", class: "btn btn--ghost" }, "Cancel");
+    const form = el("form", { class: "recovery-step-up" }, [
+      el("p", { class: "text-muted" }, "Enter your own verification code to authorize this recovery action. Never ask the caller for their code."),
+      el("div", { class: "field" }, [el("label", { for: code.id }, "Your verification code"), code]),
+      el("div", { class: "recovery-step-up__actions" }, [cancel,
+        el("button", { type: "submit", class: "btn btn--primary" }, "Continue")]),
+    ]);
+    const close = openModal({ title: "Verify recovery action", body: form, symbol: "verified_user", onClose: () => resolve(chosen) });
+    cancel.addEventListener("click", () => close());
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!code.value.trim()) return;
+      chosen = code.value.trim();
+      close();
+    });
+    code.focus();
+  });
 }
 
 export async function fetchAccountRecoveryDetails({ schoolId, uid }) {
@@ -52,28 +75,29 @@ export async function issueTempRecoveryCredentials({ uid, schoolId }) {
  * Opens the interactive Super Admin Incident Response & Account Recovery Modal.
  */
 export async function openAccountRecoveryModal(schoolId, uidOrEmail = null, profile = null) {
-  const container = el("div", { style: "display:flex; flex-direction:column; gap:16px; min-width:320px; max-width:560px;" });
+  const container = el("div", { class: "recovery-panel" });
   
   // Loading placeholder
-  const loadingEl = el("div", { style: "text-align:center; padding:32px 0;" }, [
-    el("div", { class: "spinner", style: "margin:0 auto 12px; width:36px; height:36px;" }),
-    el("p", { class: "text-muted text-sm" }, "Fetching security profile and active devices…"),
+  const loadingEl = el("div", { class: "recovery-panel__state" }, [
+    el("div", { class: "spinner", "aria-hidden": "true" }),
+    el("p", { class: "text-muted text-sm" }, "Loading account security details…"),
   ]);
   container.append(loadingEl);
 
-  const close = openModal("🛡️ Account Recovery & Quarantine Suite", container);
+  const close = openModal({ title: "Account recovery", body: container, symbol: "security" });
 
   try {
-    const details = await fetchAccountRecoveryDetails({ schoolId, uid: uidOrEmail });
+    const uid = typeof uidOrEmail === "string" && /^[\w-]{1,128}$/.test(uidOrEmail) ? uidOrEmail : undefined;
+    const details = await fetchAccountRecoveryDetails({ schoolId, uid });
     container.innerHTML = "";
     renderRecoveryContent(container, details, schoolId, close);
   } catch (err) {
     container.innerHTML = "";
     container.append(
-      el("div", { style: "text-align:center; padding:24px 0;" }, [
-        icon("error", "text-danger", "style: font-size:40px; margin-bottom:12px;"),
-        el("h4", { style: "margin:0 0 8px;" }, "Could Not Load Account"),
-        el("p", { class: "text-muted text-sm", style: "line-height:1.5; margin-bottom:16px;" }, err.message || "Failed to inspect account."),
+      el("div", { class: "recovery-panel__state" }, [
+        icon("error", "text-danger"),
+        el("h4", {}, "Could not load account"),
+        el("p", { class: "text-muted text-sm" }, err.message || "Account details are unavailable."),
         el("button", { type: "button", class: "btn btn--ghost", onClick: () => close() }, "Close"),
       ])
     );
@@ -85,42 +109,37 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
   const isSuspended = user.status === "suspended";
 
   // Header status banner
-  const statusBanner = el("div", {
-    style: `padding:14px 16px; border-radius:10px; border:1px solid ${isSuspended ? "#fca5a5" : "#bbf7d0"}; background:${isSuspended ? "rgba(239, 68, 68, 0.08)" : "rgba(34, 197, 94, 0.08)"}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;`,
-  }, [
+  const statusBanner = el("div", { class: `recovery-panel__status recovery-panel__status--${isSuspended ? "suspended" : "active"}` }, [
     el("div", {}, [
-      el("div", { style: "font-weight:700; font-size:14px; color:#0f172a; display:flex; align-items:center; gap:6px;" }, [
+      el("div", { class: "recovery-panel__identity" }, [
         icon(isSuspended ? "shield_lock" : "verified_user", isSuspended ? "text-danger" : "text-success"),
         user.fullName || "Administrator",
       ]),
-      el("div", { class: "text-xs text-muted", style: "margin-top:2px;" }, `${user.email} • ${schoolName}`),
-      user.freezeReason ? el("div", { style: "color:#b91c1c; font-size:11px; margin-top:3px; font-weight:600;" }, `Reason: ${user.freezeReason}`) : "",
+      el("div", { class: "text-xs text-muted" }, `${user.email} • ${schoolName}`),
+      user.freezeReason ? el("div", { class: "recovery-panel__reason" }, `Reason: ${user.freezeReason}`) : "",
     ]),
     el("span", {
       class: `badge badge--${isSuspended ? "danger" : "success"}`,
-      style: "font-weight:700; font-size:11px;",
-    }, isSuspended ? "QUARANTINED" : "ACTIVE ACCESS"),
+    }, isSuspended ? "Suspended" : "Active"),
   ]);
   container.append(statusBanner);
 
   // Security posture audit pills
-  const statsGrid = el("div", {
-    style: "display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin: 4px 0;",
-  }, [
-    el("div", { class: "card", style: "padding:10px; text-align:center;" }, [
-      el("div", { class: "text-xs text-muted" }, "Trusted Devices"),
-      el("div", { style: `font-size:18px; font-weight:700; color:${trustedDevicesCount > 0 ? "var(--color-ink)" : "#16a34a"};` }, trustedDevicesCount),
+  const statsGrid = el("div", { class: "recovery-panel__stats" }, [
+    el("div", { class: "recovery-panel__stat" }, [
+      el("div", { class: "text-xs text-muted" }, "Trusted devices"),
+      el("div", { class: "recovery-panel__stat-value" }, trustedDevicesCount),
     ]),
-    el("div", { class: "card", style: "padding:10px; text-align:center;" }, [
-      el("div", { class: "text-xs text-muted" }, "2FA Posture"),
-      el("div", { style: `font-size:14px; font-weight:700; margin-top:4px; color:${user.twoFactorEnabled ? "#d97706" : "var(--color-ink-soft)"};` },
-        user.twoFactorEnabled ? "Active (TOTP)" : "None"
+    el("div", { class: "recovery-panel__stat" }, [
+      el("div", { class: "text-xs text-muted" }, "Two-factor security"),
+      el("div", { class: "recovery-panel__stat-value" },
+        user.twoFactorEnabled ? "Enabled" : "Off"
       ),
     ]),
-    el("div", { class: "card", style: "padding:10px; text-align:center;" }, [
-      el("div", { class: "text-xs text-muted" }, "Pending Transfer"),
-      el("div", { style: `font-size:14px; font-weight:700; margin-top:4px; color:${pendingTransfer ? "#dc2626" : "#16a34a"};` },
-        pendingTransfer ? "🚨 PENDING" : "None"
+    el("div", { class: "recovery-panel__stat" }, [
+      el("div", { class: "text-xs text-muted" }, "Ownership transfer"),
+      el("div", { class: "recovery-panel__stat-value" },
+        pendingTransfer ? "Pending" : "None"
       ),
     ]),
   ]);
@@ -128,86 +147,83 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
 
   // Pending Transfer Alarm if present
   if (pendingTransfer) {
-    const ptAlert = el("div", {
-      style: "background:rgba(220, 38, 38, 0.08); border:1px solid #f87171; border-radius:8px; padding:10px 12px; font-size:12px; color:#991b1b; line-height:1.4;",
-    }, [
-      el("strong", {}, "⚠️ Warning: "),
-      `An ownership transfer to "${pendingTransfer.newAdmin?.email || "Unknown"}" is pending on this school. If unauthorized, wiping security below will immediately cancel it.`
+    const ptAlert = el("div", { class: "recovery-panel__alert" }, [
+      el("strong", {}, "Pending ownership transfer. "),
+      `A transfer to ${pendingTransfer.newAdmin?.email || "an unknown address"} is pending. Resetting account security will cancel it.`
     ]);
     container.append(ptAlert);
   }
 
   // Action Panel
-  const actionsWrap = el("div", { style: "display:flex; flex-direction:column; gap:10px; margin-top:6px;" });
+  const actionsWrap = el("div", { class: "recovery-panel__actions" });
+  actionsWrap.append(el("h4", {}, "Recovery actions"));
 
   // Action A: Quarantine / Reinstate
   const quarantineBtn = el("button", {
     type: "button",
     class: `btn btn--${isSuspended ? "success" : "danger"} btn--block`,
-    style: "justify-content:center; gap:8px;",
     onClick: async (e) => {
       const nextStatus = isSuspended ? "active" : "suspended";
       const confirmMsg = isSuspended
         ? `Reinstate active access for ${user.email}?`
-        : `Quarantine account ${user.email}? This instantly terminates all active login sessions and blocks database writes.`;
-      if (!confirm(confirmMsg)) return;
-
-      const restore = busyButton(e.currentTarget, "Updating…");
+        : `Suspend ${user.email}? This ends active sessions and blocks further account activity.`;
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: isSuspended ? "Restore access?" : "Suspend account?", message: confirmMsg, label: isSuspended ? "Restore access" : "Suspend account", danger: !isSuspended })) return;
+      const restore = busyButton(button, "Updating…");
       try {
         await toggleAccountQuarantine({ uid: user.uid, status: nextStatus, reason: "Super Admin Recovery Action" });
-        toast(`Account marked ${nextStatus}.`, "success");
+        toast(isSuspended ? "Account access restored." : "Account suspended.", "success");
         user.status = nextStatus;
         user.freezeReason = null;
         container.innerHTML = "";
         renderRecoveryContent(container, { user, trustedDevicesCount, pendingTransfer, schoolName }, schoolId, modalClose);
       } catch (err) {
-        toast(err.message || "Failed to toggle quarantine.", "error");
+        if (err.message !== "Recovery cancelled.") toast(err.message || "Could not update account access.", "error");
         restore();
       }
     },
-  }, [icon(isSuspended ? "lock_open" : "power_settings_new"), isSuspended ? "Reinstate Active Access" : "Quarantine Account (Kill Sessions)"]);
+  }, [icon(isSuspended ? "lock_open" : "power_settings_new"), isSuspended ? "Restore account access" : "Suspend account access"]);
 
   // Action B: Wipe Hacker Setup (2FA, Trusted Devices, Pending Transfers)
   const wipeBtn = el("button", {
     type: "button",
     class: "btn btn--tonal btn--block",
-    style: "justify-content:center; gap:8px; color:#b45309; border-color:#fde68a;",
     onClick: async (e) => {
-      if (!confirm(`Wipe all trusted devices and disable 2FA on ${user.email}? Any hacker authenticator app or browser session will be revoked.`)) return;
-      const restore = busyButton(e.currentTarget, "Wiping setup…");
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: "Reset account security?", message: `Remove all trusted devices and disable two-factor authentication for ${user.email}? This also cancels pending ownership transfers.`, label: "Reset security", danger: true })) return;
+      const restore = busyButton(button, "Resetting security…");
       try {
         await wipeAccountSecurity({ uid: user.uid, schoolId });
-        toast("Security setup wiped: 2FA removed, devices cleared, pending transfers canceled.", "success");
+        toast("Account security reset. Trusted devices, two-factor security and pending transfers were cleared.", "success");
         user.twoFactorEnabled = false;
         container.innerHTML = "";
         renderRecoveryContent(container, { user, trustedDevicesCount: 0, pendingTransfer: null, schoolName }, schoolId, modalClose);
       } catch (err) {
-        toast(err.message || "Failed to wipe security setup.", "error");
+        if (err.message !== "Recovery cancelled.") toast(err.message || "Could not reset account security.", "error");
         restore();
       }
     },
-  }, [icon("device_reset"), "Wipe Unauthorized 2FA & Trusted Devices"]);
+  }, [icon("device_reset"), "Reset two-factor security and devices"]);
 
   // Action C: Issue Clean Temporary Password
   const tempCredsBtn = el("button", {
     type: "button",
     class: "btn btn--primary btn--block",
-    style: "justify-content:center; gap:8px;",
     onClick: async (e) => {
-      const confirmMsg = `Generate secure temporary credentials for ${user.email}?\n\nThis will:\n1. Reset the password in Firebase Auth\n2. Invalidate all existing hacker sessions\n3. Clear 2FA and trusted devices\n4. Require the genuine admin to create a new password on login.`;
-      if (!confirm(confirmMsg)) return;
-
-      const restore = busyButton(e.currentTarget, "Generating clean credentials…");
+      const confirmMsg = `Issue a temporary password for ${user.email}? This resets the password, ends existing sessions, clears two-factor security and trusted devices, and requires a new password at the next sign-in.`;
+      const button = e.currentTarget;
+      if (!await confirmAction({ title: "Issue temporary password?", message: confirmMsg, label: "Issue password", danger: true })) return;
+      const restore = busyButton(button, "Issuing temporary password…");
       try {
         const creds = await issueTempRecoveryCredentials({ uid: user.uid, schoolId });
-        toast("New credentials issued!", "success");
+        toast("Temporary password issued.", "success");
         showCredentialsModal(creds, modalClose);
       } catch (err) {
-        toast(err.message || "Failed to issue credentials.", "error");
+        if (err.message !== "Recovery cancelled.") toast(err.message || "Could not issue a temporary password.", "error");
         restore();
       }
     },
-  }, [icon("key"), "Issue Clean Temporary Credentials & Restore Access"]);
+  }, [icon("key"), "Issue temporary password"]);
 
   actionsWrap.append(quarantineBtn, wipeBtn, tempCredsBtn);
   container.append(actionsWrap);
@@ -216,47 +232,51 @@ function renderRecoveryContent(container, data, schoolId, modalClose) {
 function showCredentialsModal(creds, parentModalClose) {
   if (parentModalClose) parentModalClose();
 
-  const wrap = el("div", { style: "display:flex; flex-direction:column; gap:16px; min-width:320px;" }, [
-    el("div", { style: "background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:14px; text-align:center;" }, [
-      el("div", { style: "width:48px; height:48px; border-radius:50%; background:#d1fae5; color:#059669; display:flex; align-items:center; justify-content:center; margin:0 auto 10px;" }, [
-        icon("lock_reset", "style: font-size:26px;"),
+  const wrap = el("div", { class: "recovery-result" }, [
+    el("div", { class: "recovery-result__success" }, [
+      el("div", { class: "recovery-result__icon" }, [
+        icon("lock_reset"),
       ]),
-      el("h4", { style: "margin:0 0 4px; font-size:16px; color:#065f46;" }, "Access Restored & Clean Credentials Issued"),
-      el("p", { class: "text-xs text-muted", style: "margin:0;" }, "Share these credentials with the verified school administrator over a trusted channel (e.g. verified phone call)."),
+      el("h4", {}, "Temporary password issued"),
+      el("p", { class: "text-sm text-muted" }, "Share this password with the verified school administrator through a trusted channel."),
     ]),
 
-    el("div", { style: "background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px;" }, [
-      el("div", { style: "margin-bottom:10px;" }, [
-        el("div", { class: "text-xs text-muted" }, "Login Email:"),
-        el("div", { style: "font-family:var(--font-mono); font-weight:600; font-size:14px; color:#0f172a;" }, creds.email),
+    el("div", { class: "recovery-result__credentials" }, [
+      el("div", {}, [
+        el("div", { class: "text-xs text-muted" }, "Sign-in email"),
+        el("div", { class: "recovery-result__email" }, creds.email),
       ]),
       el("div", {}, [
-        el("div", { class: "text-xs text-muted" }, "Temporary One-Time Password:"),
-        el("div", { style: "display:flex; align-items:center; gap:8px; margin-top:4px;" }, [
+        el("label", { class: "text-xs text-muted", for: "recov-temp-pw" }, "Temporary password"),
+        el("div", { class: "recovery-result__password" }, [
           el("input", {
             type: "text",
             readonly: "true",
             value: creds.tempPassword,
             id: "recov-temp-pw",
-            style: "font-family:var(--font-mono); font-size:15px; font-weight:700; color:#0f172a; flex:1; background:#fff; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px;",
+            "aria-label": "Temporary password",
           }),
           el("button", {
             type: "button",
             class: "btn btn--tonal btn--sm",
-            onClick: () => {
+            onClick: async () => {
               const input = document.getElementById("recov-temp-pw");
               input.select();
-              navigator.clipboard?.writeText(creds.tempPassword);
-              toast("Temporary password copied to clipboard!", "success");
+              try {
+                await navigator.clipboard.writeText(creds.tempPassword);
+                toast("Temporary password copied.", "success");
+              } catch {
+                toast("Select and copy the password manually.", "info");
+              }
             },
           }, [icon("content_copy"), "Copy"]),
         ]),
       ]),
     ]),
 
-    el("div", { style: "background:#fffbeb; border:1px solid #fef3c7; border-radius:8px; padding:12px; font-size:12px; color:#92400e; line-height:1.5;" }, [
-      el("strong", {}, "Security protocol: "),
-      "Upon signing in with this temporary password, the genuine administrator will be immediately forced to set their own permanent password and register their trusted device. All previous attacker devices and 2FA keys have been revoked."
+    el("div", { class: "recovery-result__note" }, [
+      el("strong", {}, "Next sign-in: "),
+      "The administrator must set a new password. Previous sessions, trusted devices and two-factor settings have been cleared."
     ]),
 
     el("button", {
@@ -266,5 +286,5 @@ function showCredentialsModal(creds, parentModalClose) {
     }, "Done"),
   ]);
 
-  const credsClose = openModal("🔑 Clean Temporary Credentials", wrap);
+  const credsClose = openModal({ title: "Temporary password", body: wrap, symbol: "key" });
 }

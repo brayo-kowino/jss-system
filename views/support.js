@@ -2,6 +2,7 @@ import { listSchoolTickets, listSupportUpdates, raiseSupportTicket } from "../js
 import { el, icon, formatDate, busyButton, toast } from "../js/utils.js";
 import { caseStatus, caseStatusFilter, openRecordModal, recordEmpty, recordField } from "../js/components/records-workspace.js";
 import { openSupportTicket, SUPPORT_UPDATE_LABELS } from "../js/components/support-ticket.js";
+import { getCurrentSchool } from "../js/services/auth.service.js";
 
 export { buildSupportMascotSvg } from "../js/components/mascot.js";
 
@@ -161,7 +162,7 @@ export function render({ profile, params = {} }) {
       el("div", { class: "records-result" }, result),
       list,
     ]),
-    contactPanel(),
+    contactPanel(profile),
   ]));
   update();
   initialLoads.set(page, loadSupport);
@@ -199,7 +200,10 @@ function ticketRow(ticket, showTicket, linkedId) {
   ]);
 }
 
-function contactPanel() {
+function contactPanel(profile) {
+  const school = getCurrentSchool();
+  const schoolCode = school?.slug || "";
+  const adminEmail = school?.adminEmail || (profile.role === "admin" ? profile.email : "");
   const copy = el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: async () => {
     try {
       await navigator.clipboard.writeText(SUPPORT_EMAIL);
@@ -214,6 +218,19 @@ function contactPanel() {
       el("h2", { id: "support-contact" }, "Contact options"),
       el("p", { class: "records-muted" }, "Mon–Fri, 8:00 AM–5:00 PM EAT"),
     ]),
+    schoolCode || adminEmail ? el("div", { class: "support-contact-row" }, [
+      icon("badge", { "aria-hidden": "true" }),
+      el("div", {}, [
+        el("h3", {}, "Details for your support call"),
+        schoolCode ? el("p", { class: "records-muted" }, `School code: ${schoolCode}`) : null,
+        adminEmail ? el("p", { class: "records-muted" }, `Administrator email: ${adminEmail}`) : null,
+        el("p", { class: "records-muted" }, "Share a ticket reference if you have one. Support will verify your identity before account recovery."),
+        schoolCode ? el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: async () => {
+          try { await navigator.clipboard.writeText(schoolCode); toast("School code copied.", "success"); }
+          catch { toast("Couldn’t copy the school code.", "error"); }
+        } }, [icon("content_copy"), "Copy school code"]) : null,
+      ]),
+    ]) : null,
     el("div", { class: "support-contact-row" }, [
       icon("mail", { "aria-hidden": "true" }),
       el("div", {}, [
@@ -264,8 +281,8 @@ function showNewTicket(onCreated) {
     if (submit.disabled) return;
     const restore = busyButton(submit, "Submitting…");
     try {
-      await raiseSupportTicket({ subject: `[${category.value}] ${subject.value.trim()}`, message: message.value.trim() }, requestId);
-      toast("Support ticket submitted.", "success");
+      const ticketId = await raiseSupportTicket({ subject: `[${category.value}] ${subject.value.trim()}`, message: message.value.trim() }, requestId);
+      toast(`Support ticket submitted · #${ticketId.slice(0, 6).toUpperCase()}`, "success");
       close();
       await onCreated();
     } catch (error) {

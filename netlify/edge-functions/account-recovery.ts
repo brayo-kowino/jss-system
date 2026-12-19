@@ -138,6 +138,8 @@ export default async (request: Request, context: Context) => {
   if (!targetUser) {
     return jsonResponse({ error: "Target account does not exist." }, 404);
   }
+  if (targetUser.role !== "admin") return jsonResponse({ error: "Recovery is limited to school administrator accounts." }, 403);
+  if (schoolId && targetUser.schoolId !== schoolId) return jsonResponse({ error: "The administrator does not belong to this school." }, 409);
 
   // Action 1: Get Details
   if (action === "get_details") {

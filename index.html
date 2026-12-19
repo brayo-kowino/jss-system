@@ -266,7 +266,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 @media (prefers-reduced-motion: reduce) { .hero-in-left, .hero-in-right { animation: none; } }
 .hero .eyebrow { color: var(--navy-700); margin-bottom: 10px; }
 .hero h1 { font: 800 clamp(2.3rem, 4.4vw, 3.65rem)/1.07 var(--font-body); letter-spacing: -.055em; text-wrap: balance; }
-.hero h1 em { font-style: normal; color: var(--navy-700); }
+.hero h1 em.underlined {font-style: normal; color: var(--navy-700); text-decoration: underline; text-decoration-color: #d4af37; text-decoration-thickness: 4px; text-underline-offset: 6px; }
 .hero p.lead { margin-top: 14px; font-size: clamp(1rem, 1.4vw, 1.12rem); color: var(--ink-soft); max-width: 43ch; }
 .hero__ctas { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
 .hero__ctas .btn { min-height: 46px; padding: 10px 15px; border-radius: 10px; font-size: 0.88rem; }
@@ -567,6 +567,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="nav__actions">
       <a href="results/" class="nav__action-link"><span class="material-symbols-rounded" aria-hidden="true">fact_check</span> Check results</a>
       <a href="app/" class="nav__action-link nav__login">Log in</a>
+      <a href="admin/" class="nav__action-link nav__admin btn btn--outline-navy gold">Admin</a>
       <a href="#demo" class="btn btn--gold btn--sm">Request a demo</a>
       <button class="nav__toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="navLinks">
         <span class="material-symbols-rounded" aria-hidden="true">menu</span>
@@ -582,9 +583,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 <section class="hero" id="top">
   <div class="container hero__grid">
     <div class="hero-in-left">
-      <span class="eyebrow">School management for Kenya</span>
-      <h1>CBC grading and <em>report cards</em></h1>
-      <p class="lead">Turn marks into CBC grades, pathway rankings and printable report cards. Manage fees, attendance and timetables in one place.</p>
+      <h1>CBC curriculum <em class="underlined">and school operations</em></h1>
+      <p class="lead">Track student progress, manage school operations, and generate comprehensive reports all in one place.</p>
       <div class="hero__ctas">
         <a href="#demo" class="btn btn--navy">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
         <a href="#dashboard" class="btn btn--outline-navy">View dashboard</a>
@@ -609,10 +609,6 @@ ul { margin: 0; padding: 0; list-style: none; }
       <div class="mock__chrome">
         <div class="mock__bar"><span class="material-symbols-rounded" aria-hidden="true">space_dashboard</span> Eeskia dashboard</div>
         <img class="mock__img" src="assets/eeskia-hero-image.png" width="1366" height="768" fetchpriority="high" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
-      </div>
-      <div class="float-chip">
-        <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">military_tech</span></span>
-        <div><strong>EE1 &middot; 8 points</strong><span class="lbl">Sample CBC grade</span></div>
       </div>
     </div>
   </div>

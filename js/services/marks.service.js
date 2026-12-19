@@ -16,12 +16,14 @@ import {
   where,
   writeBatch,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getTeacherByUserId } from "./teacher.service.js";
 import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
-import { getAssessment, getAssessmentMaxScore } from "./assessment.service.js";
+import { offlineState, pendingDrafts, requireOnline } from "./offline-store.js";
+import { displayedRows, saveClasswork } from "./classwork-sync.js";
+import { getAssessment, listAssessments, getAssessmentMaxScore } from "./assessment.service.js";
 import { cached, invalidate } from "./query-cache.js";
 import { listSubjects } from "./academic.service.js";
 import { subjectAppliesToGrade } from "./curriculum.js";
@@ -35,7 +37,8 @@ function marksByAssessmentCacheKey(assessmentId) {
 }
 
 export async function listMarks(assessmentId, subjectCode) {
-  return cached(`marks:${getCurrentSchoolId()}:${assessmentId}:${subjectCode}`, 5 * 60_000, async () => {
+  const key = `marks:${getCurrentSchoolId()}:${assessmentId}:${subjectCode}`;
+  const rows = await cached(key, 5 * 60_000, async () => {
     const snap = await getDocs(
       query(
         collection(db, "marks"),
@@ -46,6 +49,7 @@ export async function listMarks(assessmentId, subjectCode) {
     );
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   });
+  return displayedRows(key, rows);
 }
 
 // All marks (every subject) for a single assessment - the read the
@@ -53,8 +57,8 @@ export async function listMarks(assessmentId, subjectCode) {
 // of the whole school, and cached so re-opening the same assessment's
 // Results doesn't re-hit Firestore. See listAllMarks() below for why this
 // exists as a separate, narrower query.
-export async function listMarksByAssessment(assessmentId) {
-  return cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, async () => {
+export async function listMarksByAssessment(assessmentId, includeDrafts = false) {
+  const rows = await cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, async () => {
     const snap = await getDocs(
       query(
         collection(db, "marks"),
@@ -64,6 +68,9 @@ export async function listMarksByAssessment(assessmentId) {
     );
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   });
+  if (!includeDrafts) return rows;
+  return pendingDrafts().reduce((all, { value }) =>
+    value.kind === "marks" && value.changes[0]?.data.assessmentId === assessmentId ? displayedRows(value.key, all) : all, rows);
 }
 
 // Whole-school marks fetch - expensive (grows without bound as terms pass) -
@@ -91,7 +98,10 @@ async function teacherReference(userId) {
 }
 
 async function getMarkEntryScope(assessmentId, subjectCode) {
-  const [assessment, subjects] = await Promise.all([getAssessment(assessmentId), listSubjects()]);
+  const [assessment, subjects] = await Promise.all([
+    offlineState().trusted ? listAssessments().then(rows => rows.find(row => row.id === assessmentId)) : getAssessment(assessmentId),
+    listSubjects(),
+  ]);
   if (!assessment) throw new Error("This assessment is no longer available.");
   if (assessment.status === "locked") {
     throw new Error("This assessment is locked. Ask an admin to reopen it before entering marks.");
@@ -111,6 +121,12 @@ async function getMarkEntryScope(assessmentId, subjectCode) {
 }
 
 export async function upsertMark(userId, { assessmentId, subjectCode, studentId, grade, stream, score }) {
+  if (offlineState().trusted) {
+    const result = await bulkUpsertMarks(userId, assessmentId, subjectCode, [{ studentId, grade, stream, score }]);
+    if (result.failed.length) throw new Error(result.failed[0].error);
+    return result;
+  }
+  requireOnline();
   const { maxScore, validateGrade } = await getMarkEntryScope(assessmentId, subjectCode);
   validateGrade(grade);
   const teacher = await teacherReference(userId);
@@ -164,6 +180,15 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
   // though a single class roster (the only caller of this today) will
   // essentially never approach that ceiling.
   const teacher = await teacherReference(userId);
+  if (valid.length && offlineState().trusted) {
+    const rows = valid.map(({ studentId, grade, stream, score }) => ({
+      id: markId(assessmentId, subjectCode, studentId),
+      data: { schoolId, assessmentId, subjectCode, studentId, grade, stream, score, maxScore, ...teacher, enteredBy: userId },
+    }));
+    const queued = await saveClasswork("marks", `marks:${schoolId}:${assessmentId}:${subjectCode}`, userId, schoolId, rows);
+    return { ...results, saved: queued ? 0 : valid.length, queued: queued ? valid.length : 0 };
+  }
+  requireOnline();
   const BATCH_LIMIT = 12; // Rules also verify each student in teacher batches.
   for (let i = 0; i < valid.length; i += BATCH_LIMIT) {
     const chunk = valid.slice(i, i + BATCH_LIMIT);
@@ -193,6 +218,6 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
 
   invalidate(marksByAssessmentCacheKey(assessmentId));
   invalidate(`marks:${schoolId}:${assessmentId}:${subjectCode}`);
-  await logAction(userId, "bulk_enter_marks", "marks", `${assessmentId}_${subjectCode}`);
+  void logAction(userId, "bulk_enter_marks", "marks", `${assessmentId}_${subjectCode}`);
   return results;
 }

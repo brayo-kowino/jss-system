@@ -49,17 +49,17 @@ vi.mock("../../js/services/marks.service.js", () => ({
 describe("School curriculum", () => {
   it("recognizes CBC stages and infers a mode for existing schools", () => {
     expect(["PP 2", "grade3", "Grade 6", "Grade 9", "Grade 10", "Form 2"].map(stageForGrade))
-      .toEqual(["prePrimary", "lowerPrimary", "upperPrimary", "junior", "custom", "custom"]);
+      .toEqual(["custom", "lowerPrimary", "upperPrimary", "junior", "custom", "custom"]);
     expect(curriculumModeFor({}, [{ grade: "Grade 2" }])).toBe("primary");
     expect(curriculumModeFor({}, [{ grade: "Grade 2" }, { grade: "Grade 7" }])).toBe("both");
     expect(curriculumModeFor({}, [])).toBe("junior");
     expect(curriculumModeFor({ curriculumMode: "both" }, [])).toBe("both");
   });
 
-  it("offers different learning areas for Pre-Primary, Lower Primary, Upper Primary, and Junior School", () => {
+  it("offers different learning areas for Lower Primary, Upper Primary, and Junior School", () => {
     const subjects = starterLearningAreas("both");
     const codesFor = (grade) => subjectsForGrade(subjects, grade).map(({ code }) => code);
-    expect(codesFor("PP2")).toContain("PP-LANG");
+    expect(subjects.some(({ code }) => code.startsWith("PP-"))).toBe(false);
     expect(codesFor("Grade 1")).toContain("MATH-ACT");
     expect(codesFor("Grade 4")).toContain("SCI-TECH");
     expect(codesFor("Grade 7")).toContain("SCI");

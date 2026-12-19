@@ -7,7 +7,7 @@ import {
   unlinkStudentFromParent,
 } from "../js/services/parent.service.js";
 import { listStudents } from "../js/services/student.service.js";
-import { openModal } from "../js/components/modal.js";
+import { confirmAction, openModal } from "../js/components/modal.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
 let parents = [];
@@ -263,8 +263,9 @@ function renderRow(p, profile) {
             const msg = hasStudents
               ? `Are you sure you want to delete ${p.fullName}? This parent is linked to ${hasStudents} student(s) who will be unlinked.`
               : `Are you sure you want to delete ${p.fullName}?`;
-            if (!confirm(msg)) return;
-            const restore = busyButton(e.currentTarget, "Deleting…");
+            const button = e.currentTarget;
+            if (!await confirmAction({ title: "Delete guardian?", message: msg, label: "Delete guardian", danger: true })) return;
+            const restore = busyButton(button, "Deleting…");
             try {
               await deleteParent(profile.uid, p.id);
               toast(`Guardian ${p.fullName} deleted.`, "success");
@@ -816,10 +817,10 @@ function openParentForm(profile, existing = null) {
       searchStResults,
     ]),
 
-    el("div", { style: "display:flex; justify-content:flex-end; gap:8px;" }, [cancelBtn, submitBtn])
+    el("div", { class: "modal__footer" }, [cancelBtn, submitBtn])
   );
 
-  const close = openModal(isEdit ? `Edit Guardian: ${existing.fullName}` : "Register New Parent / Guardian", form);
+  const close = openModal({ title: isEdit ? `Edit guardian: ${existing.fullName}` : "Register parent or guardian", body: form, symbol: "group" });
   cancelBtn.addEventListener("click", close);
 
   form.addEventListener("submit", async (e) => {

@@ -1,6 +1,8 @@
 import { verifiedSession, activeSubscription } from "./lib/session-policy.mjs";
 import { createHash } from "node:crypto";
 import { supportStore } from "./lib/support-store.mjs";
+import { deliverSupportAlert } from "./support-ticket-followups.mjs";
+import { recordSupportDiagnostic } from "./lib/support-diagnostics.mjs";
 
 const STAFF = new Set(["admin", "principal", "deputy_principal", "academic_master", "class_teacher", "subject_teacher", "bursar", "registrar"]);
 const ACTIONS = new Set(["create", "reply", "resolve", "reopen", "help", "rate"]);
@@ -64,8 +66,10 @@ export default async function handler(request) {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const bearer = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "");
   if (!bearer) return Response.json({ error: "Sign in to use support tickets." }, { status: 401 });
+  let diagnosticsDb;
   try {
     const { db, auth } = supportStore();
+    diagnosticsDb = db;
     let token;
     try { token = await auth.verifyIdToken(bearer[1], true); }
     catch { throw new TicketError(401, "Sign in again to use support tickets."); }
@@ -83,6 +87,7 @@ export default async function handler(request) {
     const actorRef = db.collection("users").doc(token.uid);
     const now = new Date();
 
+    let immediateAlert = false;
     await db.runTransaction(async (tx) => {
       const [actorSnap, ticketSnap, eventSnap] = await tx.getAll(actorRef, ref, event);
       const actor = identity(actorSnap.data(), token, now);
@@ -120,19 +125,35 @@ export default async function handler(request) {
       tx.create(db.collection("audit_logs").doc(), { schoolId: platform ? null : actor.schoolId, userId: actor.uid,
         action: `${action === "create" ? "raise" : action}_support_ticket`, entity: "support_tickets", entityId: ticketId, timestamp: now });
       if (notification) {
-        const platformAlert = notification === "help" || notification === "school-reply";
-        const recipientId = !platformAlert && ticket.raisedBy !== "public_emergency_portal" ? ticket.raisedBy : null;
+        const platformAlert = ["received", "help", "school-reply"].includes(notification);
+        immediateAlert = platformAlert;
+        const recipientId = (notification === "received" || !platformAlert) && ticket.raisedBy !== "public_emergency_portal" ? ticket.raisedBy : null;
         const update = { kind: notification, schoolId: ticket.schoolId, ticketId, createdAt: now };
         if (recipientId) tx.create(db.collection("users").doc(recipientId).collection("support_updates").doc(key), update);
         tx.create(db.collection("support_delivery").doc(`${ticketId}_${key}`), {
-          ...update, recipientId: recipientId || null, platform: platformAlert, status: "pending", nextAttemptAt: now, attempts: 0,
+          ...update, recipientId: platformAlert ? null : recipientId, platform: platformAlert, status: "pending", nextAttemptAt: now, attempts: 0,
         });
+        if (platformAlert && recipientId) {
+          tx.create(db.collection("support_delivery").doc(`${ticketId}_${key}_receipt`), {
+            ...update, recipientId, platform: false, status: "pending", nextAttemptAt: now, attempts: 0,
+          });
+        }
       }
     });
+    // The alert is already durable in support_delivery. Try to send it now;
+    // the scheduled worker retries failures without delaying ticket creation.
+    if (immediateAlert) {
+      await deliverSupportAlert(db, db.collection("support_delivery").doc(`${ticketId}_${key}`))
+        .catch(async (error) => {
+          console.warn("Immediate support alert deferred", error.code || error.name);
+          await recordSupportDiagnostic(db, error, "support-alert-immediate", "warning").catch(() => {});
+        });
+    }
     return Response.json({ ticketId });
   } catch (error) {
     if (error instanceof TicketError) return Response.json({ error: error.message }, { status: error.status });
     console.error("Support ticket action failed", error.code || error.name);
+    if (diagnosticsDb) await recordSupportDiagnostic(diagnosticsDb, error, "support-ticket-action", "critical").catch(() => {});
     return Response.json({ error: "Couldn’t save the ticket update. Please try again." }, { status: 503 });
   }
 }

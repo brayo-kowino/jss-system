@@ -42,6 +42,7 @@ describe("Startup watchdog", () => {
     vi.advanceTimersByTime(TIMEOUT_MS);
     expect(second.location.reload).not.toHaveBeenCalled();
     expect(document.querySelector("#app h2").textContent).toBe("Eeskia couldn't start");
+    expect(document.querySelector("#app").textContent).not.toContain("Your data is safe");
     document.querySelector("#app button").click();
     expect(second.location.reload).toHaveBeenCalledOnce();
   });
