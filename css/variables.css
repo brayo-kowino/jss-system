@@ -61,7 +61,7 @@
   --shadow-lg: 0 12px 32px rgba(11, 37, 69, 0.16);
 
   /* Layout */
-  --sidebar-w: 220px;
+  --sidebar-w: 240px;
   --sidebar-w-collapsed: 76px;
   --topbar-h: 64px;
   --transition: 160ms ease;
