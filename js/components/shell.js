@@ -695,7 +695,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   sidebar.append(
     el("div", { class: "sidebar__footer" }, [
       `© ${new Date().getFullYear()} `,
-      el("b", {}, "ISKIFY360 ERP Softwares"),
+      el("b", {}, "ISKIFY360 Softwares"),
     ])
   );
 

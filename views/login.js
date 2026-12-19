@@ -367,7 +367,7 @@ export async function render() {
       portalHelp("portal-help--mobile"),
       el("footer", { class: "auth-copyright" }, [
         `© ${new Date().getFullYear()} `,
-        el("b", {}, "ISKIFY360 ERP Softwares"),
+        el("b", {}, "ISKIFY360 Softwares"),
         ". All rights reserved.",
       ]),
     ]),
