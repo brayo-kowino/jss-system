@@ -402,7 +402,7 @@ export async function renderRoute() {
       main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}), pages,
         () => offlinePages(profile, getCurrentSchool(), routes));
     } catch (err) {
-      showFatalError(err, { where: "router.renderShell" });
+      showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
       return;
     }
     if (isStale()) return;
@@ -446,6 +446,7 @@ export async function renderRoute() {
       if (!ownsMain()) return;
       renderInlineError(main, viewErr, {
         context: { where: `view:${path}` },
+        pageTitle: route.title,
         offline: offlineMode(),
         onRetry: () => ownsMain() ? renderRoute() : undefined,
       });
@@ -459,7 +460,7 @@ export async function renderRoute() {
     // Catch-all for anything unexpected above (e.g. a role/auth check
     // itself throwing) so renderRoute() can never leave the tab hung on a
     // blank page.
-    if (!isStale()) showFatalError(err, { where: "router.renderRoute" });
+    if (!isStale()) showFatalError(err, { where: "router.renderRoute", pageTitle: route.title });
   }
 }
 

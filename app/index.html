@@ -164,7 +164,7 @@
     } catch (e) {
       // If the retry cannot be recorded or started, leave recovery to the user.
     }
-    showBootFallback("This is taking longer than expected to load. The internet connection may be slow.");
+    showBootFallback("The workspace still hasn’t opened after the startup check.");
   }
   function armTimer(customMs) {
     if (settled) return;
@@ -176,7 +176,7 @@
   window.__jssBootPing = armTimer;
   window.__jssBootOk = bootReady;
   window.__jssIconFailure = function () {
-    showBootFallback("The icons couldn't load. Check your connection and reload the page.");
+    showBootFallback("Check your connection before reloading the app.", "Icons couldn’t load");
     settle();
   };
   armTimer(90000);
@@ -192,7 +192,7 @@
       clearTimeout(timer);
       window.removeEventListener("online", recoverAfterTimeout);
       showBootFallback(
-        "A required file failed to load. This is usually a connection issue.",
+        "A required app file didn’t load. Reload to request a fresh copy.",
         "Eeskia couldn't start",
         reloadLatestBuild
       );
@@ -220,12 +220,8 @@
           '<h2 style="color:#0B2545;margin:0 0 8px;font-family:Georgia,serif;">' + (title || "Eeskia couldn't start") + '</h2>' +
           '<p style="color:#5C6A73;margin:0 0 12px;line-height:1.5;">' +
             reason +
-            ' Your data is safe and nothing has been lost or changed.' +
           '</p>' +
           '<button type="button" style="background:#14538A;color:#fff;border:none;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;">Reload page</button>' +
-          '<p style="color:#5C6A73;font-size:12px;margin-top:16px;">' +
-            'If this keeps happening, check your internet connection or report the issue to us.' +
-          '</p>' +
         '</div>' +
       '</div>';
     app.querySelector("button").addEventListener("click", function () {

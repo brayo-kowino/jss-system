@@ -95,7 +95,8 @@ export async function renderAdminRoute() {
       await view.init?.({ ...options, content });
     } catch (error) {
       if (current()) renderInlineError(mount, error, {
-        context: { where: `admin:${path}` }, onRetry: renderAdminRoute, homePath: ADMIN_DEFAULT_PATH, homeLabel: "Go to overview",
+        context: { where: `admin:${path}` }, pageTitle: route.title,
+        onRetry: renderAdminRoute, homePath: ADMIN_DEFAULT_PATH, homeLabel: "Go to overview",
       });
     }
   } catch (error) {
