@@ -108,7 +108,7 @@ export function renderDeviceLimitGate(gate) {
     iconWrap,
     el("h2", { id: "device-limit-title" }, "Trusted device limit reached"),
     el("p", { id: "device-limit-description" },
-      `This account has reached its limit of ${gate.limit || 5} trusted devices. Contact your administrator to review or remove a registered device.`
+      `This account has reached its limit of ${gate.limit || 5} trusted devices. Contact us at iskify360.tech@gmail.com or visit our support page for assistance with reviewing or removing a registered device.`
     ),
   );
   backdrop.append(modal);
