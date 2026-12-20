@@ -24,9 +24,7 @@ export function applyBranding(settings) {
   applyThemeVariables(primary, accent, effectiveTheme);
 
   if (typeof document !== "undefined") {
-    document.title = settings?.schoolName
-      ? `${settings.schoolName} `
-      : (cachedSettings?.schoolName ? `${cachedSettings.schoolName} ` : DEFAULT_TITLE);
+    document.title = cachedSettings?.schoolName || DEFAULT_TITLE;
   }
   setFavicon(settings?.logoUrl || cachedSettings?.logoUrl || "/assets/logo.png");
 }
@@ -37,6 +35,6 @@ if (typeof window !== "undefined") {
     cachedSettings = null;
   });
   window.addEventListener("themechange", () => {
-    applyBranding(cachedSettings || {});
+    if (cachedSettings && document.documentElement.dataset.portal !== "admin") applyBranding(cachedSettings);
   });
 }

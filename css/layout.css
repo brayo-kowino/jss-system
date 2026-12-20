@@ -748,12 +748,16 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: rgba(233, 217, 160, 0.55);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-sidebar-ink);
+  opacity: 0.78;
   padding: 0 var(--sp-3) var(--sp-2);
   cursor: pointer;
   user-select: none;
 }
-.nav-group__label:hover { color: rgba(233, 217, 160, 0.85); }
+.nav-group__label:hover, .nav-group__label:focus-visible { opacity: 1; }
 .nav-group__chevron {
   font-size: 1rem !important;
   opacity: 0.6;
@@ -795,7 +799,11 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   background: var(--color-gold);
   transition: height var(--transition);
 }
-.nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #FFFFFF; transform: translateX(2px); }
+.nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #FFFFFF; text-decoration: none; }
+.nav-link:focus-visible, .nav-group__label:focus-visible {
+  outline: 2px solid var(--color-sidebar-ink);
+  outline-offset: -2px;
+}
 .nav-link.active {
   background: rgba(255, 255, 255, 0.09);
   color: #FFFFFF;
@@ -1097,6 +1105,9 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 .topbar__profile-btn:hover .topbar__profile-chevron {
   color: var(--color-primary-700);
 }
+.topbar__profile-btn[aria-expanded="true"] .topbar__profile-chevron {
+  transform: rotate(180deg);
+}
 .topbar__profile-dropdown {
   display: none;
   position: absolute;
@@ -1104,6 +1115,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   right: 0;
   min-width: 250px;
   max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - var(--topbar-h) - 16px);
+  overflow-y: auto;
   background: var(--color-white);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
@@ -1150,6 +1163,22 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   height: 1px;
   background: var(--color-line);
   margin: var(--sp-1) 0;
+}
+.topbar__appearance {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--color-ink);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.topbar__appearance-select {
+  margin-inline-start: auto;
+  padding: 6px var(--sp-2);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
 }
 .topbar__profile-item {
   display: flex;
@@ -1263,19 +1292,21 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
     inset: 0 auto 0 0;
     width: min(82vw, 320px);
     z-index: 40;
+    visibility: hidden;
     transform: translateX(-100%);
     transition: transform var(--transition);
     box-shadow: var(--shadow-lg);
   }
-  .sidebar.open { transform: translateX(0); }
+  .sidebar.open { visibility: visible; transform: translateX(0); }
   /* The icon-only collapse state is a desktop-only affordance; ignore any
      saved preference for it once off-canvas, or the panel opens too
      narrow to use. */
   .sidebar.sidebar--collapsed { width: min(82vw, 320px); padding-left: var(--sp-3); padding-right: var(--sp-3); }
   .sidebar--collapsed .sidebar__search,
   .sidebar--collapsed .sidebar__footer,
-  .sidebar--collapsed .nav-group__label,
   .sidebar--collapsed .nav-link > span:not(.icon):not(.nav-link__icon-wrap) { display: revert; }
+  .sidebar--collapsed .nav-group__label { display: flex; }
+  .sidebar--collapsed .nav-group--collapsed .nav-group__links { display: none; }
   .sidebar--collapsed .nav-link { justify-content: flex-start; padding-left: 16px; gap: var(--sp-3); }
 
   .sidebar-backdrop {

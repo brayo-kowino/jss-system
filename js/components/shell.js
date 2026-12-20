@@ -17,8 +17,8 @@ import { subscribeToNotifications, getNotificationsLastSeen, countUnreadNotifica
 import { subscribeToActiveAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
 import { registerFCMToken } from "../services/fcm.service.js";
 import { mountTrialBanner } from "./trial-banner.js";
-import { getEffectiveTheme, getTheme, toggleTheme, setTheme } from "../theme.js";
-import { applyThemeVariables, updateThemeColor, shade, tint } from "../theme-engine.js";
+import { getTheme, setTheme } from "../theme.js";
+import { updateThemeColor, shade, tint } from "../theme-engine.js";
 
 let commandPaletteModulePromise = null;
 function getCommandPalette() {
@@ -134,15 +134,12 @@ async function handleNativeInstall() {
 
 function showIosInstallHint() {
   import("./modal.js").then(({ openModal }) => {
-    const body = el("div", { style: "display:flex;flex-direction:column;gap:var(--sp-3);" }, [
-      el("p", {}, "Safari doesn't allow installing apps automatically - a couple of taps does it:"),
-      el("ol", { style: "margin:0;padding-left:20px;line-height:1.7;" }, [
-        el("li", {}, ['Tap the Share icon ', icon("ios_share"), ' in Safari\'s toolbar']),
-        el("li", {}, 'Scroll down and tap "Add to Home Screen"'),
-        el("li", {}, 'Tap "Add" - Eeskia will open from your Home Screen from then on, just like a normal app'),
-      ]),
+    const steps = el("ol", { style: "margin:0;padding-inline-start:1.25em;line-height:1.7;" }, [
+      el("li", {}, ["Open the Share menu ", icon("ios_share"), " in Safari."]),
+      el("li", {}, "Tap Add to Home Screen."),
+      el("li", {}, "Tap Add, then launch Eeskia from your Home Screen."),
     ]);
-    openModal("Install Eeskia on iPhone/iPad", body);
+    openModal({ title: "Install on iPhone or iPad", body: el("div", {}, steps), symbol: "install_mobile" });
   });
 }
 
@@ -536,9 +533,10 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const savedScrollTop = previousSidebar ? previousSidebar.scrollTop : 0;
 
   const shell = el("div", { class: "shell" });
+  const shellEvents = new AbortController();
 
   // Sidebar
-  const sidebar = el("aside", { class: "sidebar" });
+  const sidebar = el("nav", { class: "sidebar", id: "school-navigation", "aria-label": "School navigation" });
 
   // Logo only in the sidebar, centered above the nav.
   const logoMount = el("div", { class: "sidebar__seal-mount", "data-tour": "sidebar-logo" }, [
@@ -585,26 +583,31 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const collapsedGroups = getCollapsedGroups();
   let mainNavBadge = null;
 
-  for (const group of NAV) {
+  for (const [index, group] of NAV.entries()) {
     const visibleLinks = group.links.filter(link => link.allRoles || link.roles?.includes(profile.role));
     if (!visibleLinks.length) continue;
 
     const hasActiveLink = visibleLinks.some((l) => l.path === activePath);
     const groupEl = el("div", { class: "nav-group" });
-    const chevron = el("span", { class: "material-symbols-rounded icon nav-group__chevron" }, "expand_more");
+    const isCollapsed = collapsedGroups.has(group.label) && !hasActiveLink;
+    const linksId = `school-nav-group-${index}`;
+    const chevron = icon("expand_more", "nav-group__chevron");
     const labelRow = el(
-      "div",
-      { class: "nav-group__label", onClick: () => toggleGroupCollapsed(group.label, groupEl, chevron) },
+      "button",
+      {
+        type: "button", class: "nav-group__label", "aria-controls": linksId, "aria-expanded": String(!isCollapsed),
+        onClick: () => toggleGroupCollapsed(group.label, groupEl, labelRow, chevron),
+      },
       [el("span", {}, group.label), chevron]
     );
     groupEl.append(labelRow);
 
-    const linksWrap = el("div", { class: "nav-group__links" });
+    const linksWrap = el("div", { class: "nav-group__links", id: linksId });
     for (const link of visibleLinks) {
       const isActive = activePath === link.path;
       
       const iconWrap = el("span", { class: "nav-link__icon-wrap" }, [
-        el("span", { class: "material-symbols-rounded icon" }, link.icon)
+        icon(link.icon)
       ]);
       
       if (link.path === "/notifications") {
@@ -613,13 +616,20 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       }
 
       const linkEl = el(
-        "div",
+        "a",
         {
           class: `nav-link${isActive ? " active" : ""}`,
+          href: `#${link.path}`,
+          "aria-current": isActive ? "page" : null,
+          "aria-label": link.text,
           "data-tour": `nav-${link.path.slice(1)}`,
           "data-route": link.path,
           title: link.text,
-          onClick: () => navigate(link.path),
+          onClick: (event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(link.path);
+          },
         },
         [iconWrap, el("span", {}, link.text)]
       );
@@ -629,7 +639,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
 
     // Respect the saved collapse state, but never collapse the group the
     // user is currently on.
-    if (collapsedGroups.has(group.label) && !hasActiveLink) {
+    if (isCollapsed) {
       groupEl.classList.add("nav-group--collapsed");
       chevron.classList.add("nav-group__chevron--collapsed");
     }
@@ -649,7 +659,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       title: "Collapse sidebar",
       "aria-label": "Collapse sidebar",
     },
-    [el("span", { class: "material-symbols-rounded icon" }, "left_panel_close")]
+    [icon("left_panel_close")]
   );
   const applyCollapsedState = (collapsed) => {
     shell.classList.toggle("shell--collapsed", collapsed);
@@ -668,19 +678,28 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   // off-canvas panel (see layout.css), so it needs its own open/close
   // control plus a backdrop - `collapseBtn` above only handles the
   // desktop icon-only mode and is hidden on mobile via CSS.
-  const backdrop = el("div", { class: "sidebar-backdrop", onClick: () => closeMobileNav() });
+  const backdrop = el("div", { class: "sidebar-backdrop", onClick: () => closeMobileNav(true) });
   const mobileMenuBtn = el(
     "button",
-    { type: "button", class: "topbar__mobile-menu-btn topbar__icon-btn", "aria-label": "Open menu", title: "Open menu" },
-    [el("span", { class: "material-symbols-rounded icon" }, "menu")]
+    {
+      type: "button", class: "topbar__mobile-menu-btn topbar__icon-btn", "aria-label": "Open navigation",
+      "aria-controls": sidebar.id, "aria-expanded": "false",
+    },
+    [icon("menu")]
   );
   function openMobileNav() {
     sidebar.classList.add("open");
     backdrop.classList.add("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "true");
+    mobileMenuBtn.setAttribute("aria-label", "Close navigation");
+    (sidebar.querySelector('[aria-current="page"]') || sidebar.querySelector(".nav-group__label"))?.focus();
   }
-  function closeMobileNav() {
+  function closeMobileNav(restoreFocus = false) {
     sidebar.classList.remove("open");
     backdrop.classList.remove("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "false");
+    mobileMenuBtn.setAttribute("aria-label", "Open navigation");
+    if (restoreFocus) mobileMenuBtn.focus();
   }
   mobileMenuBtn.addEventListener("click", () => {
     sidebar.classList.contains("open") ? closeMobileNav() : openMobileNav();
@@ -689,7 +708,13 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   // behind it - relevant when a route re-renders content in place rather
   // than rebuilding the whole shell.
   sidebar.addEventListener("click", (ev) => {
-    if (ev.target.closest(".nav-link")) closeMobileNav();
+    if (sidebar.classList.contains("open") && ev.target.closest(".nav-link")) closeMobileNav(true);
+  });
+  sidebar.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && sidebar.classList.contains("open")) {
+      ev.preventDefault();
+      closeMobileNav(true);
+    }
   });
 
   sidebar.append(
@@ -770,36 +795,31 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       {
         type: "button",
         class: "topbar__profile-btn",
-        "aria-label": "User profile menu",
+        "aria-label": "Profile menu",
+        "aria-expanded": "false",
+        "aria-controls": "school-profile-menu",
         title: `${profile.fullName || profile.email} (${roleLabel(profile.role)})`,
       },
       [
         el("span", { class: "topbar__avatar" }, initials),
-        el("span", { class: "material-symbols-rounded topbar__profile-chevron" }, "expand_more"),
+        icon("expand_more", "topbar__profile-chevron"),
       ]
     );
 
-    const themeIcon = icon(getEffectiveTheme() === "dark" ? "light_mode" : "dark_mode");
-    const themeLabel = el("span", {}, getEffectiveTheme() === "dark" ? "Light theme" : "Dark theme");
-    const themeBtn = el(
-      "button",
-      {
-        type: "button",
-        class: "topbar__profile-item",
-        onClick: () => {
-          dropdown.classList.remove("open");
-          toggleTheme();
-        },
-      },
-      [themeIcon, themeLabel]
-    );
+    const appearance = el("select", {
+      class: "topbar__appearance-select",
+      onChange: (event) => setTheme(event.currentTarget.value),
+    }, [
+      el("option", { value: "system" }, "System"),
+      el("option", { value: "light" }, "Light"),
+      el("option", { value: "dark" }, "Dark"),
+    ]);
+    appearance.value = getTheme();
+    window.addEventListener("themechange", (event) => {
+      appearance.value = event.detail.theme;
+    }, { signal: shellEvents.signal });
 
-    window.addEventListener("themechange", () => {
-      themeIcon.textContent = getEffectiveTheme() === "dark" ? "light_mode" : "dark_mode";
-      themeLabel.textContent = getEffectiveTheme() === "dark" ? "Light theme" : "Dark theme";
-    });
-
-    const dropdown = el("div", { class: "topbar__profile-dropdown" }, [
+    const dropdown = el("div", { class: "topbar__profile-dropdown", id: "school-profile-menu" }, [
       el("div", { class: "topbar__profile-header" }, [
         el("div", { class: "topbar__avatar topbar__avatar--lg" }, initials),
         el("div", { class: "topbar__profile-meta" }, [
@@ -817,7 +837,8 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
                 type: "button",
                 class: "topbar__profile-item",
                 onClick: () => {
-                  dropdown.classList.remove("open");
+                  setMenuOpen(false);
+                  trigger.focus();
                   const method = installMethod();
                   method === "prompt" ? handleNativeInstall() : showIosInstallHint();
                 },
@@ -826,41 +847,23 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
             ),
           ]
         : []),
-      themeBtn,
-     // el(
-     //   "button",
-     //   {
-     //     type: "button",
-     //     class: "topbar__profile-item hide-on-mobile",
-     //     title: "Guided system tour",
-     //     onClick: () => {
-     //       dropdown.classList.remove("open");
-     //       if (sidebar.classList.contains("sidebar--collapsed")) {
-     //         saveSidebarCollapsed(false);
-      //        applyCollapsedState(false);
-      //        setTimeout(() => startTour(TOUR_STEPS), 200);
-      //      } else {
-      //        startTour(TOUR_STEPS);
-      //      }
-      //    },
-     //   },
-      //  [icon("smart_toy"), "Guided Tour"]
-      //),
+      el("label", { class: "topbar__appearance" }, [icon("palette"), "Appearance", appearance]),
       el(
         "button",
         {
           type: "button",
           class: "topbar__profile-item",
           "data-online-only": "",
-          title: "View all keyboard shortcuts and letter jump instructions (Ctrl+K or ?)",
+          title: "Show commands and keyboard shortcuts",
           onClick: () => {
-            dropdown.classList.remove("open");
+            setMenuOpen(false);
+            trigger.focus();
             getCommandPalette().then((m) => m.openCommandPalette({ profile, defaultTab: "hints" })).catch(() => {});
           },
         },
         [
           icon("keyboard"),
-          "Commands & Shortcuts",
+          "Keyboard shortcuts",
           el("kbd", { class: "topbar__search-kbd", style: "margin-left:auto; font-size:10px;" }, "Ctrl K / ?"),
         ]
       ),
@@ -871,8 +874,9 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
           class: "topbar__profile-item",
           "data-online-only": "",
           onClick: () => {
-            dropdown.classList.remove("open");
-            location.hash = "/change-password";
+            setMenuOpen(false);
+            trigger.focus();
+            navigate("/change-password");
           },
         },
         [icon("lock_reset"), "Change password"]
@@ -882,21 +886,34 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
         {
           type: "button",
           class: "topbar__profile-item topbar__profile-item--danger",
-          onClick: handleLogout,
+          onClick: () => {
+            setMenuOpen(false);
+            trigger.focus();
+            handleLogout();
+          },
         },
         [icon("logout"), "Sign out"]
       ),
     ]);
 
-    trigger.addEventListener("click", (e) => {
-      e.stopPropagation();
-      dropdown.classList.toggle("open");
+    function setMenuOpen(open) {
+      dropdown.classList.toggle("open", open);
+      trigger.setAttribute("aria-expanded", String(open));
+    }
+    trigger.addEventListener("click", () => {
+      setMenuOpen(!dropdown.classList.contains("open"));
     });
-
     document.addEventListener("click", (e) => {
-      if (!wrap.contains(e.target)) {
-        dropdown.classList.remove("open");
-      }
+      if (!wrap.contains(e.target)) setMenuOpen(false);
+    }, { signal: shellEvents.signal });
+    wrap.addEventListener("focusout", (e) => {
+      if (e.relatedTarget && !wrap.contains(e.relatedTarget)) setMenuOpen(false);
+    });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !dropdown.classList.contains("open")) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      trigger.focus();
     });
 
     wrap.append(trigger, dropdown);
@@ -959,6 +976,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   window.addEventListener("workspace-change", syncNavigation);
   window.addEventListener("offline", switchOffline);
   stopModeWatch = () => {
+    shellEvents.abort();
     window.removeEventListener("workspace-change", syncNavigation);
     window.removeEventListener("offline", switchOffline);
     window.removeEventListener("workspace-verified", resumeEditorShell);
@@ -1016,11 +1034,12 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   return main;
 }
 
-function toggleGroupCollapsed(label, groupEl, chevron) {
+function toggleGroupCollapsed(label, groupEl, labelRow, chevron) {
   const collapsed = getCollapsedGroups();
   const willCollapse = !groupEl.classList.contains("nav-group--collapsed");
   groupEl.classList.toggle("nav-group--collapsed", willCollapse);
   chevron.classList.toggle("nav-group__chevron--collapsed", willCollapse);
+  labelRow.setAttribute("aria-expanded", String(!willCollapse));
   if (willCollapse) collapsed.add(label);
   else collapsed.delete(label);
   saveCollapsedGroups(collapsed);

@@ -2,18 +2,28 @@
 // Eeskia Theme Management (Light / Dark / System)
 // ==========================================================================
 
-import { applyThemeVariables } from "./theme-engine.js";
+import { applyThemeVariables, updateThemeColor } from "./theme-engine.js";
 
 const STORAGE_KEY = "eeskia_theme";
+const SYSTEM_APPEARANCE = "(prefers-color-scheme: dark)";
 
-function applySavedSchoolBranding(effective) {
+function applyEffectiveTheme(effective) {
+  document.documentElement.dataset.theme = effective;
   if (document.documentElement.dataset.portal === "admin") return;
   try {
     const raw = localStorage.getItem("eeskia_branding_cache");
-    if (!raw) return;
-    const { primary, secondary } = JSON.parse(raw);
-    if (primary && secondary) applyThemeVariables(primary, secondary, effective);
+    const { primary, secondary } = JSON.parse(raw) || {};
+    if (primary && secondary) {
+      applyThemeVariables(primary, secondary, effective);
+      return;
+    }
   } catch { /* Branding is optional. */ }
+  updateThemeColor(effective === "dark" ? "#0B0F19" : "#14538A");
+}
+
+function resolveTheme(mode) {
+  if (mode === "dark" || mode === "light") return mode;
+  return globalThis.window?.matchMedia?.(SYSTEM_APPEARANCE)?.matches ? "dark" : "light";
 }
 
 /**
@@ -22,7 +32,8 @@ function applySavedSchoolBranding(effective) {
  */
 export function getTheme() {
   try {
-    return localStorage.getItem(STORAGE_KEY) || "system";
+    const mode = localStorage.getItem(STORAGE_KEY);
+    return mode === "light" || mode === "dark" ? mode : "system";
   } catch {
     return "system";
   }
@@ -33,13 +44,7 @@ export function getTheme() {
  * @returns {'light' | 'dark'}
  */
 export function getEffectiveTheme() {
-  const pref = getTheme();
-  if (pref === "dark") return "dark";
-  if (pref === "light") return "light";
-  if (typeof window !== "undefined" && window.matchMedia) {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-  return "light";
+  return resolveTheme(getTheme());
 }
 
 /**
@@ -53,15 +58,8 @@ export function setTheme(mode) {
     // best-effort persistence
   }
 
-  const effective = mode === "system"
-    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-    : mode;
-
-  if (typeof document !== "undefined") {
-    document.documentElement.setAttribute("data-theme", effective);
-
-    applySavedSchoolBranding(effective);
-  }
+  const effective = resolveTheme(mode);
+  if (typeof document !== "undefined") applyEffectiveTheme(effective);
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("themechange", { detail: { theme: mode, effectiveTheme: effective } }));
@@ -85,18 +83,15 @@ export function toggleTheme() {
 export function initTheme() {
   if (typeof window === "undefined") return;
 
-  const effective = getEffectiveTheme();
-  document.documentElement.setAttribute("data-theme", effective);
-
-  applySavedSchoolBranding(effective);
+  applyEffectiveTheme(getEffectiveTheme());
 
   // Watch for system appearance changes when in system mode
   if (window.matchMedia) {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const mql = window.matchMedia(SYSTEM_APPEARANCE);
     const handler = (e) => {
       if (getTheme() === "system") {
         const nextEffective = e.matches ? "dark" : "light";
-        document.documentElement.setAttribute("data-theme", nextEffective);
+        applyEffectiveTheme(nextEffective);
         window.dispatchEvent(new CustomEvent("themechange", { detail: { theme: "system", effectiveTheme: nextEffective } }));
       }
     };

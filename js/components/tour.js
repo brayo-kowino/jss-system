@@ -138,6 +138,7 @@ function renderStep() {
   const parentGroup = target.closest(".nav-group");
   if (parentGroup && parentGroup.classList.contains("nav-group--collapsed")) {
     parentGroup.classList.remove("nav-group--collapsed");
+    parentGroup.querySelector(".nav-group__label")?.setAttribute("aria-expanded", "true");
     const chevron = parentGroup.querySelector(".nav-group__chevron");
     if (chevron) chevron.classList.remove("nav-group__chevron--collapsed");
   }

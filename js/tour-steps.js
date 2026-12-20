@@ -10,7 +10,7 @@
 export const TOUR_STEPS = [
   {
     target: '[data-tour="sidebar-logo"]',
-    title: "Welcome to Eeskia ERP",
+    title: "Welcome to Eeskia",
     category: "Welcome",
     icon: "school",
     body: "Your school's unified cloud management platform for learners, attendance, CBC marks, report cards, finance, and schedules. Let's take a quick guided tour of your workspace.",
@@ -39,11 +39,11 @@ export const TOUR_STEPS = [
   },
   {
     target: '[data-tour="topbar-user"]',
-    title: "User Profile, Themes & Preferences",
+    title: "Profile and preferences",
     category: "Account",
     shortcut: "?",
     icon: "account_circle",
-    body: "Your central preferences menu: switch between Light and Atmospheric Dark mode, install the Eeskia app, open the Keyboard Shortcuts Guide (Ctrl+K or ?), update your password, and sign out securely.",
+    body: "Choose Light, Dark or System under Appearance. Use this menu to install Eeskia, find keyboard shortcuts, change your password or sign out.",
   },
   {
     target: '[data-tour="nav-dashboard"]',

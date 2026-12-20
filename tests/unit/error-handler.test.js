@@ -91,11 +91,9 @@ it("labels a support note as saved without claiming delivery", async () => {
   showFatalError(new Error("startup details"), { where: "app.boot" });
   const report = [...document.querySelectorAll(".error-card button")].find(button => button.textContent.endsWith("Add support note"));
   report.click();
-  const note = await vi.waitFor(() => {
-    const field = document.querySelector("[role=dialog] textarea");
-    expect(field).toBeTruthy();
-    return field;
-  });
+  await vi.dynamicImportSettled();
+  const note = document.querySelector("[role=dialog] textarea");
+  expect(note, document.getElementById("toast-root").textContent).toBeTruthy();
 
   const save = [...document.querySelectorAll("[role=dialog] button")].find(button => button.textContent === "Save note");
   expect(save.disabled).toBe(true);

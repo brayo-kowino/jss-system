@@ -61,6 +61,22 @@ it("uses the regular dashboard and keeps offline navigation and the read-only ro
   expect(document.querySelector(".shell--offline main [data-offline-page]")).toBeNull();
   const visible = [...document.querySelectorAll(".nav-link")].filter(link => !link.hidden).map(link => link.dataset.route);
   expect(visible).toEqual(["/dashboard", "/attendance", "/students"]);
+  const currentLink = document.querySelector('nav a[aria-current="page"]');
+  expect(currentLink.getAttribute("href")).toBe("#/dashboard");
+  const groupToggle = currentLink.closest(".nav-group").querySelector("button");
+  expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+  groupToggle.click();
+  expect(groupToggle.getAttribute("aria-expanded")).toBe("false");
+  groupToggle.click();
+
+  const profileButton = document.querySelector(".topbar__profile-btn");
+  profileButton.click();
+  expect(profileButton.getAttribute("aria-expanded")).toBe("true");
+  const appearance = document.querySelector(".topbar__appearance-select");
+  expect([...appearance.options].map(option => option.value)).toEqual(["system", "light", "dark"]);
+  appearance.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(profileButton.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(profileButton);
   history.replaceState(null, "", "/app/#/students");
   await renderRoute();
   expect(document.querySelector(".local-roster")?.textContent).toContain("Rowan");

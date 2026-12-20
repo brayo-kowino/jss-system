@@ -6,7 +6,7 @@
 
 <title>Eeskia | School Management System</title>
 
-<meta name="description" content="Eeskia is a school management system built for the Kenya curriculum especially for the CBC - one dashboard for admins, teachers, parents and support staff to manage students, grading, fees, attendance and timetables." />
+<meta name="description" content="Eeskia brings student records, CBC grading, fees, attendance and timetables together for Kenyan schools." />
 <meta name="keywords" content="school management system, CBC grading, student information system, school fees software, attendance tracking, Kenya school software" />
 <meta name="robots" content="index, follow" />
 <meta name="author" content="Eeskia" />
@@ -30,17 +30,12 @@
 <meta name="theme-color" content="#14538A" />
 <script>
   (function() {
-    try {
-      var t = localStorage.getItem("eeskia_theme");
-      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      if (t === "dark" || (!t && prefersDark)) {
-        document.documentElement.setAttribute("data-theme", "dark");
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", "#0B0F19");
-      } else {
-        document.documentElement.setAttribute("data-theme", "light");
-      }
-    } catch (e) {}
+    var t;
+    try { t = localStorage.getItem("eeskia_theme"); } catch (e) {}
+    var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    var dark = t === "dark" || (t !== "light" && prefersDark);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    if (dark) document.querySelector('meta[name="theme-color"]').setAttribute("content", "#0B0F19");
   })();
 </script>
 

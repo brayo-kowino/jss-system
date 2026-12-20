@@ -100,6 +100,7 @@ describe("Modal Component (js/components/modal.js)", () => {
     trigger.focus();
     const submit = el("button", { type: "submit" }, "Save");
     const form = el("form", {}, [el("input"), submit]);
+    form.append("\n");
     const close = openModal("Edit", form);
     expect(document.activeElement).toBe(form.querySelector("input"));
     expect(form.querySelector(".modal__footer button")).toBe(submit);
@@ -137,6 +138,22 @@ describe("Modal Component (js/components/modal.js)", () => {
     document.querySelector(".modal__footer .btn--danger").click();
     expect(await accepted).toBe(true);
     close();
+  });
+
+  it("makes a covered dialog inert and restores focus when the top dialog closes", () => {
+    const opener = el("button", {}, "Continue");
+    const closeParent = openModal("Parent", el("div", {}, opener));
+    const parent = document.querySelector(".modal-backdrop");
+    opener.focus();
+    const closeChild = openModal("Child", el("p", {}, "Review this first."));
+    const child = document.querySelector(".modal-backdrop:last-child .modal");
+    expect(parent.inert).toBe(true);
+    expect(child.getAttribute("aria-describedby")).toBe(child.querySelector("p").id);
+    expect(document.activeElement).toBe(child.querySelector(".modal__close"));
+    closeChild();
+    expect(parent.inert).toBe(false);
+    expect(document.activeElement).toBe(opener);
+    closeParent();
   });
 
   it("closes modal when clicking the close (X) button", () => {

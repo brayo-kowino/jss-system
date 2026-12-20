@@ -851,7 +851,7 @@ function openBulkActionsModal(container) {
     ]),
   ]);
 
-  const close = openModal("Rapid Bulk Mark Actions", body);
+  const close = openModal({ title: "Bulk mark actions", body, symbol: "edit_note" });
 }
 
 // ------------------------------------------------------------------ Roster --

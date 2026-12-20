@@ -58,7 +58,10 @@ export function icon(name, extraClass = "", attrs = {}) {
     attrs = extraClass;
     extraClass = "";
   }
-  let finalAttrs = { class: `material-symbols-rounded icon${extraClass ? (extraClass.startsWith('style') ? '' : ` ${extraClass}`) : ""}` };
+  let finalAttrs = {
+    class: `material-symbols-rounded icon${extraClass ? (extraClass.startsWith('style') ? '' : ` ${extraClass}`) : ""}`,
+    "aria-hidden": "true",
+  };
   if (typeof extraClass === 'string' && (extraClass.startsWith('style=') || extraClass.startsWith('style:'))) {
     finalAttrs.style = extraClass.replace(/^style[=:]\s*/, '').replace(/^['"]|['"]$/g, '');
   }

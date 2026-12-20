@@ -286,7 +286,7 @@ export function openWorkflowGuideModal() {
 
   body.append(intro, stepsGrid, safeguardBox, footerActions);
 
-  closeFn = openModal("Complete Timetable Implementation Workflow", body, "modal--wide");
+  closeFn = openModal("Timetable setup guide", body, "modal--wide");
   return closeFn;
 }
 
@@ -502,7 +502,7 @@ export function openShareTimetableModal({
 
   body.append(intro, targetBox, pinWrap, linkOutputMount, generateBtn);
 
-  closeFn = openModal("Share Timetable Securely (No Login Required)", body);
+  closeFn = openModal({ title: "Share timetable", body, symbol: "link" });
   generateLink();
   return closeFn;
 }
@@ -1585,7 +1585,7 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   }
   setMode(currentMode);
 
-  const close = openModal(existing ? "Edit Timetable Slot" : "Assign Timetable Slot", body);
+  const close = openModal({ title: existing ? "Edit timetable slot" : "Assign timetable slot", body, symbol: "schedule" });
 
   // Clear Slot Actions
   if (existing) {

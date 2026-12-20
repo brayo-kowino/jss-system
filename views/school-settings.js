@@ -1,9 +1,8 @@
 import { getSchoolSettings, saveSchoolSettings, saveSchoolBrandingSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
-import { invalidateSchoolSettingsCache, refreshSchoolChrome, updateThemeColor, showApprovalModal, applyBranding } from "../js/components/shell.js";
-import { getEffectiveTheme } from "../js/theme.js";
-import { deriveDarkPalette } from "../js/theme-engine.js";
+import { invalidateSchoolSettingsCache, refreshSchoolChrome, showApprovalModal } from "../js/components/shell.js";
+import { deriveDarkPalette, deriveLightPalette } from "../js/theme-engine.js";
 import { getCurrentSchoolId, refreshCurrentSchool, getCurrentProfile } from "../js/services/auth.service.js";
 import { THEME_PRESETS, matchThemeId } from "../js/theme-presets.js";
 import { el, icon, toast, busyButton, formatDate } from "../js/utils.js";
@@ -593,7 +592,7 @@ function buildBrandingTab() {
     topGrid,
     galleryCard,
     el("div", { class: "settings-form-actions settings-save-bar" }, [
-      el("button", { type: "submit", class: "btn btn--primary" }, [icon("save"), "Save Branding"]),
+      el("button", { type: "submit", class: "btn btn--primary" }, [icon("save"), "Save branding"]),
     ])
   );
 
@@ -631,7 +630,6 @@ function applyThemePreset(t) {
   document.getElementById("secondaryColor").value = t.secondary;
   selectThemeCard(t.id);
   updateThemePreview(t.primary, t.secondary);
-  applyBranding({ themeColor: t.primary, secondaryColor: t.secondary });
 }
 
 function brandingLogo(url) {
@@ -650,7 +648,7 @@ function selectThemeCard(themeId) {
 
 function buildThemePreview() {
   const preview = el("div", { class: "theme-preview", id: "theme-preview" }, [
-    el("div", { class: "theme-preview__sidebar", id: "preview-sidebar" }, [
+    el("div", { class: "theme-preview__sidebar" }, [
       el("div", { class: "theme-preview__logo-mark" }, [
         el("span", { class: "theme-preview__dot" }),
         el("span", { class: "theme-preview__brand-name" }),
@@ -668,41 +666,30 @@ function buildThemePreview() {
     el("div", { class: "theme-preview__main" }, [
       el("div", { class: "theme-preview__topbar" }, [
         el("span", { class: "theme-preview__topbar-title" }),
-        el("span", { class: "theme-preview__topbar-chip", id: "preview-chip" }, "Term 1"),
+        el("span", { class: "theme-preview__topbar-chip" }, "Term 1"),
       ]),
       el("div", { class: "theme-preview__body" }, [
         el("div", { class: "theme-preview__card" }, [
           el("span", { style: "font-size:11px; font-weight:600; color:var(--color-ink);" }, "Academic Portal"),
-          el("span", { class: "theme-preview__btn", id: "preview-btn" }, "Action"),
+          el("span", { class: "theme-preview__btn" }, "Save"),
         ]),
       ]),
     ]),
   ]);
-  requestAnimationFrame(() => updateThemePreview(settings.themeColor, settings.secondaryColor));
+  updateThemePreview(settings.themeColor, settings.secondaryColor, preview);
   return preview;
 }
 
-function updateThemePreview(primary, secondary) {
-  const sidebar = document.getElementById("preview-sidebar");
-  const btn = document.getElementById("preview-btn");
-  const chip = document.getElementById("preview-chip");
-  const isDark = getEffectiveTheme() === "dark";
-  if (isDark) {
-    const dark = deriveDarkPalette(primary, secondary);
-    if (sidebar) sidebar.style.background = dark.sidebarBg;
-    if (btn) btn.style.background = dark.primary700;
-    if (chip) {
-      chip.style.background = dark.gold;
-      chip.style.color = "#0F172A";
-    }
-  } else {
-    if (sidebar) sidebar.style.background = primary;
-    if (btn) btn.style.background = primary;
-    if (chip) {
-      chip.style.background = secondary;
-      chip.style.color = "var(--color-ink)";
-    }
-  }
+function updateThemePreview(primary, secondary, preview = document.getElementById("theme-preview")) {
+  if (!preview) return;
+  const light = deriveLightPalette(primary, secondary);
+  const dark = deriveDarkPalette(primary, secondary);
+  preview.style.setProperty("--preview-sidebar-light", light.sidebarBg);
+  preview.style.setProperty("--preview-button-light", light.primary700);
+  preview.style.setProperty("--preview-accent-light", light.gold);
+  preview.style.setProperty("--preview-sidebar-dark", dark.sidebarBg);
+  preview.style.setProperty("--preview-button-dark", dark.primary800);
+  preview.style.setProperty("--preview-accent-dark", dark.gold);
 }
 
 // ===========================================================================
@@ -1175,7 +1162,6 @@ export function init({ profile }) {
     const onColorChange = () => {
       updateThemePreview(themeInput.value, secondaryInput.value);
       selectThemeCard(matchThemeId(themeInput.value, secondaryInput.value));
-      applyBranding({ themeColor: themeInput.value, secondaryColor: secondaryInput.value });
     };
     themeInput.addEventListener("input", onColorChange);
     secondaryInput.addEventListener("input", onColorChange);
@@ -1222,9 +1208,8 @@ export function init({ profile }) {
         if (themeEl) themeEl.value = primary;
         if (accentEl) accentEl.value = accent;
         updateThemePreview(primary, accent);
-        applyBranding({ themeColor: primary, secondaryColor: accent });
         selectThemeCard(matchThemeId(primary, accent));
-        toast("Colors extracted from your logo — click Save branding to apply.", "success", 4000);
+        toast("Colors ready to preview. Save branding to apply them.", "success", 4000);
       } catch (err) {
         toast(err.message || "Could not extract colors from logo.", "error");
       } finally {

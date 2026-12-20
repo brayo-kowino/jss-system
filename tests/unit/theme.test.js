@@ -57,4 +57,35 @@ describe("Theme Service", () => {
     expect(style.getPropertyValue("--color-cream")).toMatch(/^#[0-9A-F]{6}$/);
     expect(style.getPropertyValue("--color-cream")).not.toBe("#FAF6F0");
   });
+
+  it("rebuilds the school palette when the device appearance changes in System mode", () => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    const matchMedia = vi.spyOn(window, "matchMedia").mockReturnValue(media);
+    try {
+      localStorage.setItem("eeskia_branding_cache", JSON.stringify({ primary: "#1B5E4A", secondary: "#D9A441" }));
+      setTheme("system");
+      initTheme();
+      expect(document.documentElement.style.getPropertyValue("--color-primary-700")).toBe("#1B5E4A");
+
+      const changeAppearance = (matches) => {
+        media.matches = matches;
+        media.dispatchEvent(Object.assign(new Event("change"), { matches }));
+      };
+      changeAppearance(true);
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.style.getPropertyValue("--color-primary-900")).toBe("#F8FAFC");
+      expect(document.querySelector('meta[name="theme-color"]').content).toBe(
+        document.documentElement.style.getPropertyValue("--color-sidebar-bg"),
+      );
+
+      setTheme("dark");
+      changeAppearance(false);
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      setTheme("system");
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--color-primary-700")).toBe("#1B5E4A");
+    } finally {
+      matchMedia.mockRestore();
+    }
+  });
 });
