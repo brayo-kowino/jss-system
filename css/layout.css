@@ -82,7 +82,7 @@
   height: 280px;
   bottom: -60px;
   left: -60px;
-  background: radial-gradient(circle, rgba(201, 162, 39, 0.38), transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-gold) 38%, transparent), transparent 70%);
   animation-delay: -7s;
 }
 @keyframes authGridDrift {
@@ -987,25 +987,9 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   align-items: center;
 }
 
-.topbar__network-pill--online {
-  color: #059669;
-}
-[data-theme="dark"] .topbar__network-pill--online {
-  color: #34d399;
-}
-
+.topbar__network-pill--online,
 .topbar__network-pill--syncing {
-  color: #2563eb;
-}
-[data-theme="dark"] .topbar__network-pill--syncing {
-  color: #60a5fa;
-}
-
-.topbar__network-pill--offline {
-  color: #b45309;
-}
-[data-theme="dark"] .topbar__network-pill--offline {
-  color: #fbbf24;
+  color: var(--color-brand-ink);
 }
 
 /* Spin animation for sync icon */
@@ -1063,8 +1047,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--color-primary-700, #14538A);
-  color: #FFFFFF !important;
+  background: var(--color-brand-tint);
+  color: var(--color-brand-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1072,8 +1056,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   font-weight: 800;
   letter-spacing: 0.05em;
   flex-shrink: 0;
-  border: 2px solid var(--color-gold, #C9A227);
-  box-shadow: 0 1px 4px rgba(11, 37, 69, 0.18);
+  border: 1px solid var(--color-line);
   user-select: none;
 }
 .topbar__avatar--lg {
@@ -1479,7 +1462,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   height: 360px;
   right: 8%;
   bottom: 10%;
-  background: radial-gradient(circle, rgba(201, 162, 39, 0.3), transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-gold) 30%, transparent), transparent 70%);
   animation: driftB 11s ease-in-out infinite;
 }
 
@@ -1509,8 +1492,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   position: absolute;
   border-radius: 50%;
   border: 3px solid transparent;
-  border-top-color: rgba(201, 162, 39, 0.9);
-  border-right-color: rgba(201, 162, 39, 0.9);
+  border-top-color: color-mix(in srgb, var(--color-gold) 90%, transparent);
+  border-right-color: color-mix(in srgb, var(--color-gold) 90%, transparent);
   width: 140px;
   height: 140px;
   animation: runningRing 1.4s linear infinite;
@@ -1530,7 +1513,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   width: 96px;
   height: 96px;
   font-size: var(--fs-2xl);
-  box-shadow: 0 0 20px rgba(201, 162, 39, 0.35), 0 0 44px rgba(20, 83, 138, 0.25);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--color-gold) 35%, transparent), 0 0 44px color-mix(in srgb, var(--color-primary-700) 25%, transparent);
   animation: glowPulse 2.2s ease-in-out infinite;
 }
 
@@ -1572,7 +1555,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   width: 40%;
   background: linear-gradient(90deg, var(--color-primary-600), var(--color-gold));
   border-radius: 4px;
-  box-shadow: 0 0 10px rgba(201, 162, 39, 0.6);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--color-gold) 60%, transparent);
   animation: loadingSwipe 1.5s infinite ease-in-out;
 }
 
@@ -1624,8 +1607,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   100% { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 @keyframes glowPulse {
-  0%, 100% { box-shadow: 0 0 20px rgba(201, 162, 39, 0.35), 0 0 44px rgba(20, 83, 138, 0.25); }
-  50% { box-shadow: 0 0 30px rgba(201, 162, 39, 0.55), 0 0 60px rgba(20, 83, 138, 0.4); }
+  0%, 100% { box-shadow: 0 0 20px color-mix(in srgb, var(--color-gold) 35%, transparent), 0 0 44px color-mix(in srgb, var(--color-primary-700) 25%, transparent); }
+  50% { box-shadow: 0 0 30px color-mix(in srgb, var(--color-gold) 55%, transparent), 0 0 60px color-mix(in srgb, var(--color-primary-700) 40%, transparent); }
 }
 @keyframes ringPulse {
   0% { transform: scale(0.7); opacity: 0.8; }

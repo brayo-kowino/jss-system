@@ -118,6 +118,35 @@ export function tint(hex, ratio = 0.12) {
   return ("#" + toHex(nr) + toHex(ng) + toHex(nb)).toUpperCase();
 }
 
+export function mixHex(first, second, amount) {
+  const a = hexToRgb(first);
+  const b = hexToRgb(second);
+  return "#" + ["r", "g", "b"].map(channel =>
+    Math.round(a[channel] + (b[channel] - a[channel]) * amount).toString(16).padStart(2, "0")
+  ).join("").toUpperCase();
+}
+
+function luminance(hex) {
+  const { r, g, b } = hexToRgb(hex);
+  const linear = [r, g, b].map(channel => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+}
+
+function readableBrandInk(color, { surface, ink }) {
+  // Allow for the light tint behind the foreground on pills and icon tiles.
+  const background = luminance(mixHex(surface, color, 0.15));
+  for (let step = 0; step < 10; step++) {
+    const candidate = mixHex(color, ink, step / 10);
+    const foreground = luminance(candidate);
+    const contrast = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    if (contrast >= 4.5) return candidate;
+  }
+  return ink;
+}
+
 /**
  * Derives a rich, colorful, atmospheric dark palette customized to the school's primary and secondary brand colors.
  * Ensures high contrast, vibrant accents, and cohesive brand personality.
@@ -223,6 +252,11 @@ export function applyThemeVariables(primary, secondary, effectiveTheme = "light"
   const palette = isDark
     ? deriveDarkPalette(primary, secondary)
     : deriveLightPalette(primary, secondary);
+  const brandInk = readableBrandInk(palette.primary700, palette);
+  const accentInk = readableBrandInk(palette.gold, palette);
+  const changed = root.getPropertyValue("--color-brand-ink") !== brandInk ||
+    root.getPropertyValue("--color-accent-ink") !== accentInk ||
+    root.getPropertyValue("--color-surface") !== palette.surface;
 
   root.setProperty("--color-primary-700", palette.primary700);
   root.setProperty("--color-primary-600", palette.primary600);
@@ -232,6 +266,8 @@ export function applyThemeVariables(primary, secondary, effectiveTheme = "light"
   root.setProperty("--color-sidebar-bg", palette.sidebarBg);
   root.setProperty("--color-gold", palette.gold);
   root.setProperty("--color-gold-soft", palette.goldSoft);
+  root.setProperty("--color-brand-ink", brandInk);
+  root.setProperty("--color-accent-ink", accentInk);
   root.setProperty("--color-cream", palette.cream);
   root.setProperty("--color-cream-dim", palette.creamDim);
   root.setProperty("--color-white", palette.white);
@@ -254,6 +290,7 @@ export function applyThemeVariables(primary, secondary, effectiveTheme = "light"
 
   // Update browser chrome meta theme-color
   updateThemeColor(isDark ? palette.sidebarBg : palette.primary700);
+  if (changed && typeof window !== "undefined") window.dispatchEvent(new Event("brandpalettechange"));
 }
 
 /**

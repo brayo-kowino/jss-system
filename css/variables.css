@@ -20,6 +20,10 @@
   --color-white: #FFFFFF;
   --color-surface: #FFFFFF;
   --color-surface-alt: #F8FAFC;
+  --color-brand-ink: var(--color-primary-700);
+  --color-accent-ink: #795E13;
+  --color-brand-tint: color-mix(in srgb, var(--color-primary-700) 12%, var(--color-surface));
+  --color-accent-tint: color-mix(in srgb, var(--color-gold) 15%, var(--color-surface));
 
   --color-primary-800: #0E3A62;
   --color-sidebar-bg: var(--color-primary-900);
@@ -83,6 +87,7 @@
   --color-ink-soft: #94A3B8;
   --color-gold: #F59E0B;
   --color-gold-soft: #FDE68A;
+  --color-accent-ink: var(--color-gold);
   --color-green: #10B981;
   --color-red: #EF4444;
   --color-line: #263345;
@@ -110,6 +115,7 @@
     --color-ink-soft: #94A3B8;
     --color-gold: #F59E0B;
     --color-gold-soft: #FDE68A;
+    --color-accent-ink: var(--color-gold);
     --color-green: #10B981;
     --color-red: #EF4444;
     --color-line: #263345;

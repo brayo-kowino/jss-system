@@ -103,9 +103,9 @@ export async function render({ profile }) {
 
   // 2. Executive KPI Metrics Strip
   const kpis = [
-    { label: "System Logins", value: logins.length, icon: "badge", color: "blue" },
-    { label: "Active Faculty", value: activeTeachers, icon: "how_to_reg", color: "green" },
-    { label: "Active Logins", value: activeLogins, icon: "person_check", color: "green" },
+    { label: "System Logins", value: logins.length, icon: "badge", color: "primary" },
+    { label: "Active Faculty", value: activeTeachers, icon: "how_to_reg", color: "primary" },
+    { label: "Active Logins", value: activeLogins, icon: "person_check", color: "primary" },
     { label: "Unlinked Roster", value: unlinkedCount, icon: unlinkedCount > 0 ? "link_off" : "link", color: unlinkedCount > 0 ? "gold" : "blue" },
   ];
   const kpiGrid = el("div", { class: "md3-kpi-grid module-metrics", style: "margin-bottom:var(--sp-4);" });

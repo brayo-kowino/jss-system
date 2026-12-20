@@ -16,9 +16,8 @@ import { el, formatDate, getBrandColors, hexToRgba, animateNumber } from "../js/
 import { navigateDeepLink, internalLink } from "../js/services/deep-link.service.js";
 import { buildMascotSvg } from "../js/components/mascot.js";
 import { animateGreetingMascot, GREETING_DURATION_MS } from "../js/components/greeting-mascot-3d.js";
-
-import { Chart, registerables } from "chart.js";
-Chart.register(...registerables);
+import { createSchoolChart } from "../js/components/school-chart.js";
+import { mixHex } from "../js/theme-engine.js";
 
 // getCountFromServer is server-only - no offline cache of its own - so a
 // failed fetch falls back to the last count that *did* load this session
@@ -36,7 +35,6 @@ async function safeCount(collectionName) {
 let chartDataCache = {
   gradeLabels: [],
   gradeCounts: [],
-  gradeColors: [],
   revenueLabels: [],
   revenueData: [],
   hasRevenueData: false
@@ -81,33 +79,6 @@ function playDashboardGreeting(profile) {
     onContextLost: showFallback,
   });
   if (!stopMascot) showFallback();
-}
-
-function getGradePalette() {
-  const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
-  if (isDark) {
-    return [
-      "#38BDF8", // Luminous Sky Blue (high contrast against dark cards)
-      "#FBBF24", // Radiant Warm Amber/Gold (vivid, non-muddy)
-      "#34D399", // Emerald Green
-      "#FB923C", // Coral Orange
-      "#A78BFA", // Luminous Violet
-      "#F472B6", // Rose Pink
-      "#2DD4BF", // Bright Teal
-      "#FDE047"  // Soft Radiant Gold
-    ];
-  }
-  const { primary, accent } = getBrandColors();
-  return [
-    primary,
-    "#D97706", // Rich Amber with strong contrast
-    "#0284C7", // Sky blue
-    "#CA8A04", // Deep Gold
-    "#16A34A", // Emerald green
-    "#8B5CF6", // Purple
-    "#EC4899", // Pink
-    "#EA580C"  // Orange
-  ];
 }
 
 export async function render({ profile }) {
@@ -173,8 +144,6 @@ export async function render({ profile }) {
   });
   chartDataCache.gradeLabels = Object.keys(gradeDistribution);
   chartDataCache.gradeCounts = Object.values(gradeDistribution);
-  const palette = getGradePalette();
-  chartDataCache.gradeColors = chartDataCache.gradeLabels.map((_, i) => palette[i % palette.length]);
 
   // 3. Gender split (real headcount, not a guess)
   const boysCount = activeStudents.filter((s) => s.gender === "Male").length;
@@ -292,7 +261,7 @@ export async function render({ profile }) {
     let pct = Math.max(0, Math.min(100, Math.round((daysPassed / termLength) * 100)));
 
     if (diffDays < 0) {
-       termProgress.append(el("strong", { style: "font-size: 24px; line-height: 1; color: var(--color-red); margin-bottom: 4px;" }, "Closed"));
+       termProgress.append(el("strong", { class: "text-primary", style: "font-size: 24px; line-height: 1; margin-bottom: 4px;" }, "Closed"));
        const daysAgo = Math.abs(diffDays);
        termProgress.append(el("span", { style: "font-size: var(--fs-xs); color: var(--color-ink-soft);" }, `Ended ${daysAgo} ${daysAgo === 1 ? "day" : "days"} ago`));
     } else {
@@ -432,21 +401,21 @@ export async function render({ profile }) {
       rawNumber: studentsCount || 0,
       displayValue: String(studentsCount),
       icon: "school",
-      color: "blue",
+      color: "primary",
     },
     {
       label: "Active Staff",
       rawNumber: teachers ?? undefined,
       displayValue: teachers == null ? "Unavailable" : String(teachers),
       icon: "badge",
-      color: "gold",
+      color: "accent",
     },
     {
       label: "Attendance Today",
       displayValue: attendancePct === null ? "—" : `${attendancePct}%`,
       note: attendanceCoverage,
       icon: "how_to_reg",
-      color: "green",
+      color: "primary",
     },
     {
       label: "Term Revenue",
@@ -455,7 +424,7 @@ export async function render({ profile }) {
       decimals: 2,
       displayValue: feesCollected == null ? "Unavailable" : Number(feesCollected).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       icon: "account_balance_wallet",
-      color: "gold",
+      color: "accent",
     },
   ];
 
@@ -499,7 +468,7 @@ export async function render({ profile }) {
         title: "School Calendar & Identity",
         desc: "Set current term, milestone dates, and Principal signature for official report cards.",
         icon: "calendar_month",
-        color: "gold",
+        color: "accent",
         route: "/settings?tab=calendar",
         btnLabel: hasCalendarConfig ? "View Calendar" : "Configure Dates",
         completed: hasCalendarConfig,
@@ -510,7 +479,7 @@ export async function render({ profile }) {
         title: "Academic Classes & Streams",
         desc: "Configure grade cohorts, streams, and learning areas for your school’s CBC levels.",
         icon: "account_tree",
-        color: "blue",
+        color: "primary",
         route: "/academics",
         btnLabel: hasClasses ? "Manage Classes" : "Configure Classes",
         completed: hasClasses,
@@ -521,7 +490,7 @@ export async function render({ profile }) {
         title: "Learner Admissions",
         desc: "Admit students individually or in bulk via Excel/CSV, assign admission numbers, and link parents.",
         icon: "person_add",
-        color: "green",
+        color: "primary",
         route: "/students",
         btnLabel: hasStudents ? "View Students" : "Admit Learners",
         completed: hasStudents,
@@ -593,14 +562,14 @@ export async function render({ profile }) {
     if (rollCallPending) {
       attendanceInsight = {
         icon: "how_to_reg",
-        color: "gold",
+        color: "accent",
         text: marked > 0 ? "Finish today’s roll call" : "Start today’s roll call",
         targetRoute: "/attendance",
       };
     } else if (attendancePct !== null && attendancePct < 90) {
       attendanceInsight = {
         icon: "how_to_reg",
-        color: attendancePct < 75 ? "red" : "gold",
+        color: attendancePct < 75 ? "red" : "accent",
         text: attendancePct < 75 ? "Low attendance today" : "Attendance below 90%",
         targetRoute: "/attendance",
       };
@@ -612,7 +581,7 @@ export async function render({ profile }) {
       studentsWithBalancesCount > 0
         ? {
             icon: "warning",
-            color: "gold",
+            color: "accent",
             text: `${studentsWithBalancesCount} ${studentsWithBalancesCount === 1 ? "student" : "students"} with fee balances`,
             targetRoute: "/fees",
             targetParams: { status: "pending" },
@@ -622,7 +591,7 @@ export async function render({ profile }) {
       openAssessmentsCount > 0
         ? {
             icon: "assignment",
-            color: "gold",
+            color: "accent",
             text: `${openAssessmentsCount} ${openAssessmentsCount === 1 ? "assessment" : "assessments"} awaiting marks`,
             targetRoute: "/marks",
             targetParams: { tab: "entry" },
@@ -630,13 +599,13 @@ export async function render({ profile }) {
         : null,
 
       settings.openingDate
-        ? { icon: "event_available", color: "blue", text: `Next term starts ${formatDate(settings.openingDate)}` }
+        ? { icon: "event_available", color: "primary", text: `Next term starts ${formatDate(settings.openingDate)}` }
         : null,
 
       studentsWithBalancesCount === 0 && studentsCount
         ? {
             icon: "check_circle",
-            color: "green",
+            color: "primary",
             text: "All student fees up to date",
             targetRoute: "/fees",
             targetParams: { status: "cleared" },
@@ -646,7 +615,7 @@ export async function render({ profile }) {
       revenueTrend
         ? {
             icon: revenueTrend.pct >= 0 ? "trending_up" : "trending_down",
-            color: revenueTrend.pct >= 0 ? "green" : "red",
+            color: revenueTrend.pct >= 0 ? "primary" : "red",
             text: `${revenueTrend.label} revenue ${revenueTrend.pct >= 0 ? "up" : "down"} ${Math.abs(revenueTrend.pct)}% vs ${revenueTrend.prevLabel}`,
             targetRoute: "/fees",
           }
@@ -655,7 +624,7 @@ export async function render({ profile }) {
       newAdmissionsCount > 0
         ? {
             icon: "person_add",
-            color: "green",
+            color: "primary",
             text: `${newAdmissionsCount} ${newAdmissionsCount === 1 ? "admission" : "admissions"} in the last 30 days`,
             targetRoute: "/students",
             targetParams: { status: "active" },
@@ -665,7 +634,7 @@ export async function render({ profile }) {
       boysCount + girlsCount > 0
         ? {
             icon: "groups",
-            color: "blue",
+            color: "primary",
             text: `${boysCount} ${boysCount === 1 ? "boy" : "boys"} and ${girlsCount} ${girlsCount === 1 ? "girl" : "girls"} enrolled`,
             targetRoute: "/students",
           }
@@ -674,7 +643,7 @@ export async function render({ profile }) {
       !openAssessmentsCount && lockedAssessmentsCount > 0
         ? {
             icon: "lock",
-            color: "blue",
+            color: "primary",
             text: `${lockedAssessmentsCount} locked ${lockedAssessmentsCount === 1 ? "assessment" : "assessments"}`,
             targetRoute: "/assessments",
           }
@@ -683,7 +652,7 @@ export async function render({ profile }) {
       topGrade
         ? {
             icon: "school",
-            color: "blue",
+            color: "primary",
             text: `Largest cohort · ${topGrade.grade} (${topGrade.count})`,
             targetRoute: "/students",
             targetParams: { grade: topGrade.grade },
@@ -709,7 +678,7 @@ export async function render({ profile }) {
       }));
     } else {
       insightsBody = el("div", { class: "card-empty-state" }, [
-        el("div", { class: "card-empty-state__halo card-empty-state__halo--blue" }, [
+        el("div", { class: "card-empty-state__halo card-empty-state__halo--primary" }, [
           el("span", { class: "material-symbols-rounded" }, "insights")
         ]),
         el("p", { class: "card-empty-state__title" }, "No insights yet"),
@@ -740,22 +709,22 @@ export async function render({ profile }) {
 
     if (hasGradeData) {
       // Sort grades by headcount descending for clean hierarchy
-      const sortedGrades = chartDataCache.gradeLabels.map((grade, idx) => ({
+      const sortedGrades = chartDataCache.gradeLabels.map((grade, index) => ({
         grade,
-        count: chartDataCache.gradeCounts[idx] || 0,
-        color: chartDataCache.gradeColors[idx] || "#14538A"
+        index,
+        count: chartDataCache.gradeCounts[index] || 0,
       })).sort((a, b) => b.count - a.count);
 
-      const breakdownRows = sortedGrades.map(({ grade, count, color }) => {
+      const breakdownRows = sortedGrades.map(({ grade, count, index }) => {
         const pct = studentsCount > 0 ? Math.round((count / studentsCount) * 100) : 0;
         return el("div", { class: "md3-grade-row" }, [
           el("div", { class: "md3-grade-row__label" }, [
-            el("span", { class: "md3-grade-row__dot", style: `background: ${color};` }),
+            el("span", { class: "md3-grade-row__dot", "data-grade-series": index }),
             el("span", {}, grade)
           ]),
           el("div", { class: "md3-grade-row__bar-wrap" }, [
             el("div", { class: "md3-grade-row__track" }, [
-              el("div", { class: "md3-grade-row__bar", style: `width: ${pct}%; background: ${color};` })
+              el("div", { class: "md3-grade-row__bar", "data-grade-series": index, style: `width: ${pct}%;` })
             ]),
             el("span", { class: "md3-grade-row__count" }, `${count} (${pct}%)`)
           ])
@@ -793,7 +762,7 @@ export async function render({ profile }) {
           el("h3", { class: "md3-card__title" }, "Students by Grade")
         ]),
         el("div", { class: "card-empty-state", style: "flex: 1;" }, [
-          el("div", { class: "card-empty-state__halo card-empty-state__halo--green" }, [
+          el("div", { class: "card-empty-state__halo card-empty-state__halo--primary" }, [
             el("span", { class: "material-symbols-rounded" }, "group_add")
           ]),
           el("p", { class: "card-empty-state__title" }, "Awaiting Student Enrollment"),
@@ -836,7 +805,7 @@ export async function render({ profile }) {
           el("div", { class: "md3-revenue-kpi-grid" }, [
             el("div", { class: "md3-revenue-kpi-box" }, [
               el("span", { class: "md3-revenue-kpi-box__label" }, "Collections"),
-              el("span", { class: "md3-revenue-kpi-box__val", style: "color: var(--color-green);" }, formattedTotal),
+              el("span", { class: "md3-revenue-kpi-box__val text-primary" }, formattedTotal),
               el("span", { class: "md3-revenue-kpi-box__sub" }, `${clearedCount} student(s) cleared`),
             ]),
             el("div", {
@@ -872,7 +841,7 @@ export async function render({ profile }) {
           el("h3", { class: "md3-card__title" }, "Revenue Trend")
         ]),
         el("div", { class: "card-empty-state", style: "flex: 1;" }, [
-          el("div", { class: "card-empty-state__halo card-empty-state__halo--gold" }, [
+          el("div", { class: "card-empty-state__halo card-empty-state__halo--accent" }, [
             el("span", { class: "material-symbols-rounded" }, "account_balance_wallet")
           ]),
           el("p", { class: "card-empty-state__title" }, "Ready for Fee Collections"),
@@ -1086,34 +1055,19 @@ export function init({ profile } = {}) {
     }
   }
 
-  const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
-  const { primary, accent } = getBrandColors();
-  const lineStroke = isDark ? "#38BDF8" : primary;
-  const lineFill = isDark ? "rgba(56, 189, 248, 0.18)" : hexToRgba(primary, 0.15);
-  const pointBg = isDark ? "#FBBF24" : accent;
-  const gridLineColor = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
-  const tickColor = isDark ? "#94A3B8" : undefined;
-
   // 1. Initialize Real Revenue Line Chart
   const revCtx = document.getElementById('revenueChart');
   if (revCtx && chartDataCache.hasRevenueData) {
-    const existingRev = Chart.getChart(revCtx);
-    if (existingRev) existingRev.destroy();
-
-    new Chart(revCtx, {
+    createSchoolChart(revCtx, {
       type: 'line',
       data: {
         labels: chartDataCache.revenueLabels,
         datasets: [{
           label: 'Fees (KES)',
-          data: chartDataCache.revenueData, 
-          borderColor: lineStroke,
-          backgroundColor: lineFill,
+          data: chartDataCache.revenueData,
           borderWidth: 2.5,
           fill: true,
           tension: 0.4,
-          pointBackgroundColor: pointBg,
-          pointBorderColor: isDark ? "#111827" : "#FFFFFF",
           pointBorderWidth: 1.5,
           pointRadius: 4,
           pointHoverRadius: 6
@@ -1133,9 +1087,7 @@ export function init({ profile } = {}) {
         scales: {
           y: {
             beginAtZero: true,
-            grid: { color: gridLineColor },
             ticks: {
-              color: tickColor,
               maxTicksLimit: 5,
               callback: (val) => {
                 if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
@@ -1146,30 +1098,29 @@ export function init({ profile } = {}) {
           },
           x: {
             grid: { display: false },
-            ticks: { color: tickColor }
           }
         }
       }
-    });
+    }, ({ primary, accent, surface }) => ({
+      borderColor: primary,
+      backgroundColor: hexToRgba(primary, 0.15),
+      pointBackgroundColor: accent,
+      pointBorderColor: surface,
+    }));
   }
 
   // 2. Initialize Real Demographics Doughnut Chart
   const demoCtx = document.getElementById('demographicsChart');
   if (demoCtx && chartDataCache.gradeLabels.length > 0) {
-    const existingDemo = Chart.getChart(demoCtx);
-    if (existingDemo) existingDemo.destroy();
-
-    const palette = getGradePalette();
-
-    new Chart(demoCtx, {
+    const labels = chartDataCache.gradeLabels;
+    const swatches = demoCtx.closest(".md3-card").querySelectorAll("[data-grade-series]");
+    createSchoolChart(demoCtx, {
       type: 'doughnut',
       data: {
-        labels: chartDataCache.gradeLabels,
+        labels,
         datasets: [{
           data: chartDataCache.gradeCounts,
-          backgroundColor: chartDataCache.gradeLabels.map((_, i) => palette[i % palette.length]),
-          borderWidth: isDark ? 2 : 0,
-          borderColor: isDark ? "#111827" : "transparent",
+          borderWidth: 2,
           hoverOffset: 4
         }]
       },
@@ -1181,6 +1132,15 @@ export function init({ profile } = {}) {
           legend: { display: false }
         }
       }
+    }, ({ primary, accent, surface, ink }) => {
+      const second = primary === accent ? ink : accent;
+      const pairs = Math.ceil(labels.length / 2);
+      const colors = labels.map((_, index) => {
+        const tone = index % 2 === 0 ? primary : second;
+        return mixHex(tone, surface, 0.5 * Math.floor(index / 2) / pairs);
+      });
+      for (const swatch of swatches) swatch.style.backgroundColor = colors[swatch.dataset.gradeSeries];
+      return { backgroundColor: colors, borderColor: surface };
     });
   }
 }

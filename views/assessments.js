@@ -226,10 +226,10 @@ function renderKpis(container) {
   const upcoming = assessments.filter((a) => a.date && a.date >= today).length;
 
   const kpis = [
-    { label: "Total Assessments", value: assessments.length, icon: "assignment", color: "blue" },
-    { label: "Open for Entry", value: open, icon: "edit_note", color: "green" },
-    { label: "Locked", value: locked, icon: "lock", color: "red" },
-    { label: "Upcoming", value: upcoming, icon: "event_upcoming", color: "gold" },
+    { label: "Total Assessments", value: assessments.length, icon: "assignment", color: "primary" },
+    { label: "Open for Entry", value: open, icon: "edit_note", color: "primary" },
+    { label: "Locked", value: locked, icon: "lock", color: "danger" },
+    { label: "Upcoming", value: upcoming, icon: "event_upcoming", color: "accent" },
   ];
 
   const grid = el(
@@ -735,15 +735,15 @@ function renderResultsBody(body, s, a, close) {
   const completionPct = s.expected ? Math.round((s.sat / s.expected) * 100) : (s.sat ? 100 : 0);
 
   const kpis = [
-    { label: "Students Sat", value: s.expected ? `${s.sat} / ${s.expected}` : String(s.sat), icon: "groups", color: "blue" },
+    { label: "Students Sat", value: s.expected ? `${s.sat} / ${s.expected}` : String(s.sat), icon: "groups", color: "primary" },
     { label: "Completion", value: `${completionPct}%`, icon: "done_all", color: completionPct >= 80 ? "green" : "gold" },
     {
       label: "Subjects Entered",
       value: `${s.subjectsCovered} / ${assessmentSubjectsForGrades(subjects, a.grades?.length ? a.grades : classes.map(({ grade }) => grade), a.subjects || []).length}`,
-      icon: "menu_book", color: "blue",
+      icon: "menu_book", color: "primary",
     },
-    { label: "Mean Score", value: s.meanPercent != null ? `${s.meanPercent.toFixed(1)}%` : "N/A", icon: "analytics", color: "green" },
-    { label: "Mean Grade", value: meanGrade?.grade || "N/A", icon: "school", color: "gold" },
+    { label: "Mean Score", value: s.meanPercent != null ? `${s.meanPercent.toFixed(1)}%` : "N/A", icon: "analytics", color: "primary" },
+    { label: "Mean Grade", value: meanGrade?.grade || "N/A", icon: "school", color: "accent" },
   ];
 
   const grid = el(

@@ -211,10 +211,10 @@ function renderNotificationKpis(profile) {
   const contactable = parents.filter((p) => p.phone || p.email).length;
 
   const kpis = [
-    { label: "Total Sent", value: total, icon: "send", color: "blue" },
-    { label: "Delivered", value: delivered, icon: "mark_email_read", color: "green" },
-    { label: "Queued", value: queued, icon: "schedule", color: "gold" },
-    ...(canReadGuardians(profile.role) ? [{ label: "Reachable Parents", value: `${contactable}/${parents.length}`, icon: "contacts", color: "blue" }] : []),
+    { label: "Total Sent", value: total, icon: "send", color: "primary" },
+    { label: "Delivered", value: delivered, icon: "mark_email_read", color: "primary" },
+    { label: "Queued", value: queued, icon: "schedule", color: "accent" },
+    ...(canReadGuardians(profile.role) ? [{ label: "Reachable Parents", value: `${contactable}/${parents.length}`, icon: "contacts", color: "primary" }] : []),
   ];
 
   const grid = el("div", { class: "md3-kpi-grid module-metrics", style: "margin-bottom:var(--sp-4);" });

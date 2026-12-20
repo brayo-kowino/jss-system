@@ -528,7 +528,7 @@ function renderBalances(container, profile, paymentsMount, receiptMount) {
     el("div", { class: "fees-kpi-card" }, [
       el("div", { class: "fees-kpi-card__head" }, [
         el("span", { class: "fees-kpi-card__label" }, "Total Expected"),
-        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--blue" }, [icon("account_balance")]),
+        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--primary" }, [icon("account_balance")]),
       ]),
       el("div", { class: "fees-kpi-card__value" }, formatKES(totalExpected)),
       el("div", { class: "fees-kpi-card__sub" }, `${totalStudents} students × standard fee rate`),
@@ -538,7 +538,7 @@ function renderBalances(container, profile, paymentsMount, receiptMount) {
     el("div", { class: "fees-kpi-card" }, [
       el("div", { class: "fees-kpi-card__head" }, [
         el("span", { class: "fees-kpi-card__label" }, "Total Collected"),
-        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--green" }, [icon("payments")]),
+        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--primary" }, [icon("payments")]),
       ]),
       el("div", { class: "fees-kpi-card__value fees-kpi-card__value--success" }, formatKES(totalPaid)),
       el("div", { class: "fees-kpi-card__sub" }, `Payments recorded in ${term}`),
@@ -548,7 +548,7 @@ function renderBalances(container, profile, paymentsMount, receiptMount) {
     el("div", { class: "fees-kpi-card" }, [
       el("div", { class: "fees-kpi-card__head" }, [
         el("span", { class: "fees-kpi-card__label" }, "Outstanding Balance"),
-        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--amber" }, [icon("receipt_long")]),
+        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--accent" }, [icon("receipt_long")]),
       ]),
       el("div", {
         class: `fees-kpi-card__value ${totalBalance > 0 ? "fees-kpi-card__value--danger" : "fees-kpi-card__value--success"}`,
@@ -560,7 +560,7 @@ function renderBalances(container, profile, paymentsMount, receiptMount) {
     el("div", { class: "fees-kpi-card" }, [
       el("div", { class: "fees-kpi-card__head" }, [
         el("span", { class: "fees-kpi-card__label" }, "Collection Rate"),
-        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--purple" }, [icon("donut_large")]),
+        el("div", { class: "fees-kpi-card__icon fees-kpi-card__icon--primary" }, [icon("donut_large")]),
       ]),
       el("div", { class: "fees-kpi-card__value" }, `${collectionRate}%`),
       el("div", { class: "fees-kpi-card__sub" }, `${clearedCount} of ${totalStudents} students cleared`),
