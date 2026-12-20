@@ -151,7 +151,7 @@ function getQuickActions(profile) {
       id: "act-tour",
       title: "Start System Tour",
       subtitle: "Guided walkthrough of modules and shortcuts",
-      icon: "smart_toy",
+      icon: "explore",
       category: "System Actions",
       badge: "Help",
       action: () => startTour(TOUR_STEPS),

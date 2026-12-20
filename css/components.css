@@ -56,7 +56,7 @@
 
 .dashboard-greeting-mascot-slot {
   flex: none;
-  inline-size: clamp(92px, 9.8vw, 134px);
+  inline-size: clamp(72px, 7vw, 100px);
   aspect-ratio: 6 / 5;
   pointer-events: none;
 }
@@ -193,7 +193,7 @@
 /* KPI Chips */
 .md3-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
   gap: var(--sp-4);
   margin-bottom: var(--sp-6);
   min-width: 0;
@@ -218,14 +218,14 @@
 .md3-kpi-chip__icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   border-radius: 8px;
   flex-shrink: 0;
   background: var(--color-brand-tint);
   color: var(--color-brand-ink);
 }
-.md3-kpi-chip__icon span { font-size: 24px; }
+.md3-kpi-chip__icon span { font-size: 21px; }
 .md3-kpi-chip__data,
 .md3-kpi-chip > div:last-child {
   min-width: 0;
@@ -649,7 +649,7 @@
   min-width: 0;
 }
 .md3-col {
-  flex: 1 1 290px;
+  flex: 1 1 264px;
   display: flex;
   flex-direction: column;
   gap: var(--sp-5);
@@ -784,7 +784,7 @@
 /* Chart Containers */
 .md3-chart-container {
   position: relative;
-  height: 260px;
+  height: 224px;
   width: 100%;
   margin-bottom: var(--sp-2);
 }
@@ -792,7 +792,7 @@
 /* Donut Chart Container & Center Text */
 .md3-chart-container--donut {
   position: relative;
-  height: 165px;
+  height: 152px;
   width: 100%;
   margin: 0 auto var(--sp-2);
 }
@@ -885,7 +885,7 @@
 /* Revenue Chart Container & Metric Grid */
 .md3-chart-container--revenue {
   position: relative;
-  height: 165px;
+  height: 152px;
   width: 100%;
   margin-bottom: var(--sp-2);
 }
@@ -1010,7 +1010,7 @@
   border: 1px solid transparent;
   font-weight: 600;
   font-size: var(--fs-sm);
-  min-height: 40px;
+  min-height: var(--control-min-height, 40px);
   cursor: pointer;
   transition: background var(--transition), border-color var(--transition), opacity var(--transition), transform 0.12s ease;
 }
@@ -1056,7 +1056,7 @@
   border-radius: var(--radius-sm);
   background: var(--color-white);
   color: var(--color-ink);
-  min-height: 42px;
+  min-height: var(--control-min-height, 42px);
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 .field input:focus, .field select:focus, .field textarea:focus {
@@ -1930,6 +1930,7 @@ tbody tr:hover { background: var(--color-primary-100); }
 /* Shared dialogs. Specialized workspaces keep their own scrolling rules. */
 .modal.modal--standard {
   --dialog-pad: var(--sp-5);
+  --dialog-block-pad: var(--sp-4);
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -1946,7 +1947,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   align-items: center;
   flex: none;
   gap: var(--sp-3);
-  padding: 14px var(--dialog-pad, 16px);
+  padding: var(--sp-3) var(--dialog-pad, 16px);
   margin: 0;
 }
 .modal--standard .modal__header {
@@ -1963,14 +1964,14 @@ tbody tr:hover { background: var(--color-primary-100); }
 .modal__badge, .device-gate__badge {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   flex: none;
   border-radius: var(--radius-lg);
   background: var(--color-brand-tint);
   color: var(--color-brand-ink);
 }
-.modal__badge .icon { font-size: 22px; }
+.modal__badge .icon { font-size: 20px; }
 .modal__badge--danger {
   background: color-mix(in srgb, var(--color-red) 9%, var(--color-surface));
   color: var(--color-red);
@@ -1980,7 +1981,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   margin: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 20px var(--dialog-pad);
+  padding: var(--dialog-block-pad, 20px) var(--dialog-pad);
   scroll-padding: var(--sp-4);
 }
 .modal--standard .modal__editor {
@@ -1994,7 +1995,7 @@ tbody tr:hover { background: var(--color-primary-100); }
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.modal__footer > .btn { margin: 0 !important; min-height: 42px; }
+.modal__footer > .btn { margin: 0 !important; min-height: var(--control-min-height, 42px); }
 .modal--standard .field:last-child { margin-bottom: 0; }
 .modal--standard > p.modal__content { white-space: pre-line; overflow-wrap: anywhere; }
 .modal--columns { width: min(94vw, 720px); }
@@ -2027,7 +2028,7 @@ tbody tr:hover { background: var(--color-primary-100); }
 }
 .modal__upload { border: 1px dashed var(--color-primary-600); display: grid; gap: var(--sp-2); }
 .modal__upload input { width: 100%; }
-.modal--profile .profile-tabs { position: sticky; top: -20px; background: var(--color-surface); z-index: 2; }
+.modal--profile .profile-tabs { position: sticky; top: calc(-1 * var(--dialog-block-pad)); background: var(--color-surface); z-index: 2; }
 .device-gate__badge { width: 60px; height: 60px; margin: 0 auto var(--sp-4); }
 .device-gate__badge .icon { font-size: 28px; }
 .modal.device-gate { width: min(92vw,460px); text-align: center; border-radius: 20px; background: var(--color-surface); }

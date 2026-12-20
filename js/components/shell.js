@@ -1,6 +1,5 @@
 import { offlineMode } from "./offline-workspace.js";
-import { offlineState, disconnected } from "../services/offline-store.js";
-import { refreshSession } from "../services/auth.service.js";
+import { disconnected } from "../services/offline-store.js";
 import { navigate } from "../router.js";
 import { el, icon, toast } from "../utils.js";
 import { ROLES } from "../services/auth.service.js";
@@ -27,11 +26,7 @@ function getCommandPalette() {
   }
   return commandPaletteModulePromise;
 }
-import {
-  subscribeNetworkHealth,
-  triggerSyncCheck,
-  getOfflineDurationInfo,
-} from "../services/network-health.service.js";
+import { mountNetworkStatus } from "./network-status.js";
 
 // First-time visitors get the tour started for them automatically, once
 // per account (per browser). Keyed by uid so switching accounts on a
@@ -144,127 +139,6 @@ function showIosInstallHint() {
 }
 
 // ---------------------------------------------------------------------------
-// Network Status Pill (Cloud Sync indicator)
-//
-// Displays a sleek, non-intrusive compact icon indicator in the topbar:
-//   - "online":  Compact cloud icon with tooltip ("Connected")
-//                without expanding text or dropdown popovers.
-//   - "syncing": Primary blue badge + spinning sync icon + "Syncing…"
-//   - "offline": Amber badge + "Offline" (with duration tooltip)
-// ---------------------------------------------------------------------------
-let offlinePillCleanup = null;
-
-function networkHealthPill() {
-  const iconSlot = el("span", { class: "network-pill__icon-slot" });
-  const textLabel = el("span", { class: "network-pill-text", style: "display: none;" }, "");
-
-  const pillEl = el(
-    "div",
-    {
-      class: "badge topbar__network-pill topbar__network-pill--online",
-      "aria-label": "Network & Cloud Sync Status",
-      title: "Connected",
-    },
-    [iconSlot, textLabel]
-  );
-
-  const wrap = el("div", { class: "topbar__network-pill-wrap", "data-tour": "topbar-sync" }, [pillEl]);
-
-  let durationTimer = null;
-
-  function applyState(state) {
-    if (durationTimer) {
-      clearInterval(durationTimer);
-      durationTimer = null;
-    }
-
-    iconSlot.replaceChildren();
-
-    if (state.status === "slow" || state.status === "reconnecting") {
-      const slow = state.status === "slow";
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
-      iconSlot.append(icon(slow ? "wifi" : "sync", slow ? "" : "icon-spin"));
-      textLabel.textContent = slow ? "Slow connection" : "Reconnecting…";
-      textLabel.style.display = "inline-block";
-      pillEl.title = slow ? "Loading may take longer than usual." : "Checking your connection…";
-      return;
-    }
-
-    if (state.status === "offline") {
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill topbar__network-pill--offline";
-      iconSlot.append(icon("wifi_off"));
-      textLabel.textContent = state.pending ? "Offline - " + state.pending + " pending" : "Offline";
-      textLabel.style.display = "inline-block";
-
-      const updateOfflineLabel = () => {
-        const info = getOfflineDurationInfo(state.lastOnlineAt);
-        pillEl.title = "Offline " + info.readableDuration + (state.trusted
-          ? ". Only marks and attendance labelled On device are queued."
-          : ". Reconnect to save changes.");
-      };
-
-      updateOfflineLabel();
-      durationTimer = setInterval(updateOfflineLabel, 60 * 1000);
-      return;
-    }
-
-    if (state.status === "pending" || state.problem) {
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
-      iconSlot.append(icon("cloud_off"));
-      textLabel.textContent = state.problem ? "Sync failed - retry" : state.pending ? state.pending + " pending" : "Check sync";
-      textLabel.style.display = "inline-block";
-      pillEl.title = state.problem || "Click to retry synchronization.";
-      return;
-    }
-    if (state.status === "syncing") {
-      pillEl.className = "badge badge--primary topbar__network-pill topbar__offline-pill topbar__network-pill--syncing";
-      const syncIcon = icon("sync", "icon-spin");
-      iconSlot.append(syncIcon);
-      textLabel.textContent = "Syncing…";
-      textLabel.style.display = "inline-block";
-      pillEl.title = "Uploading pending edits to the cloud server…";
-      return;
-    }
-
-    // "online" -> Sleek compact cloud icon, zero text expansion, zero layout shift
-    pillEl.className = "badge topbar__network-pill topbar__network-pill--online";
-    iconSlot.append(icon("cloud_done"));
-    textLabel.textContent = "";
-    textLabel.style.display = "none";
-    pillEl.title = "Connected";
-  }
-
-  pillEl.tabIndex = 0;
-  pillEl.setAttribute("role", "button");
-  pillEl.addEventListener("click", async () => {
-    const { problem, pending } = offlineState();
-    if (pending) {
-      const { reviewDrafts } = await import("./sync-review.js");
-      return reviewDrafts(problem);
-    }
-    if (disconnected()) return toast(pillEl.title, "info");
-    if (offlineState().suspended) await refreshSession();
-    await triggerSyncCheck();
-  });
-  pillEl.addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === " ") pillEl.click();
-  });
-  const unsub = subscribeNetworkHealth(applyState);
-
-  if (offlinePillCleanup) offlinePillCleanup();
-  offlinePillCleanup = () => {
-    unsub();
-    if (durationTimer) clearInterval(durationTimer);
-  };
-
-  return wrap;
-}
-
-function offlineStatusPill() {
-  return networkHealthPill();
-}
-
-// ---------------------------------------------------------------------------
 // Notification badge + OS push notifications
 //
 // Two live Firestore listeners (one on school notifications, one on platform
@@ -273,8 +147,7 @@ function offlineStatusPill() {
 // Web Notifications API) for items that arrive after the session starts —
 // exactly like WhatsApp Web on Windows.
 //
-// Both listeners are torn down and replaced on every renderShell() call (same
-// pattern as offlinePillCleanup) so navigating doesn't pile up stale listeners.
+// Both listeners are torn down when the active shell closes.
 // ---------------------------------------------------------------------------
 let unsubNotifications = null;
 let unsubAnnouncements = null;
@@ -360,7 +233,6 @@ export function stopShellListeners() {
   banner = null;
   invalidateSchoolSettingsCache();
   window.dispatchEvent(new Event("shell-closed"));
-  offlinePillCleanup?.();
   teardownNotifListeners();
   stopApprovalWatch?.();
   stopApprovalWatch = null;
@@ -761,6 +633,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const tourButton = el(
     "button",
     {
+      type: "button",
       class: "topbar__icon-btn hide-on-mobile",
       "data-tour": "tour-trigger",
       title: "Guided system tour",
@@ -775,7 +648,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
         }
       },
     },
-    [icon("smart_toy")]
+    [icon("explore")]
   );
   function getInitials(nameOrEmail) {
     if (!nameOrEmail) return "U";
@@ -921,7 +794,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   }
 
   const userBox = el("div", { class: "topbar__user", "data-tour": "topbar-user" }, [
-    offlineStatusPill(),
+    mountNetworkStatus(shellEvents.signal),
     tourButton,
     renderUserProfileMenu(),
   ]);

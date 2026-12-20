@@ -3,7 +3,7 @@
 .local-workspace [hidden] { display: none !important; }
 .local-workspace {
   display: grid;
-  gap: 20px;
+  gap: var(--sp-5);
   color: var(--color-ink);
   margin: 0 auto;
   max-width: 1200px;
@@ -15,12 +15,10 @@
   font-size: 14px;
   line-height: 1.5;
 }
-.shell--offline .topbar__network-pill { display: inline-flex; align-items: center; gap: 5px; }
-.shell--offline .topbar__network-pill .network-pill__icon-slot { display: inline-flex; }
 .local-workspace small { display: block; margin-top: 2px; }
 .local-panel {
   min-width: 0;
-  padding: clamp(18px, 2vw, 28px);
+  padding: clamp(var(--sp-4), 1.5vw, var(--sp-5));
   background: var(--color-surface);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);

@@ -65,10 +65,28 @@
   --shadow-lg: 0 12px 32px rgba(11, 37, 69, 0.16);
 
   /* Layout */
-  --sidebar-w: 240px;
-  --sidebar-w-collapsed: 76px;
-  --topbar-h: 64px;
+  --sidebar-w: 216px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 54px;
   --transition: 160ms ease;
+}
+
+/* Compact spacing for workspaces and dialogs. */
+.shell, .admin-console, .modal-backdrop {
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 12px;
+  --sp-5: 16px;
+  --sp-6: 20px;
+  --sp-7: 28px;
+  --sp-8: 40px;
+  --control-min-height: 36px;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .shell, .admin-console, .modal-backdrop {
+    --control-min-height: 42px;
+  }
 }
 
 /* ==========================================================================

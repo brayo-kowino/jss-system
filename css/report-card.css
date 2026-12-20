@@ -2,6 +2,15 @@
    Report Card
    ========================================================================== */
 
+/* Keep the stationery spacing in both previews and exported documents. */
+.report-card, .receipt {
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+}
+
 .report-card {
   background: var(--color-white);
   border: 1px solid var(--color-line);

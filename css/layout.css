@@ -656,7 +656,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   display: flex;
   flex-direction: column;
   padding: var(--sp-4) var(--sp-3);
-  gap: var(--sp-5);
+  gap: var(--sp-4);
   overflow-y: auto;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   scrollbar-width: thin;
@@ -703,9 +703,12 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   transition: padding var(--transition);
 }
+.sidebar__seal-mount .seal--lg,
 .sidebar__logo-img {
-  width: 72px;
-  height: 72px;
+  width: 60px;
+  height: 60px;
+}
+.sidebar__logo-img {
   border-radius: var(--radius-seal);
   object-fit: cover;
   border: 2px solid var(--color-gold);
@@ -777,7 +780,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: 9px var(--sp-3) 9px 16px;
+  padding: 6px var(--sp-3) 6px var(--sp-4);
+  min-height: 32px;
   border-radius: var(--radius-lg);
   color: rgba(250, 246, 240, 0.82);
   font-size: var(--fs-sm);
@@ -860,8 +864,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
-  padding: 8px var(--sp-6);
-  min-height: var(--topbar-h, 64px);
+  padding: 6px var(--sp-5);
+  min-height: var(--topbar-h);
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -909,6 +913,11 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 .topbar__mobile-menu-btn:hover {
   background: var(--color-primary-50, rgba(0, 0, 0, 0.05)) !important;
   color: var(--color-primary-900);
+}
+.topbar__icon-btn:focus-visible,
+.topbar__network-pill:focus-visible {
+  outline: 2px solid var(--color-brand-ink);
+  outline-offset: 1px;
 }
 .topbar__icon-btn .icon,
 .topbar__icon-btn .material-symbols-rounded,
@@ -969,7 +978,16 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 .topbar__network-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 36px;
+  min-height: 36px;
+  padding: 3px var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-brand-ink);
+  cursor: pointer;
   white-space: nowrap;
   font-size: var(--fs-xs);
   font-weight: 500;
@@ -978,7 +996,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 }
 
 .topbar__network-pill .icon {
-  font-size: 15px;
+  font-size: 19px;
   line-height: 1;
 }
 
@@ -987,10 +1005,45 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   align-items: center;
 }
 
-.topbar__network-pill--online,
-.topbar__network-pill--syncing {
+.topbar__network-pill:hover,
+.topbar__network-pill[aria-expanded="true"] {
+  background: var(--color-brand-tint);
+}
+.topbar__network-pill--warning {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-tint);
+}
+.network-status-panel {
+  position: absolute;
+  inset-block-start: calc(100% + var(--sp-2));
+  inset-inline-end: 0;
+  z-index: 50;
+  width: min(18rem, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--topbar-h) - var(--sp-3));
+  overflow-y: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-ink);
+}
+.network-status-panel h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.network-status-panel strong {
   color: var(--color-brand-ink);
 }
+.network-status-panel p {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--color-ink-soft);
+  overflow-wrap: anywhere;
+}
+.network-status-panel .btn { margin-top: var(--sp-3); }
+.network-status-panel .btn[aria-disabled="true"] { opacity: .55; cursor: wait; }
+.network-status-panel [hidden] { display: none; }
 
 /* Spin animation for sync icon */
 .icon-spin {
@@ -1000,24 +1053,6 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 @keyframes network-icon-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@media (max-width: 860px) {
-  .topbar__network-pill .network-pill-text {
-    display: none !important;
-  }
-  .topbar__network-pill {
-    padding: 4px 7px;
-  }
-}
-
-.topbar__offline-pill {
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.topbar__offline-pill .icon {
-  font-size: 14px;
 }
 
 /* User profile avatar & dropdown */
@@ -1204,11 +1239,16 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   }
 }
 
+@media (pointer: coarse) {
+  .nav-link, .topbar__network-pill { min-height: 42px; }
+  .topbar__network-pill { min-width: 42px; }
+}
+
 .main {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  padding: clamp(var(--sp-3), 2vh, var(--sp-5)) var(--sp-6) var(--sp-6);
+  padding: var(--sp-3) var(--sp-5) var(--sp-5);
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -1300,8 +1340,8 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   .sidebar-backdrop.open { opacity: 1; pointer-events: auto; }
 
   .topbar {
-    padding: 8px var(--sp-3);
-    gap: 8px;
+    padding: 6px var(--sp-3);
+    gap: var(--sp-3);
   }
   .topbar__left {
     flex: 1 1 auto;
@@ -1322,8 +1362,10 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   .topbar__title {
     font-size: 0.65rem;
   }
-  .topbar__offline-pill .network-pill-text {
-    display: none !important;
+  .network-status-panel {
+    position: fixed;
+    inset-block-start: var(--topbar-h);
+    inset-inline-end: var(--sp-3);
   }
   [data-tour="tour-trigger"],
   .topbar__icon-btn[data-tour="tour-trigger"],
@@ -1336,10 +1378,10 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 }
 
 @media (max-width: 600px) {
+  .shell { --topbar-h: 56px; }
   .topbar {
     padding: 6px 10px;
     gap: 6px;
-    min-height: 56px;
   }
   .topbar__left {
     gap: 6px;
@@ -1367,10 +1409,6 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   }
   .topbar__user {
     gap: 5px;
-  }
-  .topbar__network-pill {
-    padding: 3px 6px;
-    font-size: 11px;
   }
 }
 
