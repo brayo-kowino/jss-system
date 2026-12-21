@@ -481,15 +481,26 @@ function invalidateTimetable(schoolId) {
 
 async function commitTimetableChange(schoolId, expectedRevision, update) {
   const stateRef = timetableRef(schoolId);
+  const revision = generateSecureShareToken();
   await runTransaction(db, async (transaction) => {
     const state = (await transaction.get(stateRef)).data() || {};
     if ((state.revision || "") !== (expectedRevision || "")) {
       throw new Error("The saved timetable changed while you were working. Refresh and try again.");
     }
     const updates = update(transaction) || {};
-    transaction.set(stateRef, { ...updates, schoolId, revision: generateSecureShareToken() }, { merge: true });
+    transaction.set(stateRef, { ...updates, schoolId, revision }, { merge: true });
   });
   invalidateTimetable(schoolId);
+  return revision;
+}
+
+export async function saveTimetableLessonPlans(userId, { plan, levelPlans, cohortPlans }, base) {
+  const schoolId = getCurrentSchoolId();
+  if (!schoolId || base.schoolId !== schoolId) throw new Error("Open the timetable for your current school.");
+  const updates = { plan, levelPlans, cohortPlans };
+  const revision = await commitTimetableChange(schoolId, base.revision, () => updates);
+  await logAction(userId, "save_timetable_lesson_plan", "timetable_slots", schoolId);
+  return { ...base, ...updates, revision };
 }
 
 async function removeGeneration(schoolId, generation, knownDocs) {

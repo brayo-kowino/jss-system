@@ -29,6 +29,7 @@ import {
   defaultTimetablePlan,
   loadTimetablePlans,
   loadTimetableDraftInputs,
+  saveTimetableLessonPlans,
   publishTimetableDraft,
   clearAllTimetableSlots,
   clearClassTimetableSlots,
@@ -1891,6 +1892,9 @@ async function openAutoGenerateModal(profile, onComplete) {
     const index = cohorts.findIndex((item) => item.grade === grade && item.stream === (stream || ""));
     if (index !== -1) plans.set(String(index), plan);
   }
+  const savedPlans = new Map(plans);
+  const savedThisSession = new Set();
+  let working = false;
   let scope = "";
   const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, scopes.get(scope).grade) : suggestions.plan;
   const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
@@ -1902,6 +1906,7 @@ async function openAutoGenerateModal(profile, onComplete) {
   const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint]);
   const scopeHint = el("p", { class: "tt-plan-scope-hint", id: "tt-plan-scope-hint" });
   const bellHint = el("p", { class: "tt-plan-bell-hint", id: "tt-plan-bell-hint" });
+  const saveStatus = el("p", { class: "tt-plan-scope-hint", role: "status", hidden: "true" });
   const error = el("p", { class: "tt-plan-error", role: "alert" });
   const rows = planSubjects.map((subject, index) => {
     const initial = schoolPlan[index];
@@ -1925,12 +1930,12 @@ async function openAutoGenerateModal(profile, onComplete) {
     const current = planForScope(scope);
     return rows.map(({ subject, count, pair, room }, index) => count.disabled ? current[index] : ({
       code: subject.code, count: Number(count.value), double: pair.checked && Number(count.value) >= 2,
-      room: useNamedRooms ? room.value.trim() : current[index].room,
+      room: useNamedRooms ? room.value.trim() : current[index].room || "",
     }));
   }
   function matchesPlan(plan, other) {
     return plan.every((item, index) => !scopes.get(scope).eligible.has(item.code) || (
-      item.count === other[index].count && item.double === (other[index].double === true) &&
+      item.count === other[index].count && (item.double === true) === (other[index].double === true) &&
       (item.room || "") === (other[index].room || "")
     ));
   }
@@ -1947,15 +1952,27 @@ async function openAutoGenerateModal(profile, onComplete) {
     });
     updateAllocationStatus();
   }
-  function rememberPlan() {
-    const plan = readPlan();
-    if (matchesPlan(plan, planForScope(scope))) return;
+  function editedPlan(plan) {
+    if (matchesPlan(plan, planForScope(scope))) return plans.get(scope);
     const { parent } = scopes.get(scope);
-    if (scope && matchesPlan(plan, planForScope(parent))) plans.delete(scope);
-    else plans.set(scope, plan);
+    return scope && matchesPlan(plan, planForScope(parent)) ? undefined : plan;
+  }
+  function rememberPlan() {
+    const plan = editedPlan(readPlan());
+    if (plan) plans.set(scope, plan);
+    else plans.delete(scope);
+  }
+  function lessonPlans(entries) {
+    return {
+      plan: entries.get(""),
+      levelPlans: levels.flatMap((stage) => entries.has(stage) ? [{ stage, plan: entries.get(stage) }] : []),
+      cohortPlans: cohorts.flatMap(({ grade, stream }, index) =>
+        entries.has(String(index)) ? [{ grade, stream, plan: entries.get(String(index)) }] : []),
+    };
   }
   const resetPlan = el("button", {
     type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
+      error.textContent = "";
       plans.delete(scope);
       writePlan(planForScope(scope));
     },
@@ -1973,6 +1990,8 @@ async function openAutoGenerateModal(profile, onComplete) {
     }),
   ]);
   function selectScope(value) {
+    if (working) return;
+    error.textContent = "";
     rememberPlan();
     scope = value;
     scopeSelect.value = value;
@@ -1984,6 +2003,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     scopeSelect.focus();
   } });
   const suggestButton = el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
+    error.textContent = "";
     const suggestedRows = defaultPlan();
     const edited = readPlan();
     if (!scope) {
@@ -2000,7 +2020,6 @@ async function openAutoGenerateModal(profile, onComplete) {
     return { requested, available, remaining: available - requested };
   }
   function updateAllocationStatus() {
-    error.textContent = "";
     const { label, parent, grade, eligible, canDouble: scopeCanDouble } = scopes.get(scope);
     const isLevel = scope && parent === "";
     const hasSubjects = eligible.size > 0;
@@ -2009,6 +2028,11 @@ async function openAutoGenerateModal(profile, onComplete) {
       count.max = String(DAYS.length * (!pair.disabled && pair.checked ? 2 : 1));
     }
     const plan = readPlan();
+    const draftEntry = editedPlan(plan);
+    const savedEntry = savedPlans.get(scope);
+    const dirty = savedEntry ? !draftEntry || !matchesPlan(draftEntry, savedEntry) : !!draftEntry;
+    saveStatus.textContent = dirty ? "Unsaved changes" : savedThisSession.has(scope) ? "Lesson plan saved" : "";
+    saveStatus.hidden = !saveStatus.textContent;
     const planScopes = stages.map((stage, index) => {
       const key = String(index);
       if (key === scope || plans.has(key)) return key;
@@ -2069,9 +2093,41 @@ async function openAutoGenerateModal(profile, onComplete) {
     }
     reviewPlan.hidden = !problem || scope === reviewScope;
     allocationStatus.toggleAttribute("data-over-capacity", !!problem);
-    previewButton.disabled = !!problem;
+    scopeSelect.disabled = working;
+    resetPlan.disabled = working;
+    suggestButton.disabled = working;
+    reviewPlan.disabled = working;
+    savePlanButton.disabled = working || !hasSubjects;
+    previewButton.disabled = working || !!problem;
   }
 
+  const savePlanButton = el("button", { type: "button", class: "btn btn--ghost", onClick: async () => {
+    if (working || !form.reportValidity()) return;
+    error.textContent = "";
+    rememberPlan();
+    const nextSavedPlans = new Map(savedPlans);
+    if (plans.has(scope)) nextSavedPlans.set(scope, plans.get(scope));
+    else nextSavedPlans.delete(scope);
+    const snapshot = lessonPlans(nextSavedPlans);
+    const inactiveClassPlans = (base.cohortPlans || []).filter(({ grade, stream }) =>
+      !cohorts.some((cohort) => cohort.grade === grade && cohort.stream === (stream || "")));
+    snapshot.cohortPlans.push(...inactiveClassPlans);
+    working = true;
+    const restore = busyButton(savePlanButton, "Saving lesson plan…");
+    updateAllocationStatus();
+    try {
+      base = await saveTimetableLessonPlans(profile.uid, snapshot, base);
+      if (nextSavedPlans.has(scope)) savedPlans.set(scope, nextSavedPlans.get(scope));
+      else savedPlans.delete(scope);
+      savedThisSession.add(scope);
+    } catch (saveError) {
+      error.textContent = saveError.message || "Could not save the lesson plan.";
+    } finally {
+      working = false;
+      restore();
+      updateAllocationStatus();
+    }
+  } }, "Save lesson plan");
   const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable for all classes", icon("arrow_forward", "text-sm")]);
   const planHelp = el("p", { class: "tt-plan-help" }, [
     icon("info", "text-sm"),
@@ -2094,13 +2150,17 @@ async function openAutoGenerateModal(profile, onComplete) {
           return item.row;
         })),
       ]));
-  const form = el("form", { class: "tt-plan-form", onInput: updateAllocationStatus }, [
+  const form = el("form", { class: "tt-plan-form", onInput: () => {
+    error.textContent = "";
+    updateAllocationStatus();
+  } }, [
     el("div", { class: "tt-plan-controls" }, [
       el("div", { class: "tt-plan-scope" }, [
         el("label", { for: scopeSelect.id }, "Weekly subject counts for"),
         scopeSelect,
         scopeHint,
         bellHint,
+        saveStatus,
       ]),
       el("div", { class: "tt-plan-tools" }, [resetPlan, suggestButton]),
     ]),
@@ -2112,7 +2172,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     unmatchedReservations ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `${unmatchedReservations} saved activity or free periods have no matching time in the current bell schedules. Review them before publishing.`) : null,
     error,
-    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewPlan, previewButton]),
+    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewPlan, savePlanButton, previewButton]),
   ]);
   body.replaceChildren(form);
   scopeSelect.value = scope;
@@ -2122,16 +2182,15 @@ async function openAutoGenerateModal(profile, onComplete) {
     updateAllocationStatus();
     if (previewButton.disabled) return;
     error.textContent = "";
+    working = true;
     const restore = busyButton(previewButton, "Building draft…");
+    updateAllocationStatus();
     await new Promise((resolve) => setTimeout(resolve, 0));
     try {
       rememberPlan();
-      const levelPlans = levels.flatMap((stage) => plans.has(stage) ? [{ stage, plan: plans.get(stage) }] : []);
-      const cohortPlans = cohorts.flatMap((cohort, index) =>
-        plans.has(String(index)) ? [{ ...cohort, plan: plans.get(String(index)) }] : []);
       const draft = createTimetableDraft({
         cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers,
-        plan: plans.get(""), levelPlans, cohortPlans,
+        ...lessonPlans(plans),
         lockedSlots: preserve.checked ? savedReservations : freeSlots, useNamedRooms,
       });
       const conflicts = detectTimetableConflicts(draft.slots, { periods: bell, useNamedRooms });
@@ -2235,7 +2294,9 @@ async function openAutoGenerateModal(profile, onComplete) {
     } catch (draftError) {
       error.textContent = draftError.message || "Could not build the timetable draft.";
     } finally {
+      working = false;
       restore();
+      updateAllocationStatus();
     }
   });
 }

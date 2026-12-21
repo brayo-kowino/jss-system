@@ -402,7 +402,7 @@ describe("Publishing a timetable draft", () => {
     expect(firestore.docs.get("timetable_slots/school__timetable_state").plan).toEqual(shared);
   });
 
-  it("opens on All levels and publishes level plans and saved class exceptions against the matching bells", async () => {
+  it("saves only the selected lesson plan before previewing and publishing the full timetable", async () => {
     listClasses.mockResolvedValueOnce([
       { grade: "Grade 2", streams: [] }, { grade: "Grade 5", streams: [] },
       { grade: "Grade 6", streams: ["Blue", "Green"] }, { grade: "Grade 7", streams: ["Blue"] },
@@ -444,10 +444,32 @@ describe("Publishing a timetable draft", () => {
       expect(document.querySelector(".tt-plan-bell-hint").textContent).toBe(`${bell} · 5 teaching periods per week`);
       input.value = String(count);
       input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (name === "Upper Primary") {
+        const saveStatus = document.querySelector('.tt-plan-scope [role="status"]');
+        expect(saveStatus.textContent).toBe("Unsaved changes");
+        firestore.failAt = firestore.commits + 1;
+        button("Save lesson plan").click();
+        await vi.waitFor(() => expect(document.querySelector(".tt-plan-error").textContent).toBe("Interrupted write"));
+        expect(saveStatus.textContent).toBe("Unsaved changes");
+        button("Save lesson plan").click();
+        await vi.waitFor(() => expect(saveStatus.textContent).toBe("Lesson plan saved"));
+        const saved = await loadTimetableDraftInputs();
+        expect(saved.levelPlans).toMatchObject([{ stage: "upperPrimary", plan: [{ code: "MATH", count: 3 }] }]);
+        expect(saved.slots).toEqual([{ ...legacy, id: "legacy-slot" }]);
+      }
     }
     expect(select("Grade 6 Blue").parentElement.label).toBe("Class exceptions · Upper Primary");
     expect(input.value).toBe("1");
     expect(button("Use Upper Primary plan").hidden).toBe(false);
+    input.value = "2";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    button("Save lesson plan").click();
+    await vi.waitFor(async () => {
+      const saved = await loadTimetableDraftInputs();
+      expect(saved.cohortPlans).toMatchObject([{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 2 }] }]);
+      expect(saved.levelPlans.map(({ stage }) => stage)).toEqual(["upperPrimary"]);
+      expect(button("Save lesson plan")).toBeDefined();
+    });
     select("Grade 6 Green");
     expect(input.value).toBe("3");
     button("Preview timetable").click();
@@ -455,18 +477,18 @@ describe("Publishing a timetable draft", () => {
     button("Replace saved timetable").click();
     await vi.waitFor(async () => {
       const slots = await getMasterTimetable(true);
-      expect(slots).toHaveLength(13);
+      expect(slots).toHaveLength(14);
       expect(slots.filter(slot => slot.periodId === "lower")).toHaveLength(2);
       expect(slots.filter(slot => slot.periodId === "junior")).toHaveLength(4);
       expect(slots.filter(slot => slot.periodId === "p1" && slot.grade === "Grade 5")).toHaveLength(3);
       expect(slots.filter(slot => slot.periodId === "p1" && slot.stream === "Green")).toHaveLength(3);
-      expect(slots.filter(slot => slot.periodId === "p1" && slot.stream === "Blue")).toHaveLength(1);
+      expect(slots.filter(slot => slot.periodId === "p1" && slot.stream === "Blue")).toHaveLength(2);
     });
     const saved = await loadTimetableDraftInputs();
     expect(saved.levelPlans.map(({ stage, plan }) => [stage, plan[0].count])).toEqual([
       ["lowerPrimary", 2], ["upperPrimary", 3], ["junior", 4],
     ]);
-    expect(saved.cohortPlans).toMatchObject([{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 1 }] }]);
+    expect(saved.cohortPlans).toMatchObject([{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 2 }] }]);
   });
 
   it("filters manual lesson choices and class plan rows by curriculum", async () => {
