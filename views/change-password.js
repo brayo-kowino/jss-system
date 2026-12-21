@@ -104,7 +104,7 @@ function renderInShellScreen(profile, onBack) {
     el("div", { style: "display:inline-flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:50%; background:color-mix(in srgb, var(--color-primary-700) 8%, white); color:var(--color-primary-700); margin-bottom:16px;" }, [
       icon("lock_person", "", { style: "font-size: 32px;" })
     ]),
-    el("p", { style: "margin: 0; color: var(--color-primary-700); font-size: var(--fs-md);" }, profile?.fullName ? `Hi ${profile.fullName}, you can change your password here.` : "You can change your password here."),
+    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: var(--fs-md);" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? Here's where to do it.` : "You can change your password here."),
   ]);
 
   const card = el("div", { class: "card settings-card" });
