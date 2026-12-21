@@ -108,11 +108,6 @@ function renderInShellScreen(profile, onBack) {
     el("p", { class: "text-muted", style: "margin: 0; font-size: var(--fs-md);" }, ""),
   ]);
 
-  const notice = el("div", { class: "notice-banner" }, [
-    icon("verified_user"),
-    el("div", {}, "Updating your password will secure your account and automatically register this device as a trusted device."),
-  ]);
-
   const card = el("div", { class: "card settings-card" });
   const form = el("form", { id: "change-password-form", "data-mode": "voluntary" });
 
