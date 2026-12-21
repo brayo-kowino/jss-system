@@ -737,6 +737,7 @@
 .dashboard-overview, .dashboard-follow-up { align-items: start; }
 .dashboard-charts {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-content: stretch;
 }
 .dashboard-follow-up {
   margin-top: var(--sp-5);
@@ -745,7 +746,11 @@
   .dashboard-follow-up { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container dashboard (min-width: 54rem) {
-  .dashboard-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .dashboard-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    align-items: stretch;
+  }
+  .dashboard-overview > .dashboard-follow-up-card { padding: var(--sp-5) var(--sp-6); }
 }
 .dashboard-follow-up-card {
   justify-content: flex-start;
@@ -785,6 +790,7 @@
 .dashboard-task__icon { flex: none; color: var(--color-brand-ink); }
 .dashboard-task__chevron { flex: none; color: var(--color-ink-soft); }
 .dashboard-row__detail { margin: 0; color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.dashboard-activity-row { min-height: 46px; padding-block: var(--sp-1); }
 .dashboard-activity-row time { flex: 0 0 auto; text-align: end; }
 .dashboard-timetable-link { color: var(--color-brand-ink); margin-top: var(--sp-2); }
 .dashboard-timetable-link > .icon:last-child { margin-inline-start: auto; }

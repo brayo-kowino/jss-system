@@ -99,10 +99,21 @@ it("combines admissions, payments and published results into dated record links"
     canOpen: only("/fees", "/students", "/release-results", "/settings"),
   });
   await vi.waitFor(() => expect(card.querySelectorAll("a")).toHaveLength(3));
+  expect(listRecentPayments).toHaveBeenCalledWith(6);
   expect(listPublishedReleases).toHaveBeenCalledWith({ academicYear: "2027", term: "Term 1" });
   expect(hashes(card)).toEqual([
     "#/release-results?grade=Grade+9&academicYear=2027&term=Term+1&reportMode=endterm",
     "#/fees?receiptId=payment",
     "#/students?id=student-1",
   ]);
+});
+
+it("shows the six newest dated events when enough activity is available", () => {
+  const admissions = Array.from({ length: 9 }, (_, index) => {
+    const day = index + 4;
+    return { id: `student-${day}`, admissionDate: `2027-01-${String(day).padStart(2, "0")}` };
+  });
+  const card = buildRecentActivity({ settings, students: admissions, today, canOpen: only("/students") });
+
+  expect(hashes(card)).toEqual([11, 10, 9, 8, 7, 6].map(day => `#/students?id=student-${day}`));
 });

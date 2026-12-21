@@ -152,14 +152,14 @@ export function buildSchoolCalendar(settings, today, canOpen) {
 
 export function buildRecentActivity({ students, settings, today, canOpen, showReceipts, showReleases, offline }) {
   const dateOrder = (a, b) => b.date.localeCompare(a.date);
-  const limit = 4;
+  const limit = 6;
   const admissions = (canOpen("/students") ? students : []).map(student => ({
     label: student.fullName || "New learner",
     detail: ["Admission", [student.grade, student.stream].filter(Boolean).join(" ")].filter(Boolean).join(" · "),
     iconName: "person_add",
     date: schoolDate(student.admissionDate ?? student.createdAt),
     href: !offline && student.id ? buildDeepLink("/students", { id: student.id }) : null,
-  })).filter(({ date }) => date).sort(dateOrder).slice(0, limit);
+  })).filter(({ date }) => date && date <= today).sort(dateOrder).slice(0, limit);
   const body = el("div");
   const sources = [];
   if (!offline && showReceipts && canOpen("/fees")) sources.push(listRecentPayments(limit).then(payments =>

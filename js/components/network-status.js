@@ -33,7 +33,7 @@ export function mountNetworkStatus(signal) {
     type: "button", class: "topbar__network-pill",
     "aria-controls": "school-network-status", "aria-expanded": "false",
   }, [symbol, indicator]);
-  const heading = el("h2", { id: "school-network-status-title" }, "Connection and sync");
+  const heading = el("h2", { id: "school-network-status-title" }, "Connection & Sync Status");
   const status = el("strong", { role: "status" });
   const description = el("p");
   const pending = el("p");
@@ -54,7 +54,7 @@ export function mountNetworkStatus(signal) {
     const inProgress = glyph === "sync";
     const online = glyph === "cloud_done";
     toggle.classList.toggle("topbar__network-pill--warning", !online && !inProgress);
-    toggle.setAttribute("aria-label", `Connection and sync · ${label}`);
+    toggle.setAttribute("aria-label", `Connection and Sync Status · ${label}`);
     toggle.title = label;
     symbol.replaceChildren(icon(glyph, inProgress ? "icon-spin" : ""));
     indicator.textContent = label;
