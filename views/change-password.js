@@ -104,7 +104,7 @@ function renderInShellScreen(profile, onBack) {
     el("div", { style: "display:inline-flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:50%; background:color-mix(in srgb, var(--color-primary-700) 8%, white); color:var(--color-primary-700); margin-bottom:16px;" }, [
       icon("lock_person", "", { style: "font-size: 32px;" })
     ]),
-    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: var(--fs-md);" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? Here's where to do it.` : "You can change your password here."),
+    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: 12px; font-style: italic;" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? You can change your password here or reach out to support if you need assistance.` : "You can change your password here."),
   ]);
 
   const card = el("div", { class: "card settings-card" });
@@ -122,7 +122,7 @@ function renderInShellScreen(profile, onBack) {
   const pw1Field = el("div", { class: "field", style: "margin-top: 24px;" }, [
     el("label", { for: "cp-password" }, "New Password"),
     el("div", { class: "field--password" }, [pw1Input, pw1Toggle]),
-    el("span", { class: "field-hint" }, `Must be at least ${MIN_LENGTH} characters long`),
+    el("span", { style: "color: var(--color-gray-500); font-size: var(--fs-sm); font-style: italic;" }, { class: "field-hint" }, `Must be at least ${MIN_LENGTH} characters long`),
   ]);
 
   const pw2Input = el("input", { id: "cp-password-confirm", type: "password", placeholder: "Confirm your new password", required: "true", autocomplete: "new-password" });
