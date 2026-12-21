@@ -37,15 +37,20 @@ export function buildQuickInsights({
   const open = assessments.filter(({ status }) => status === "open");
   if (open.length && (canOpen("/marks") || canOpen("/assessments"))) {
     const canEnter = canOpen("/marks");
-    const assessment = open.length === 1 ? open[0] : null;
-    const grade = assessment?.grades?.length === 1 ? assessment.grades[0] : undefined;
-    tasks.push({
-      iconName: canEnter ? "edit_note" : "assignment",
-      label: canEnter ? "Enter marks" : "Review open assessments",
-      detail: assessment?.name || `${open.length} open ${open.length === 1 ? "assessment" : "assessments"}`,
-      path: canEnter ? "/marks" : "/assessments",
-      params: canEnter ? { tab: "entry", assessment: assessment?.id, grade } : { status: "open" },
-    });
+    const action = canEnter ? "Enter marks" : "Review open assessments";
+    const openCount = `${open.length} open ${open.length === 1 ? "assessment" : "assessments"}`;
+    const showBoth = canEnter && open.length === 2 && open.every(({ id, name }) => id && name);
+    const entries = showBoth ? open : [open.length === 1 ? open[0] : null];
+    for (const assessment of entries) {
+      const grade = assessment?.grades?.length === 1 ? assessment.grades[0] : undefined;
+      tasks.push({
+        iconName: canEnter ? "edit_note" : "assignment",
+        label: showBoth ? assessment.name : action,
+        detail: showBoth ? action : assessment?.name || openCount,
+        path: canEnter ? "/marks" : "/assessments",
+        params: canEnter ? { tab: "entry", assessment: assessment?.id, grade } : { status: "open" },
+      });
+    }
   }
   if (termOpen && canOpen("/attendance") && !attendance.failed && activeStudents.length &&
       (DAYS.includes(weekdayName(today)) || attendance.marked > 0)) {
@@ -92,16 +97,27 @@ function weekdayName(date) {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 }
 
-function buildCalendar(settings, today, canOpen) {
+function calendarCountdown(date, today) {
+  const days = (Date.parse(date) - Date.parse(today)) / 86400000;
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return `In ${days} days`;
+}
+
+export function buildSchoolCalendar(settings, today, canOpen) {
   const milestones = [
     ["Current term begins", settings.termBegins], ["School closes", settings.closingDate],
     ["Next term begins", settings.openingDate],
   ].map(([label, value]) => ({ label, date: schoolDate(value) }))
     .filter(({ date }) => date).sort((a, b) => a.date.localeCompare(b.date));
   const upcoming = milestones.filter(({ date }) => date >= today);
-  const dateRows = (items) => el("ul", { class: "dashboard-rows" }, items.map(({ label, date }) =>
+  const dateRows = (items, showCountdown = false) => el("ul", { class: "dashboard-rows" }, items.map(({ label, date }) =>
     el("li", { class: "dashboard-calendar-row" }, [
-      el("time", { datetime: date }, formatDate(date)), el("strong", {}, label),
+      el("time", { datetime: date }, formatDate(`${date}T00:00:00`)),
+      el("span", { class: "dashboard-calendar-row__copy" }, [
+        el("strong", {}, label),
+        showCountdown ? el("span", { class: "dashboard-row__detail" }, calendarCountdown(date, today)) : null,
+      ]),
     ])));
   const editLink = () => canOpen("/settings")
     ? el("a", { class: "btn btn--outline btn--sm", href: buildDeepLink("/settings", { tab: "calendar" }) }, "Edit calendar")
@@ -128,13 +144,13 @@ function buildCalendar(settings, today, canOpen) {
       }, [icon("schedule"), "View timetable", icon("chevron_right")])
     : null;
   return dashboardCard("School Calendar", el("div", {}, [
-    upcoming.length ? dateRows(upcoming.slice(0, 3))
+    upcoming.length ? dateRows(upcoming, true)
       : el("p", { class: "dashboard-row__detail" }, "No upcoming school dates are set."),
     timetable,
   ]), viewCalendar);
 }
 
-function buildRecentActivity({ students, settings, today, canOpen, showReceipts, showReleases, offline }) {
+export function buildRecentActivity({ students, settings, today, canOpen, showReceipts, showReleases, offline }) {
   const dateOrder = (a, b) => b.date.localeCompare(a.date);
   const limit = 4;
   const admissions = (canOpen("/students") ? students : []).map(student => ({
@@ -190,12 +206,4 @@ function buildRecentActivity({ students, settings, today, canOpen, showReceipts,
     renderActivity([...admissions, ...entries], false, results.some(result => result.status === "rejected"));
   });
   return dashboardCard("Recent Activity", body);
-}
-
-export function buildDashboardFollowUp(context) {
-  const { settings, today, canOpen } = context;
-  return el("div", { class: "dashboard-follow-up" }, [
-    buildCalendar(settings, today, canOpen),
-    buildRecentActivity(context),
-  ]);
 }

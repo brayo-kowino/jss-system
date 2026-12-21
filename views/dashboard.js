@@ -18,7 +18,7 @@ import { navigateDeepLink } from "../js/services/deep-link.service.js";
 import { buildMascotSvg } from "../js/components/mascot.js";
 import { animateGreetingMascot, GREETING_DURATION_MS } from "../js/components/greeting-mascot-3d.js";
 import { createSchoolChart } from "../js/components/school-chart.js";
-import { buildDashboardFollowUp, buildQuickInsights, isDuringTerm } from "../js/components/dashboard-follow-up.js";
+import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, isDuringTerm } from "../js/components/dashboard-follow-up.js";
 import { mixHex } from "../js/theme-engine.js";
 
 // getCountFromServer is server-only - no offline cache of its own - so a
@@ -435,6 +435,11 @@ export async function render({ profile, offlinePages }) {
   }
   wrap.append(kpiGrid);
 
+  const calendar = buildSchoolCalendar(settings, today, canOpen);
+  const recentActivity = buildRecentActivity({
+    settings, students: allStudents, today, canOpen, offline,
+    showReceipts: showRevenue, showReleases: !starter,
+  });
   if (isNewSchool) {
     // School Launchpad for Brand-New Schools
     const classesCount = classesList ? classesList.length : 0;
@@ -528,22 +533,13 @@ export async function render({ profile, offlinePages }) {
       ))
     ]);
 
-    wrap.append(launchpad);
+    wrap.append(launchpad, el("div", { class: "dashboard-follow-up" }, [calendar, recentActivity]));
   } else {
-    // Active School: 3-column layout with actionable empty states
-    const mainGrid = el("div", { class: "md3-main-grid" });
-
-    // --- Left Column ---
-    const leftCol = el("div", { class: "md3-col" });
-
-    leftCol.append(buildQuickInsights({
+    const quickInsights = buildQuickInsights({
       canOpen, assessments, attendance: attendanceStat, activeStudents, settings, today,
       feeCount: studentsWithBalancesResult.stale ? null : studentsWithBalancesCount,
       termOpen: isDuringTerm(settings, today),
-    }));
-
-    // --- Center Column ---
-    const centerCol = el("div", { class: "md3-col" });
+    });
 
     // "Students by Grade" — clean actionable empty state when no students admitted yet
     const hasGradeData = chartDataCache.gradeLabels.length > 0;
@@ -620,10 +616,6 @@ export async function render({ profile, offlinePages }) {
     }
 
     const demoCard = el("div", { class: "md3-card" }, demoCardContent);
-    centerCol.append(demoCard);
-
-    // --- Right Column ---
-    const rightCol = el("div", { class: "md3-col" });
 
     // "Revenue Trend" — clean actionable empty state when no fee payments recorded yet
     let chartCardContent;
@@ -698,18 +690,15 @@ export async function render({ profile, offlinePages }) {
       ];
     }
 
-    const chartCard = el("div", { class: "md3-card" }, chartCardContent);
-    if (showRevenue) rightCol.append(chartCard);
-
-    mainGrid.append(leftCol, centerCol);
-    if (showRevenue) mainGrid.append(rightCol);
-    wrap.append(mainGrid);
+    const charts = el("div", { class: "dashboard-charts" }, [
+      demoCard, showRevenue ? el("div", { class: "md3-card" }, chartCardContent) : null,
+    ]);
+    wrap.append(
+      el("div", { class: "dashboard-overview" }, [recentActivity, charts]),
+      el("div", { class: "dashboard-follow-up" }, [quickInsights, calendar]),
+    );
   }
 
-  wrap.append(buildDashboardFollowUp({
-    settings, students: allStudents, today, canOpen, offline,
-    showReceipts: showRevenue, showReleases: !starter,
-  }));
   return wrap;
 }
 

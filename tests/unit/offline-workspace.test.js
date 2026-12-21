@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
-const fake = vi.hoisted(() => ({ auth: {}, reads: vi.fn(), wait: vi.fn(), send: vi.fn(), signOut: vi.fn(), listeners: new Map() }));
+const fake = vi.hoisted(() => ({ auth: {}, reads: vi.fn(), wait: vi.fn(), send: vi.fn(), signOut: vi.fn(), registerDevice: vi.fn(), listeners: new Map() }));
 vi.mock("../../js/firebase-config.js", () => ({ auth: fake.auth, db: {}, firebaseApp: {} }));
 vi.mock("firebase/auth", () => ({
   onAuthStateChanged: (_, callback) => { fake.change = callback; return () => {}; },
@@ -19,7 +19,11 @@ vi.mock("firebase/firestore", () => ({
   serverTimestamp: () => 123,
 }));
 vi.mock("../../js/services/audit.service.js", () => ({ logAction: vi.fn() }));
-vi.mock("../../js/services/device.service.js", () => ({}));
+vi.mock("../../js/services/device.service.js", () => ({
+  generateDeviceFingerprint: () => "test-device",
+  getDeviceInfo: () => ({}),
+  registerTrustedDevice: fake.registerDevice,
+}));
 vi.mock("../../js/services/login-approval.service.js", () => ({}));
 vi.mock("../../js/services/ownership-invitation.service.js", () => ({}));
 vi.mock("../../js/services/two-factor.service.js", () => ({ clear2FAVerification: vi.fn() }));
@@ -55,6 +59,33 @@ afterEach(async () => {
   await store.forgetWorkspace();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("keeps concurrent device checks pending through a temporary outage and still requires two-factor verification", async () => {
+  const administrator = { ...profile, role: "admin", twoFactorEnabled: true };
+  fake.registerDevice.mockRejectedValueOnce(Object.assign(new Error("Service unavailable"), { status: 503 }))
+    .mockResolvedValueOnce(undefined);
+  const gate = auth.getAuthGateStatus(administrator);
+  expect(auth.getAuthGateStatus(administrator)).toBe(gate);
+  await expect(gate).resolves.toMatchObject({ type: "2fa" });
+  expect(fake.registerDevice).toHaveBeenCalledTimes(2);
+});
+
+it("does not retry a device check that requires a fresh sign-in", async () => {
+  fake.registerDevice.mockRejectedValueOnce(Object.assign(new Error("Sign in again"), { code: "REAUTH_REQUIRED", status: 403 }));
+  await expect(auth.getAuthGateStatus({ ...profile, role: "admin" })).resolves.toMatchObject({
+    type: "registration_error", needsSignIn: true,
+  });
+  expect(fake.registerDevice).toHaveBeenCalledTimes(1);
+});
+
+it("keeps protected access blocked when the verification service stays unavailable", async () => {
+  const unavailable = Object.assign(new Error("Service unavailable"), { status: 503 });
+  fake.registerDevice.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
+  await expect(auth.getAuthGateStatus({ ...profile, role: "admin" })).resolves.toMatchObject({
+    type: "registration_error", needsSignIn: false,
+  });
+  expect(fake.registerDevice).toHaveBeenCalledTimes(2);
 });
 
 it("reopens a verified teacher session and class after cold offline reload, then uploads once after revalidation", async () => {

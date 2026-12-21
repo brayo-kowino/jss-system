@@ -542,6 +542,11 @@ export async function login(email, password, trustDevice = false) {
 // ==========================================================================
 let gateRequest = null;
 
+function transientVerificationFailure(error) {
+  return connectivityFailure(error) || [502, 503, 504].includes(error?.status) ||
+    (error instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(error.message));
+}
+
 export function getAuthGateStatus(profile) {
   if (!profile || profile.mustChangePassword) return null;
   const user = auth.currentUser;
@@ -557,21 +562,43 @@ export function getAuthGateStatus(profile) {
 }
 
 async function checkSession(profile, exchanged = false) {
+  const user = auth.currentUser;
+  const scope = scopeOf(profile);
+  const hadProfile = Boolean(currentProfile);
+  let active = true;
+  let claims;
+  const sameSession = () => user === auth.currentUser &&
+    (currentProfile ? scopeOf(currentProfile) === scope : !hadProfile);
+  const signInGate = { type: "registration_error", uid: profile.uid, needsSignIn: true };
+  async function verify() {
+    if (!user || user.uid !== profile.uid || !sameSession()) return signInGate;
+    ({ claims } = await user.getIdTokenResult());
+    if (!active || !sameSession()) return signInGate;
+    return verifySessionGate(profile, claims);
+  }
+
   try {
-    const user = auth.currentUser;
-    let claims;
     const gate = await bounded((async () => {
-      if (!user || user.uid !== profile.uid) return { type: "registration_error", uid: profile.uid, needsSignIn: true };
-      ({ claims } = await user.getIdTokenResult());
-      return verifySessionGate(profile, claims);
-    })(), 15000);
+      try {
+        return await verify();
+      } catch (error) {
+        if (!transientVerificationFailure(error) || requiresSessionSignIn(error) || disconnected() || !sameSession()) {
+          throw error;
+        }
+        // Keep all callers on the shared gate while the service recovers.
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (!active || !sameSession()) return signInGate;
+        if (disconnected()) throw error;
+        return verify();
+      }
+    })(), 15000).finally(() => { active = false; });
     // Device approval and 2FA exchange the credential for the same UID.
     // Firebase can replace currentUser without a UID change notification.
     if (!exchanged && user !== auth.currentUser && auth.currentUser?.uid === profile.uid) {
       if (liveSession === user) liveSession = auth.currentUser;
       return checkSession(profile, true);
     }
-    if (user !== auth.currentUser) return { type: "registration_error", needsSignIn: true };
+    if (!sameSession()) return signInGate;
     if (!gate && user && liveSession?.uid === user.uid && liveSession !== user) liveSession = user;
     if (!gate && liveSession === user && currentProfile && scopeOf(profile) === scopeOf(currentProfile)) {
       await bounded(updateLease(user, profile), 4000).catch(() => window.dispatchEvent(new Event("offline-storage-failed")));
@@ -591,6 +618,7 @@ async function checkSession(profile, exchanged = false) {
     }
     return gate;
   } catch (error) {
+    if (!sameSession()) return signInGate;
     if (connectivityFailure(error)) {
       pauseWorkspace();
       liveSession = null;

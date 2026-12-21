@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { buildDashboardFollowUp, buildQuickInsights, isDuringTerm } from "../../js/components/dashboard-follow-up.js";
+import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, isDuringTerm } from "../../js/components/dashboard-follow-up.js";
 import { listRecentPayments } from "../../js/services/fee.service.js";
 import { listPublishedReleases } from "../../js/services/release.service.js";
 
@@ -51,16 +51,35 @@ it("offers assessment review to staff who can’t enter marks and suppresses rol
   expect(hashes(card)).toEqual(["#/assessments?status=open"]);
 });
 
+it("links both open assessments directly when the user can enter marks", () => {
+  const card = buildQuickInsights({
+    canOpen: only("/marks"),
+    assessments: [
+      { id: "quiz", name: "Opening quiz", status: "open", grades: ["Grade 9"] },
+      { id: "project", name: "Science project", status: "open" },
+      { id: "exam", name: "Closed exam", status: "locked" },
+    ],
+    attendance: { marked: 0, present: 0 },
+    activeStudents: students, feeCount: 0, settings, today, termOpen: false,
+  });
+  expect(hashes(card)).toEqual([
+    "#/marks?tab=entry&assessment=quiz&grade=Grade+9",
+    "#/marks?tab=entry&assessment=project",
+  ]);
+  expect([...card.querySelectorAll("a strong")].map(label => label.textContent)).toEqual([
+    "Opening quiz", "Science project",
+  ]);
+});
+
 it("shows upcoming dates and lets staff open the full calendar without edit access", () => {
-  const row = document.body.appendChild(buildDashboardFollowUp({
-    settings, students, today, canOpen: only("/students", "/timetable"),
-  }));
-  expect(row.firstElementChild.textContent).toContain("Next term begins");
-  expect(row.firstElementChild.textContent).not.toContain("School closes");
+  const card = document.body.appendChild(buildSchoolCalendar(settings, "2026-12-21", only("/students", "/timetable")));
+  expect(card.textContent).toContain("Next term begins");
+  expect(card.textContent).toContain("In 21 days");
+  expect(card.textContent).not.toContain("School closes");
   expect(listRecentPayments).not.toHaveBeenCalled();
   expect(listPublishedReleases).not.toHaveBeenCalled();
 
-  row.querySelector("button").click();
+  card.querySelector("button").click();
   const modal = document.querySelector(".modal");
   expect([...modal.querySelectorAll("time")].map(item => item.dateTime)).toEqual([
     "2026-09-01", "2026-12-11", "2027-01-11",
@@ -75,13 +94,13 @@ it("combines admissions, payments and published results into dated record links"
   listPublishedReleases.mockResolvedValueOnce([
     { grade: "Grade 9", academicYear: "2027", term: "Term 1", reportMode: "endterm", releasedAt: "2027-01-11" },
   ]);
-  const row = buildDashboardFollowUp({
+  const card = buildRecentActivity({
     settings, students, today, showReceipts: true, showReleases: true,
     canOpen: only("/fees", "/students", "/release-results", "/settings"),
   });
-  await vi.waitFor(() => expect(row.lastElementChild.querySelectorAll("a")).toHaveLength(3));
+  await vi.waitFor(() => expect(card.querySelectorAll("a")).toHaveLength(3));
   expect(listPublishedReleases).toHaveBeenCalledWith({ academicYear: "2027", term: "Term 1" });
-  expect(hashes(row.lastElementChild)).toEqual([
+  expect(hashes(card)).toEqual([
     "#/release-results?grade=Grade+9&academicYear=2027&term=Term+1&reportMode=endterm",
     "#/fees?receiptId=payment",
     "#/students?id=student-1",
