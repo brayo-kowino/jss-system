@@ -1,10 +1,46 @@
-import { el, icon, formatDate, toDate } from "../utils.js";
+import { el, icon, formatDate } from "../utils.js";
 import { buildDeepLink } from "../services/deep-link.service.js";
 import { formatKES, listRecentPayments } from "../services/fee.service.js";
 import { reportModeLabel } from "../services/grading.service.js";
 import { listPublishedReleases } from "../services/release.service.js";
+import { getTermStatus, schoolDate } from "../services/term-calendar.js";
 import { DAYS } from "../services/timetable-rules.js";
 import { openModal } from "./modal.js";
+
+const shortDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const shortDate = date => el("time", { datetime: date }, shortDateFormat.format(new Date(date)));
+
+export function buildTermProgress(term, canEditCalendar) {
+  let label = "Not set";
+  let detail = null;
+  let progress = null;
+  if (term.phase === "upcoming") {
+    label = ["Opens ", shortDate(term.begins)];
+  } else if (term.phase === "in-session") {
+    label = "In session";
+    if (term.closes) {
+      detail = term.daysLeft === 0 ? "Closes today" : ["Closes ", shortDate(term.closes)];
+      progress = el("div", { class: "hero-progress-track", "aria-hidden": "true" }, [
+        el("div", { style: `height: 100%; width: ${term.progress}%; background: var(--color-primary-700); border-radius: 4px;` }),
+      ]);
+    }
+  } else if (term.phase === "closed") {
+    label = "Closed";
+    detail = ["Closed ", shortDate(term.closes)];
+  }
+
+  if (term.invalidClosingDate) detail = "Review the closing date";
+  else if (term.phase === "unset" && canEditCalendar) detail = "Configure in Settings";
+  const canFix = canEditCalendar && (term.invalidClosingDate || term.phase === "unset");
+  return el("div", { class: "hero-term-progress" }, [
+    el("span", { class: "hero-term-progress__heading" }, "Term Progress"),
+    el("strong", { class: "hero-term-progress__status text-primary" }, label),
+    detail && (canFix
+      ? el("a", { class: "hero-term-progress__detail", href: buildDeepLink("/settings", { tab: "calendar" }) }, detail)
+      : el("span", { class: "hero-term-progress__detail" }, detail)),
+    progress,
+  ]);
+}
 
 function dashboardCard(title, body, action, className = "") {
   return el("section", { class: `md3-card dashboard-follow-up-card ${className}`.trim() }, [
@@ -82,17 +118,6 @@ export function buildQuickInsights({
   null, "md3-alerts-card");
 }
 
-const schoolDate = (value) => {
-  const date = toDate(value);
-  return Number.isFinite(date?.getTime()) ? date.toISOString().slice(0, 10) : "";
-};
-
-export function isDuringTerm(settings, today) {
-  const begins = schoolDate(settings.termBegins);
-  const closes = schoolDate(settings.closingDate);
-  return Boolean(begins || closes) && (!begins || today >= begins) && (!closes || today <= closes);
-}
-
 function weekdayName(date) {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 }
@@ -105,10 +130,11 @@ function calendarCountdown(date, today) {
 }
 
 export function buildSchoolCalendar(settings, today, canOpen) {
+  const term = getTermStatus(settings, today);
   const milestones = [
-    ["Current term begins", settings.termBegins], ["School closes", settings.closingDate],
-    ["Next term begins", settings.openingDate],
-  ].map(([label, value]) => ({ label, date: schoolDate(value) }))
+    ["Current term begins", term.begins], ["School closes", term.closes],
+    ["Next term begins", schoolDate(settings.openingDate)],
+  ].map(([label, date]) => ({ label, date }))
     .filter(({ date }) => date).sort((a, b) => a.date.localeCompare(b.date));
   const upcoming = milestones.filter(({ date }) => date >= today);
   const dateRows = (items, showCountdown = false) => el("ul", { class: "dashboard-rows" }, items.map(({ label, date }) =>
@@ -137,7 +163,7 @@ export function buildSchoolCalendar(settings, today, canOpen) {
     },
   }, "View calendar") : editLink();
   const day = weekdayName(today);
-  const timetable = canOpen("/timetable") && DAYS.includes(day) && isDuringTerm(settings, today)
+  const timetable = canOpen("/timetable") && DAYS.includes(day) && term.phase === "in-session"
     ? el("a", {
         class: "dashboard-timetable-link",
         href: buildDeepLink("/timetable", { day }),

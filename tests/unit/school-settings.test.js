@@ -130,6 +130,31 @@ describe("School Settings", () => {
     }));
   });
 
+  it("blocks out-of-order calendar dates and saves after they are corrected", async () => {
+    await openSettings("#/settings?tab=calendar");
+    const form = find("#calendar-form");
+    const submit = form.querySelector('button[type="submit"]');
+    const error = form.querySelector('[role="alert"]');
+    edit("#termBegins", "2027-01-11");
+    edit("#closingDate", "2026-11-13");
+    edit("#openingDate", "2027-04-12");
+    form.requestSubmit(submit);
+    expect(error.textContent).toContain("closing date must be on or after");
+    expect(services.save).not.toHaveBeenCalled();
+
+    edit("#closingDate", "2027-04-12");
+    form.requestSubmit(submit);
+    expect(error.textContent).toContain("next term must start after the school closes");
+    expect(services.save).not.toHaveBeenCalled();
+
+    edit("#closingDate", "2027-04-02");
+    expect(error.hidden).toBe(true);
+    form.requestSubmit(submit);
+    await vi.waitFor(() => expect(services.save).toHaveBeenCalledExactlyOnceWith("admin", {
+      currentAcademicYear: "2026", currentTerm: "Term 2", termBegins: "2027-01-11", closingDate: "2027-04-02", openingDate: "2027-04-12",
+    }));
+  });
+
   it("retains editable grading values and saves added bands in the existing format", async () => {
     await openSettings("#/settings?tab=grading");
     find("#add-grading-row").click();

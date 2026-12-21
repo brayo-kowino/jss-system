@@ -16,6 +16,7 @@ import { confirmAction, openModal } from "../js/components/modal.js";
 import { listClasses, saveCurriculumMode } from "../js/services/academic.service.js";
 import { CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor } from "../js/services/curriculum.js";
 import { internalLink } from "../js/services/deep-link.service.js";
+import { termDateError } from "../js/services/term-calendar.js";
 
 let settings = null;
 let activeThemeId = "custom";
@@ -126,7 +127,7 @@ export async function render({ profile, params = {} }) {
     branding: buildBrandingTab,
     leadership: () => buildLeadershipTab(profile),
     curriculum: () => buildCurriculumTab(profile),
-    calendar: buildCalendarTab,
+    calendar: () => buildCalendarTab(profile),
     grading: buildGradingTab,
     notifications: buildNotificationsTab,
     security: () => buildSecurityPanel(profile),
@@ -817,7 +818,7 @@ function buildSignatureStudioGrid(profile) {
 // Academic calendar tab
 // ===========================================================================
 
-function buildCalendarTab() {
+function buildCalendarTab(profile) {
   const form = el("form", { id: "calendar-form" });
   const terms = settings.terms || ["Term 1", "Term 2", "Term 3"];
   const activeTerm = el("select", { id: "currentTerm" }, terms.map((term) =>
@@ -832,6 +833,7 @@ function buildCalendarTab() {
   const dateInputs = dates.map((date) => date.querySelector("input"));
   const dateLabels = dates.map(() => el("dd"));
   const period = el("p", { class: "settings-calendar-period" });
+  const dateError = el("p", { class: "field-error", role: "alert", hidden: "" });
   const controls = el("div", { class: "card settings-card" }, [
     el("h3", {}, [icon("event_note"), "Active period"]),
     el("p", { class: "settings-card__sub" }, "New marks, attendance, and fee records default to this period."),
@@ -842,6 +844,7 @@ function buildCalendarTab() {
     el("div", { class: "settings-dates" }, [
       el("h4", {}, "Term dates"),
       el("div", { class: "settings-form-grid" }, dates),
+      dateError,
     ]),
   ]);
   const preview = el("div", { class: "card settings-card settings-preview-card" }, [
@@ -852,10 +855,16 @@ function buildCalendarTab() {
   ]);
 
   function updatePreview() {
+    const values = Object.fromEntries(dateInputs.map(input => [input.id, input.value.trim()]));
+    const error = termDateError(values);
+    dateError.hidden = !error;
+    if (dateError.textContent !== error) dateError.textContent = error;
     period.textContent = [activeTerm.value, yearField.querySelector("input").value.trim()].filter(Boolean).join(" · ") || "Period not set";
     dateLabels.forEach((label, index) => {
-      label.textContent = dateInputs[index].value ? formatDate(dateInputs[index].value) : "Not set";
+      const date = values[dateInputs[index].id];
+      label.textContent = date ? formatDate(`${date}T00:00:00`) : "Not set";
     });
+    return error ? null : values;
   }
   form.addEventListener("input", updatePreview);
   form.addEventListener("change", updatePreview);
@@ -866,6 +875,25 @@ function buildCalendarTab() {
       el("button", { type: "submit", class: "btn btn--primary" }, [icon("save"), "Save calendar"]),
     ]),
   );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const termDates = updatePreview();
+    if (!termDates) return;
+    const restore = busyButton(event.submitter, "Saving…");
+    try {
+      await saveSchoolSettings(profile.uid, {
+        currentAcademicYear: yearField.querySelector("input").value.trim(),
+        currentTerm: activeTerm.value,
+        ...termDates,
+      });
+      invalidateSchoolSettingsCache();
+      toast("Academic calendar saved.", "success");
+    } catch (error) {
+      toast(error.message || "Could not save academic calendar.", "error");
+    } finally {
+      restore();
+    }
+  });
   return form;
 }
 
@@ -1265,26 +1293,6 @@ export function init({ profile }) {
       toast("Leadership details saved.", "success");
     } catch (err) {
       toast(err.message || "Could not save leadership details.", "error");
-    } finally {
-      restore();
-    }
-  });
-
-  document.getElementById("calendar-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const restore = busyButton(e.submitter, "Saving…");
-    try {
-      await saveSchoolSettings(profile.uid, {
-        currentAcademicYear: val("currentAcademicYear"),
-        currentTerm: document.getElementById("currentTerm").value,
-        termBegins: val("termBegins"),
-        closingDate: val("closingDate"),
-        openingDate: val("openingDate"),
-      });
-      invalidateSchoolSettingsCache();
-      toast("Academic calendar saved.", "success");
-    } catch (err) {
-      toast(err.message || "Could not save academic calendar.", "error");
     } finally {
       restore();
     }

@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, isDuringTerm } from "../../js/components/dashboard-follow-up.js";
+import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, buildTermProgress } from "../../js/components/dashboard-follow-up.js";
 import { listRecentPayments } from "../../js/services/fee.service.js";
 import { listPublishedReleases } from "../../js/services/release.service.js";
+import { getTermStatus, schoolToday } from "../../js/services/term-calendar.js";
 
 vi.mock("../../js/services/fee.service.js", () => ({
   listRecentPayments: vi.fn(async () => []),
@@ -41,7 +42,7 @@ it("links the task list to marks entry, dated roll call and the pending fee ledg
 });
 
 it("offers assessment review to staff who can’t enter marks and suppresses roll call after term", () => {
-  expect(isDuringTerm(settings, today)).toBe(false);
+  expect(getTermStatus(settings, today).phase).toBe("closed");
   const card = buildQuickInsights({
     canOpen: only("/assessments", "/attendance"),
     assessments: [{ status: "open" }, { status: "locked" }],
@@ -49,6 +50,33 @@ it("offers assessment review to staff who can’t enter marks and suppresses rol
     activeStudents: students, feeCount: 1, settings, today, termOpen: false,
   });
   expect(hashes(card)).toEqual(["#/assessments?status=open"]);
+});
+
+it.each([
+  ["2027-01-10", "Opens 11 Jan", false],
+  ["2027-01-11", "In session", true],
+  ["2027-04-02", "In session", true],
+  ["2027-04-03", "Closed", false],
+  ["2027-04-12", "Closed", false],
+])("uses the saved term dates on %s", (date, label, timetableVisible) => {
+  const dates = { termBegins: "2027-01-11", closingDate: "2027-04-02", openingDate: "2027-04-12" };
+  const progress = buildTermProgress(getTermStatus(dates, date), true);
+  const calendar = buildSchoolCalendar(dates, date, only("/timetable"));
+
+  expect(progress.querySelector("strong").textContent).toBe(label);
+  expect(Boolean(calendar.querySelector(".dashboard-timetable-link"))).toBe(timetableVisible);
+});
+
+it("opens on the new start date at Nairobi midnight and flags a stale closing date", () => {
+  const dates = { termBegins: "2027-01-11", closingDate: "2026-11-13", openingDate: "2027-04-12" };
+  const before = schoolToday(new Date("2027-01-10T20:59:59Z"));
+  const openingDay = schoolToday(new Date("2027-01-10T21:00:00Z"));
+
+  expect(buildTermProgress(getTermStatus(dates, before), true).querySelector("strong").textContent).toBe("Opens 11 Jan");
+  const progress = buildTermProgress(getTermStatus(dates, openingDay), true);
+  expect(progress.querySelector("strong").textContent).toBe("In session");
+  expect(progress.querySelector("a").textContent).toBe("Review the closing date");
+  expect(hashes(progress)).toEqual(["#/settings?tab=calendar"]);
 });
 
 it("links both open assessments directly when the user can enter marks", () => {

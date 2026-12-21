@@ -18,7 +18,8 @@ import { navigateDeepLink } from "../js/services/deep-link.service.js";
 import { buildMascotSvg } from "../js/components/mascot.js";
 import { animateGreetingMascot, GREETING_DURATION_MS } from "../js/components/greeting-mascot-3d.js";
 import { createSchoolChart } from "../js/components/school-chart.js";
-import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, isDuringTerm } from "../js/components/dashboard-follow-up.js";
+import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, buildTermProgress } from "../js/components/dashboard-follow-up.js";
+import { getTermStatus, schoolToday } from "../js/services/term-calendar.js";
 import { mixHex } from "../js/theme-engine.js";
 
 // getCountFromServer is server-only - no offline cache of its own - so a
@@ -97,6 +98,8 @@ export async function render({ profile, offlinePages }) {
       (!starter || (path !== "/attendance" && path !== "/release-results")));
   }
   const today = todayStr();
+  const termToday = schoolToday();
+  const term = getTermStatus(settings, termToday);
   const roster = listStudents();
 
   const [teachersResult, attendanceStat, feesCollectedResult, assessments, allStudents, studentsWithBalancesResult, monthlyRevenueResult, classesList] = await Promise.all([
@@ -214,54 +217,6 @@ export async function render({ profile, offlinePages }) {
   const hour = new Date().getHours();
   const greetingPeriod = hour < 12 ? "morning" : hour < 16 ? "afternoon" : "evening";
 
-  let termProgress = el("div", { class: "hero-term-progress" }, [
-    el("span", { style: "font-size: var(--fs-sm); color: var(--color-ink-soft); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;" }, "Term Progress")
-  ]);
-
-  if (settings.closingDate) {
-    const closes = new Date(settings.closingDate);
-    const today = new Date();
-    closes.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-
-    const msPerDay = 1000 * 60 * 60 * 24;
-    const diffDays = Math.ceil((closes - today) / msPerDay);
-    
-    let termLength = 90;
-    if (settings.termBegins) {
-      const begins = new Date(settings.termBegins);
-      begins.setHours(0,0,0,0);
-      const diffTotal = Math.ceil((closes - begins) / msPerDay);
-      if (diffTotal > 0) termLength = diffTotal;
-    }
-
-    const daysPassed = termLength - diffDays;
-    let pct = Math.max(0, Math.min(100, Math.round((daysPassed / termLength) * 100)));
-
-    if (diffDays < 0) {
-       termProgress.append(el("strong", { class: "text-primary", style: "font-size: 24px; line-height: 1; margin-bottom: 4px;" }, "Closed"));
-       const daysAgo = Math.abs(diffDays);
-       termProgress.append(el("span", { style: "font-size: var(--fs-xs); color: var(--color-ink-soft);" }, `Ended ${daysAgo} ${daysAgo === 1 ? "day" : "days"} ago`));
-    } else {
-       const daysText = diffDays === 1 ? "1 Day Left" : (diffDays === 0 ? "Ends Today" : `${diffDays} Days Left`);
-       termProgress.append(el("strong", { style: "font-size: 24px; line-height: 1; color: var(--color-ink); margin-bottom: 4px;" }, daysText));
-       termProgress.append(el("div", { class: "hero-progress-track" }, [
-         el("div", { style: `height: 100%; width: ${pct}%; background: var(--color-primary-700); border-radius: 4px;` })
-       ]));
-    }
-  } else {
-    termProgress.style.cursor = "pointer";
-    termProgress.title = "Click to configure Academic Calendar in Settings";
-    termProgress.addEventListener("click", () => navigate("/settings?tab=calendar"));
-    termProgress.append(
-      el("strong", { style: "font-size: 20px; line-height: 1; color: var(--color-primary-700); margin-bottom: 4px; display: flex; align-items: center; gap: 4px;" }, [
-        "Not Set",
-        el("span", { class: "material-symbols-rounded", style: "font-size: 18px;" }, "arrow_forward")
-      ])
-    );
-    termProgress.append(el("span", { style: "font-size: var(--fs-xs); color: var(--color-primary-700); text-decoration: underline;" }, "Configure in Settings"));
-  }
-
   const divider = el("div", { class: "hero-divider", style: "display: flex; gap: 4px; margin: 0 var(--sp-4); padding: 4px 0;" }, [
     el("div", { style: "width: 3px; background: var(--color-primary-700); border-radius: 2px; height: 100%; opacity: 0.8;" }),
     el("div", { style: "width: 3px; background: var(--color-primary-700); border-radius: 2px; height: 100%; opacity: 0.3;" })
@@ -291,45 +246,19 @@ export async function render({ profile, offlinePages }) {
       }),
     ]),
     divider,
-    termProgress
+    buildTermProgress(term, canOpen("/settings")),
   ]);
   wrap.append(header);
 
-  // Promotion season banner — shown when the school is in its final term AND
-  // the term is nearing completion (≥75% elapsed) or has already ended. This
-  // avoids the banner appearing on day 1 of Term 3 when promotions are still
-  // weeks away. Falls back to a simple "is last term" check when the school
-  // hasn't configured calendar dates (termBegins / closingDate).
+  // Nudge near the end of the final term. Without a closing date, fall
+  // back to the configured final term once it has begun.
   const promoRoles = ["admin", "principal", "deputy_principal", "academic_master"];
   const terms = settings.terms || ["Term 1", "Term 2", "Term 3"];
   const isLastTerm = terms.length > 0 && (settings.currentTerm || "") === terms[terms.length - 1];
   const promoDismissKey = `jss_promo_banner_dismissed_${getCurrentSchoolId()}_${settings.currentAcademicYear || ""}`;
   const promoDismissed = (() => { try { return localStorage.getItem(promoDismissKey) === "1"; } catch { return false; } })();
 
-  // Compute whether the term is far enough along to warrant the nudge
-  let promoTimingReady = false;
-  if (isLastTerm && settings.closingDate) {
-    const closes = new Date(settings.closingDate);
-    const today = new Date();
-    closes.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-    const msPerDay = 1000 * 60 * 60 * 24;
-    const diffDays = Math.ceil((closes - today) / msPerDay);
-    let tLen = 90;
-    if (settings.termBegins) {
-      const begins = new Date(settings.termBegins);
-      begins.setHours(0,0,0,0);
-      const diffTotal = Math.ceil((closes - begins) / msPerDay);
-      if (diffTotal > 0) tLen = diffTotal;
-    }
-    const daysPassed = tLen - diffDays;
-    const termPct = Math.max(0, Math.round((daysPassed / tLen) * 100));
-    // Show when ≥75% done or the term has already closed
-    promoTimingReady = termPct >= 75 || diffDays < 0;
-  } else if (isLastTerm) {
-    // No calendar dates configured — show for the entire last term (legacy)
-    promoTimingReady = true;
-  }
+  const promoTimingReady = isLastTerm && term.phase !== "upcoming" && (term.progress === null || term.progress >= 75);
 
   if (promoTimingReady && promoRoles.includes(profile.role) && !promoDismissed) {
     const promoBanner = el("div", { class: "promotion-banner promotion-banner--dashboard" }, [
@@ -435,7 +364,7 @@ export async function render({ profile, offlinePages }) {
   }
   wrap.append(kpiGrid);
 
-  const calendar = buildSchoolCalendar(settings, today, canOpen);
+  const calendar = buildSchoolCalendar(settings, termToday, canOpen);
   const recentActivity = buildRecentActivity({
     settings, students: allStudents, today, canOpen, offline,
     showReceipts: showRevenue, showReleases: !starter,
@@ -538,7 +467,7 @@ export async function render({ profile, offlinePages }) {
     const quickInsights = buildQuickInsights({
       canOpen, assessments, attendance: attendanceStat, activeStudents, settings, today,
       feeCount: studentsWithBalancesResult.stale ? null : studentsWithBalancesCount,
-      termOpen: isDuringTerm(settings, today),
+      termOpen: term.phase === "in-session",
     });
 
     // "Students by Grade" — clean actionable empty state when no students admitted yet
