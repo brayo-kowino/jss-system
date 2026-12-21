@@ -54,7 +54,7 @@ export function mountNetworkStatus(signal) {
     const inProgress = glyph === "sync";
     const online = glyph === "cloud_done";
     toggle.classList.toggle("topbar__network-pill--warning", !online && !inProgress);
-    toggle.setAttribute("aria-label", `Connection and Sync Status · ${label}`);
+    toggle.setAttribute("aria-label", `Connection & Sync Status · ${label}`);
     toggle.title = label;
     symbol.replaceChildren(icon(glyph, inProgress ? "icon-spin" : ""));
     indicator.textContent = label;

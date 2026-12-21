@@ -166,9 +166,10 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
       plan: pastPlan, slots: [{ ...existing, subjectCode: "ENG" }],
     });
     expect(plans.plan.find(({ code }) => code === "ENG")).toEqual(pastPlan[0]);
-    expect(plans.cohortPlans).toHaveLength(1);
-    expect(plans.cohortPlans[0]).toMatchObject(newClass);
-    expect(plans.cohortPlans[0].plan).toEqual(expect.arrayContaining([
+    expect(plans.cohortPlans).toEqual([]);
+    expect(plans.levelPlans).toHaveLength(1);
+    expect(plans.levelPlans[0].stage).toBe("upperPrimary");
+    expect(plans.levelPlans[0].plan).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: "SCI-TECH", count: 4 }),
       expect.objectContaining({ code: "SCI", count: 0 }),
     ]));

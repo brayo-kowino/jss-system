@@ -1,5 +1,5 @@
 /* Offline tools share the school's theme and use one column on phones. */
-.shell--offline :is(.nav-group[hidden], .nav-link[hidden], .topbar__center, [data-online-only], [data-tour="tour-trigger"]),
+.shell--offline :is(.topbar__center, [data-online-only], [data-tour="tour-trigger"]),
 .local-workspace [hidden] { display: none !important; }
 .local-workspace {
   display: grid;

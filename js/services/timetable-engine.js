@@ -3,7 +3,7 @@ import {
   areAdjacentTeachingPeriods, isBreakPeriod, isDoubleEligibleSubject, isMathematics, isMorningPeriod, morningEnd,
   checkLessonPeriod, periodsForGrade, periodsOverlap, roomBookingKey, timeToMinutes, validateBellSchedule, validateTeacherLoads,
 } from "./timetable-rules.js";
-import { stageForGrade, subjectAppliesToGrade, subjectsForGrade } from "./curriculum.js";
+import { CURRICULUM_STAGES, stageForGrade, subjectAppliesToGrade, subjectsForGrade } from "./curriculum.js";
 
 const DEFAULT_WEEKLY = {
   ENG: 5, KIS: 4, KSL: 4, SCI: 5, AGR: 4, PTS: 4,
@@ -63,11 +63,12 @@ export function defaultTimetablePlan(subjects, grade) {
 
 export function suggestedTimetablePlans(subjects, cohorts, referenceGrade) {
   const sharedGrade = referenceGrade || cohorts.find(({ grade }) => timetableStage(grade) === "junior")?.grade || cohorts[0]?.grade;
-  const sharedStage = timetableStage(sharedGrade);
+  const sharedStage = stageForGrade(sharedGrade);
+  const gradeByLevel = new Map(cohorts.map(({ grade }) => [stageForGrade(grade), grade]));
+  gradeByLevel.delete(sharedStage);
   return {
     plan: defaultTimetablePlan(subjects, sharedGrade),
-    cohortPlans: cohorts.filter(({ grade }) => timetableStage(grade) !== sharedStage)
-      .map(({ grade, stream = "" }) => ({ grade, stream, plan: defaultTimetablePlan(subjects, grade) })),
+    levelPlans: [...gradeByLevel].map(([stage, grade]) => ({ stage, plan: defaultTimetablePlan(subjects, grade) })),
   };
 }
 
@@ -90,28 +91,27 @@ function teacherCandidates(teachers, cohort, code) {
 const cohortKey = ({ grade, stream }) => JSON.stringify([grade, stream || ""]);
 const doubleBlocksFor = ({ count, double }, dayCount) => double ? Math.max(1, count - dayCount) : 0;
 
-export function loadTimetablePlans(subjects, cohorts, { plan: savedPlan, cohortPlans = [], slots = [] } = {}) {
+export function loadTimetablePlans(subjects, cohorts, {
+  plan: savedPlan, levelPlans: savedLevelPlans, cohortPlans = [], slots = [],
+} = {}) {
   const savedOverrides = new Map(cohortPlans.map((item) => [cohortKey(item), item.plan]));
   const scheduledGrades = new Set(slots.filter(({ isFree, isActivity }) => !isFree && !isActivity).map(({ grade }) => grade));
   const scheduled = cohorts.filter(({ grade }) => scheduledGrades.has(grade));
   const reference = scheduled.find((cohort) => !savedOverrides.has(cohortKey(cohort))) || scheduled[0];
   const suggestions = suggestedTimetablePlans(subjects, cohorts, savedPlan ? reference?.grade : undefined);
   const plan = mergeTimetablePlan(savedPlan, suggestions.plan);
-  const suggestionsByClass = new Map(suggestions.cohortPlans.map((item) => [cohortKey(item), item.plan]));
-  const scheduledStages = new Set(scheduled.map(({ grade }) => timetableStage(grade)));
-  const overrides = [];
-  for (const cohort of cohorts) {
-    const key = cohortKey(cohort);
-    const saved = savedOverrides.get(key);
-    const stage = timetableStage(cohort.grade);
-    const newStage = scheduledStages.size > 0 && !scheduledStages.has(stage) &&
-      subjects.some((subject) => subject.curriculumStages?.includes(stage));
-    const defaults = (!savedPlan || newStage) && suggestionsByClass.get(key);
-    if (saved || defaults) {
-      overrides.push({ ...cohort, plan: mergeTimetablePlan(saved, defaults || plan) });
-    }
-  }
-  return { plan, cohortPlans: overrides, suggestions };
+  const scheduledStages = new Set(scheduled.map(({ grade }) => stageForGrade(grade)));
+  const levelPlans = (savedLevelPlans ?? suggestions.levelPlans.filter(({ stage }) => !savedPlan || (
+    scheduledStages.size > 0 && !scheduledStages.has(stage) &&
+    subjects.some((subject) => subject.curriculumStages?.includes(stage))
+  ))).map(({ stage, plan: saved }) => ({ stage, plan: mergeTimetablePlan(saved, plan) }));
+  const planByLevel = new Map(levelPlans.map(({ stage, plan }) => [stage, plan]));
+  const overrides = cohorts.flatMap((cohort) => {
+    const saved = savedOverrides.get(cohortKey(cohort));
+    const parent = planByLevel.get(stageForGrade(cohort.grade)) || plan;
+    return saved ? [{ ...cohort, plan: mergeTimetablePlan(saved, parent) }] : [];
+  });
+  return { plan, levelPlans, cohortPlans: overrides, suggestions };
 }
 
 function createAttempt({ cohorts, teaching, days, bells, overlaps, demands, lockedSlots, fillStudy, useNamedRooms }) {
@@ -354,7 +354,7 @@ function createAttempt({ cohorts, teaching, days, bells, overlaps, demands, lock
 
 export function createTimetableDraft({
   cohorts, instructionalPeriods, periods = instructionalPeriods, days = DAYS,
-  subjects = [], teachers = [], plan, cohortPlans = [], lockedSlots = [], useNamedRooms = true, attempts = 48,
+  subjects = [], teachers = [], plan, levelPlans = [], cohortPlans = [], lockedSlots = [], useNamedRooms = true, attempts = 48,
   fillStudy = false,
 }) {
   if (!cohorts?.length) throw new Error("Add at least one class in Academics.");
@@ -403,10 +403,10 @@ export function createTimetableDraft({
     }
   }
   let lessonPlan = plan;
+  const explicitLevels = new Set(levelPlans.map(({ stage }) => stage));
   if (!lessonPlan) {
     const suggested = suggestedTimetablePlans(subjects, cohorts);
-    const configured = new Set(cohortPlans.map(cohortKey));
-    cohortPlans = [...cohortPlans, ...suggested.cohortPlans.filter((item) => !configured.has(cohortKey(item)))];
+    levelPlans = [...levelPlans, ...suggested.levelPlans.filter(({ stage }) => !explicitLevels.has(stage))];
     lessonPlan = suggested.plan;
   }
   const byCode = new Map(subjects.map((subject) => [subject.code, subject]));
@@ -431,6 +431,12 @@ export function createTimetableDraft({
   const rules = normalizePlan(lessonPlan);
   const allowedCohorts = new Set(cohorts.map(cohortKey));
   if (allowedCohorts.size !== cohorts.length) throw new Error("Each class or stream must appear once.");
+  const levels = levelPlans.map(({ stage, plan: entries }) => {
+    if (!Object.hasOwn(CURRICULUM_STAGES, stage)) throw new Error("Choose a curriculum level.");
+    return { stage, plan: normalizePlan(entries) };
+  });
+  const rulesByLevel = new Map(levels.map(({ stage, plan }) => [stage, plan]));
+  if (rulesByLevel.size !== levels.length) throw new Error("Enter one weekly plan per curriculum level.");
   const applies = (item, grade) => !byCode.has(item.code) || subjectAppliesToGrade(byCode.get(item.code), grade);
   const overrides = cohortPlans.filter((item) => allowedCohorts.has(cohortKey(item)))
     .map(({ grade, stream = "", plan: entries }) => ({
@@ -465,12 +471,14 @@ export function createTimetableDraft({
   const roomPressure = new Map();
   for (const cohort of cohorts) {
     const key = cohortKey(cohort);
+    const stage = stageForGrade(cohort.grade);
+    const classPlan = rulesByCohort.get(key) || rulesByLevel.get(stage) || rules;
     const { capacity, canDouble } = bells.get(cohort.grade);
     const reservations = lockedSlots.filter((slot) => cohortKey(slot) === key);
     const reserved = reservations.length;
     const available = Math.max(0, capacity - reserved);
     const savedPpi = reservations.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length;
-    const effectiveRules = (rulesByCohort.get(key) || rules).filter((item) => applies(item, cohort.grade))
+    const effectiveRules = classPlan.filter((item) => applies(item, cohort.grade))
       .map((item) => item.code === "PPI" && savedPpi
         ? { ...item, count: Math.max(0, item.count - savedPpi) } : item);
     const expected = effectiveRules.reduce((sum, item) => sum + item.count, 0);
@@ -480,7 +488,7 @@ export function createTimetableDraft({
     }
     for (const item of effectiveRules.filter(({ count }) => count)) {
       const name = byCode.get(item.code).name || item.code;
-      if (item.double && !canDouble && (plan || rulesByCohort.has(key) || item.count > days.length)) {
+      if (item.double && !canDouble && (plan || explicitLevels.has(stage) || rulesByCohort.has(key) || item.count > days.length)) {
         throw new Error(`${name} needs two consecutive teaching periods with no gap or break in ${cohort.grade}.`);
       }
       const candidates = teacherCandidates(teachers, cohort, item.code);
@@ -530,7 +538,8 @@ export function createTimetableDraft({
   });
   const keptFreePeriods = lockedSlots.filter((slot) => slot.isFree).length;
   return {
-    slots: best.slots, issues, target, plan: rules, cohortPlans: overrides, staffed: best.staffed, scheduled: best.filled,
+    slots: best.slots, issues, target, plan: rules, levelPlans: levels, cohortPlans: overrides,
+    staffed: best.staffed, scheduled: best.filled,
     doubles: best.doubles, keptFreePeriods, keptActivities: lockedSlots.length - keptFreePeriods,
   };
 }

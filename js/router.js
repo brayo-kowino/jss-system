@@ -137,12 +137,42 @@ function currentRouteState(profile) {
   return { path: raw, params: parsed.params, rawHash: parsed.raw };
 }
 
+let navigationRequest = 0;
+const reconnectMessage = "Reconnect to open this page.";
+
+function checkOfflineNavigation(targetHash, main) {
+  if (!main || !offlineMode()) return null;
+  const profile = getCurrentProfile();
+  if (!profile) return null;
+  const { path } = parseDeepLink(targetHash);
+  const route = routes[path];
+  if (path === "/dashboard" || !(route?.allRoles || route?.roles?.includes(profile.role))) return null;
+  return getOfflinePages(profile).then(pages => !offlineMode() || pages.has(path));
+}
+
 export function navigate(path) {
+  const request = ++navigationRequest;
+  const targetHash = path.startsWith("#") ? path : `#${path}`;
+  const main = document.querySelector("#app .shell main");
+  const availability = checkOfflineNavigation(targetHash, main);
+  if (!availability) return openRoute(targetHash);
+
+  const currentHash = location.hash;
+  return availability.then(available => {
+    if (request !== navigationRequest || !main.isConnected || location.hash !== currentHash) return;
+    if (!available) {
+      toast(reconnectMessage);
+      return;
+    }
+    openRoute(targetHash);
+  });
+}
+
+function openRoute(targetHash) {
   if (isFormDirty() && !confirmNavigationIfDirty()) {
     return;
   }
   clearDirtyTrackers();
-  const targetHash = path.startsWith("#") ? path : `#${path}`;
   if (location.hash === targetHash) {
     renderRoute().catch((err) => showFatalError(err, { where: "router.navigate" }));
   } else {
@@ -221,6 +251,10 @@ function withTimeout(promise, ms) {
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function getOfflinePages(profile) {
+  return withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set());
 }
 
 export async function renderRoute() {
@@ -394,13 +428,12 @@ export async function renderRoute() {
     // A superseded render must bail out before renderShell replaces #app.
     if (isStale()) return;
     const offline = offlineMode();
-    const pages = offline ? await withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set()) : null;
+    const pages = offline ? await getOfflinePages(profile) : null;
     if (isStale()) return;
     const workspaceLoading = app.querySelector(".workspace-loading:not([aria-hidden])");
     let main;
     try {
-      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}), pages,
-        () => offlinePages(profile, getCurrentSchool(), routes));
+      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
     } catch (err) {
       showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
       return;
@@ -469,10 +502,25 @@ let isRevertingHash = false;
 
 export function startRouter() {
   lastSafeHash = typeof location !== "undefined" ? location.hash : "";
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", async () => {
     if (isRevertingHash) {
       isRevertingHash = false;
       return;
+    }
+    const targetHash = location.hash;
+    if (targetHash === lastSafeHash) return;
+    const main = document.querySelector("#app .shell main");
+    const availability = checkOfflineNavigation(targetHash, main);
+    if (availability) {
+      const available = await availability;
+      if (!main.isConnected || location.hash !== targetHash) return;
+      if (!available) {
+        const currentUrl = new URL(location.href);
+        currentUrl.hash = lastSafeHash;
+        history.replaceState(history.state, "", currentUrl);
+        toast(reconnectMessage);
+        return;
+      }
     }
     if (isFormDirty()) {
       if (!confirmNavigationIfDirty()) {

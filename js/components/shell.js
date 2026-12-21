@@ -224,12 +224,13 @@ function teardownNotifListeners() {
 }
 
 let shellOwner = null;
-let stopModeWatch;
+let stopShellEvents;
 let stopApprovalWatch;
 let banner;
 export function stopShellListeners() {
   shellOwner = null;
-  stopModeWatch?.();
+  stopShellEvents?.();
+  stopShellEvents = null;
   banner = null;
   invalidateSchoolSettingsCache();
   window.dispatchEvent(new Event("shell-closed"));
@@ -388,7 +389,7 @@ export async function refreshSchoolChrome() {
   return settings;
 }
 
-export function renderShell(app, profile, activePath, initialContent, pages = null, loadOfflinePages) {
+export function renderShell(app, profile, activePath, initialContent) {
   const offline = offlineMode();
   const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration, offline]);
   const reuse = shellOwner === owner;
@@ -495,7 +496,6 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
           "aria-current": isActive ? "page" : null,
           "aria-label": link.text,
           "data-tour": `nav-${link.path.slice(1)}`,
-          "data-route": link.path,
           title: link.text,
           onClick: (event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -818,42 +818,17 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   ]);
   shell.append(content);
 
-  // Keep an open marks or attendance form intact across network changes.
-  // Its sidebar must still switch modes even when the router skips remounting.
-  stopModeWatch?.();
-  const syncNavigation = () => {
+  // Update the topbar in place so network changes leave the mounted view and its inputs intact.
+  stopShellEvents?.();
+  const syncShellMode = () => {
     const local = offlineMode();
     shell.classList.toggle("shell--offline", local);
-    for (const group of sidebar.querySelectorAll(".nav-group")) {
-      let visible = false;
-      for (const link of group.querySelectorAll("[data-route]")) {
-        const path = link.dataset.route;
-        const supported = pages ? pages.has(path) : ["/dashboard", "/attendance", "/marks", "/timetable", "/students"].includes(path);
-        link.hidden = local && !supported;
-        if (!link.hidden) visible = true;
-      }
-      group.hidden = !visible;
-    }
     if (!local && offline) enablePalette();
   };
-  const switchOffline = async () => {
-    syncNavigation();
-    if (!loadOfflinePages) return;
-    const saved = await loadOfflinePages().catch(() => new Set());
-    if (shell.isConnected && offlineMode()) {
-      pages = saved;
-      syncNavigation();
-    }
-  };
-  syncNavigation();
-  window.addEventListener("workspace-change", syncNavigation);
-  window.addEventListener("offline", switchOffline);
-  stopModeWatch = () => {
-    shellEvents.abort();
-    window.removeEventListener("workspace-change", syncNavigation);
-    window.removeEventListener("offline", switchOffline);
-    window.removeEventListener("workspace-verified", resumeEditorShell);
-  };
+  syncShellMode();
+  window.addEventListener("workspace-change", syncShellMode, { signal: shellEvents.signal });
+  window.addEventListener("offline", syncShellMode, { signal: shellEvents.signal });
+  stopShellEvents = () => shellEvents.abort();
   app.replaceChildren(shell);
   sidebar.scrollTop = savedScrollTop;
 
@@ -889,7 +864,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   }
   if (!offline && !reuse) listenForApprovals();
   if (offline && ["/marks", "/attendance"].includes(activePath)) {
-    window.addEventListener("workspace-verified", resumeEditorShell, { once: true });
+    window.addEventListener("workspace-verified", resumeEditorShell, { once: true, signal: shellEvents.signal });
   }
 
   // -------------------------------------------------------------------------

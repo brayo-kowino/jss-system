@@ -225,7 +225,9 @@ export async function batchUpdatePeriods(userId, updatedPeriods) {
 }
 
 export function starterLessonMinutes(stage) {
-  return stage === "lowerPrimary" ? 30 : 40;
+  if (stage === "lowerPrimary") return 30;
+  if (stage === "upperPrimary") return 35;
+  return 40;
 }
 
 export function starterBellSchedule(stage) {
@@ -568,7 +570,7 @@ export async function publishTimetableDraft(userId, draft, base) {
       await batch.commit();
     }
     await commitTimetableChange(schoolId, base.revision, () => ({
-      generation, plan: draft.plan, cohortPlans: draft.cohortPlans || [],
+      generation, plan: draft.plan, levelPlans: draft.levelPlans ?? base.levelPlans ?? [], cohortPlans: draft.cohortPlans || [],
     }));
   } catch (error) {
     // A transport error can follow a successful commit. Check the pointer
@@ -593,10 +595,10 @@ export async function generateCollisionFreeTimetable(userId, { classes, subjects
   const base = await loadTimetableDraftInputs();
   const cohorts = classes.flatMap(({ grade, streams }) =>
     (streams?.length ? streams : [""]).map((stream) => ({ grade, stream })));
-  const { plan, cohortPlans } = loadTimetablePlans(subjects, cohorts, base);
+  const { plan, levelPlans, cohortPlans } = loadTimetablePlans(subjects, cohorts, base);
   const draft = createTimetableDraft({
     cohorts, instructionalPeriods: periods, periods, days, subjects, teachers, useNamedRooms: base.useNamedRooms === true,
-    plan: base.plan ? plan : undefined, cohortPlans,
+    plan: base.plan ? plan : undefined, levelPlans: base.plan ? levelPlans : base.levelPlans, cohortPlans,
     lockedSlots: base.slots.filter((slot) => slot.isFree || slot.isActivity),
   });
   return publishTimetableDraft(userId, draft, base);

@@ -1796,10 +1796,11 @@ async function openAutoGenerateModal(profile, onComplete) {
   const gradeSubjects = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) => [
     grade, new Set(subjectsForGrade(subjects, grade).map(({ code }) => code)),
   ]));
-  const planSubjects = subjects.filter(({ code }) => [...gradeSubjects.values()].some((codes) => codes.has(code)));
+  const eligibleSubjects = new Set([...gradeSubjects.values()].flatMap((codes) => [...codes]));
+  const planSubjects = subjects;
   let bell = periods;
   let teaching = bell.filter((period) => !isBreakPeriod(period));
-  if (!cohorts.length || !planSubjects.length || !teaching.length) {
+  if (!cohorts.length || !eligibleSubjects.size || !teaching.length) {
     return toast("Add classes, subjects, and teaching periods before generating a timetable.", "error");
   }
 
@@ -1821,8 +1822,10 @@ async function openAutoGenerateModal(profile, onComplete) {
   const bellsByGrade = new Map([...gradeSubjects.keys()].map((grade) => {
     const gradeBell = periodsForGrade(bell, grade);
     const teaching = gradeBell.filter((period) => !isBreakPeriod(period));
+    const stage = gradeBell[0]?.curriculumStage || "";
     return [grade, {
-      label: bellLabel(gradeBell[0]?.curriculumStage || ""),
+      stage,
+      label: bellLabel(stage),
       capacity: weeklyTeachingCapacity(gradeBell, DAYS),
       ids: new Set(teaching.map(({ id }) => id)),
       canDouble: DAYS.some((day) => gradeBell.filter((p) => !p.weekday || p.weekday === day)
@@ -1834,6 +1837,13 @@ async function openAutoGenerateModal(profile, onComplete) {
     body.replaceChildren(el("p", { role: "alert" }, `Add teaching periods for ${missingBell[0]} in Period Configuration.`));
     return;
   }
+  const bellLabelsByLevel = new Map();
+  for (const [grade, { stage }] of bellsByGrade) {
+    const level = stageForGrade(grade);
+    const label = bellLabel(level);
+    bellLabelsByLevel.set(level, stage ? label : `${label} (uses shared bell schedule)`);
+  }
+  const schoolBellHint = ["Bell schedules from Period Configuration", ...bellLabelsByLevel.values()].join(" · ");
   const canDouble = [...bellsByGrade.values()].some((entry) => entry.canDouble);
   const eligibleReservations = base.slots.filter((slot) => (slot.isFree || slot.isActivity) && DAYS.includes(slot.day) &&
     cohorts.some(({ grade, stream }) => slot.grade === grade && (slot.stream || "") === stream));
@@ -1857,15 +1867,35 @@ async function openAutoGenerateModal(profile, onComplete) {
       ppi: slots.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length };
   });
   const preserve = el("input", { type: "checkbox", checked: activities.length ? "true" : undefined });
-  const overrides = new Map();
-  const { plan: initialPlan, cohortPlans, suggestions: suggested } = loadTimetablePlans(planSubjects, cohorts, base);
-  let scope = suggested.cohortPlans.length ? "0" : "";
-  const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, cohorts[Number(scope)].grade) : suggested.plan;
+  const { plan: schoolPlan, levelPlans, cohortPlans, suggestions } = loadTimetablePlans(planSubjects, cohorts, base);
+  const levels = Object.keys(CURRICULUM_STAGES)
+    .filter((stage) => stage !== "custom" || bellLabelsByLevel.has(stage) || levelPlans.some((item) => item.stage === stage));
+  const stages = cohorts.map(({ grade }) => stageForGrade(grade));
+  const scopes = new Map([["", { label: "All levels", eligible: eligibleSubjects, canDouble }]]);
+  for (const stage of levels) {
+    const members = cohorts.filter((_, index) => stages[index] === stage);
+    const grade = members[0]?.grade;
+    scopes.set(stage, {
+      label: bellLabel(stage), parent: "", grade,
+      eligible: new Set(members.flatMap(({ grade }) => [...gradeSubjects.get(grade)])),
+      canDouble: bellsByGrade.get(grade)?.canDouble,
+    });
+  }
+  for (const [index, { grade, label }] of cohorts.entries()) {
+    scopes.set(String(index), {
+      label, parent: stages[index], grade, eligible: gradeSubjects.get(grade), canDouble: bellsByGrade.get(grade).canDouble,
+    });
+  }
+  const plans = new Map([["", schoolPlan], ...levelPlans.map(({ stage, plan }) => [stage, plan])]);
+  for (const { grade, stream, plan } of cohortPlans) {
+    const index = cohorts.findIndex((item) => item.grade === grade && item.stream === (stream || ""));
+    if (index !== -1) plans.set(String(index), plan);
+  }
+  let scope = "";
+  const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, scopes.get(scope).grade) : suggestions.plan;
   const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
-  let schoolPlan = initialPlan;
-  for (const [index, { grade, stream }] of cohorts.entries()) {
-    const cohortPlan = cohortPlans.find((item) => item.grade === grade && (item.stream || "") === stream);
-    if (cohortPlan) overrides.set(String(index), cohortPlan.plan);
+  function planForScope(key) {
+    return plans.get(key) || planForScope(scopes.get(key).parent);
   }
   const allocationTotal = el("strong");
   const allocationHint = el("small");
@@ -1875,7 +1905,7 @@ async function openAutoGenerateModal(profile, onComplete) {
   const error = el("p", { class: "tt-plan-error", role: "alert" });
   const rows = planSubjects.map((subject, index) => {
     const initial = schoolPlan[index];
-    const allowed = isDoubleEligibleSubject(subject.code, subject.name) && canDouble;
+    const allowed = isDoubleEligibleSubject(subject.code, subject.name);
     const count = el("input", {
       type: "number", min: "0", max: String(DAYS.length * (allowed ? 2 : 1)), step: "1",
       required: "true", value: initial.count, "aria-label": `Weekly periods for ${subject.name}`,
@@ -1891,66 +1921,74 @@ async function openAutoGenerateModal(profile, onComplete) {
     });
     return { subject, count, pair, room, allowed };
   });
-  const readPlan = () => rows.map(({ subject, count, pair, room }) =>
-    ({ code: subject.code, count: Number(count.value), double: pair.checked && !pair.disabled, room: room.value.trim() }));
-  const differsFromSchoolPlan = (plan) => JSON.stringify(planFor(plan, Number(scope))) !==
-    JSON.stringify(planFor(schoolPlan, Number(scope)));
+  function readPlan() {
+    const current = planForScope(scope);
+    return rows.map(({ subject, count, pair, room }, index) => count.disabled ? current[index] : ({
+      code: subject.code, count: Number(count.value), double: pair.checked && Number(count.value) >= 2,
+      room: useNamedRooms ? room.value.trim() : current[index].room,
+    }));
+  }
+  function matchesPlan(plan, other) {
+    return plan.every((item, index) => !scopes.get(scope).eligible.has(item.code) || (
+      item.count === other[index].count && item.double === (other[index].double === true) &&
+      (item.room || "") === (other[index].room || "")
+    ));
+  }
   function writePlan(plan) {
-    const eligible = scope ? gradeSubjects.get(cohorts[Number(scope)].grade) : null;
+    const { eligible } = scopes.get(scope);
     rows.forEach(({ subject, row, count, pair, room, allowed }, index) => {
-      const hidden = !!eligible && !eligible.has(subject.code);
+      const hidden = !eligible.has(subject.code);
       row.hidden = hidden;
       count.disabled = hidden;
       room.disabled = hidden;
       count.value = hidden ? "0" : String(plan[index].count);
-      pair.checked = !hidden && allowed && plan[index].double;
+      pair.checked = !hidden && allowed && plan[index].double === true;
       room.value = namedTimetableRoom(plan[index].room);
     });
     updateAllocationStatus();
   }
   function rememberPlan() {
     const plan = readPlan();
-    if (!scope) schoolPlan = plan;
-    else if (differsFromSchoolPlan(plan)) overrides.set(scope, plan);
-    else overrides.delete(scope);
+    if (matchesPlan(plan, planForScope(scope))) return;
+    const { parent } = scopes.get(scope);
+    if (scope && matchesPlan(plan, planForScope(parent))) plans.delete(scope);
+    else plans.set(scope, plan);
   }
-  const useSchoolPlan = el("button", {
+  const resetPlan = el("button", {
     type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
-      overrides.delete(scope);
-      writePlan(schoolPlan);
+      plans.delete(scope);
+      writePlan(planForScope(scope));
     },
-  }, "Reset to school-wide plan");
+  });
   const scopeSelect = el("select", {
     id: "tt-plan-scope", "aria-describedby": `${scopeHint.id} ${bellHint.id}`,
     onChange: (event) => selectScope(event.currentTarget.value),
   }, [
-    el("option", { value: "" }, "Shared weekly plan"),
-    ...Object.keys(CURRICULUM_STAGES).map(stage => {
-      const options = cohorts.flatMap(({ grade, label }, index) =>
-        stageForGrade(grade) === stage ? [el("option", { value: index }, label)] : []);
-      return options.length ? el("optgroup", { label: bellLabel(stage) }, options) : null;
+    el("option", { value: "" }, "All levels"),
+    ...levels.map(stage => el("option", { value: stage }, bellLabel(stage))),
+    ...levels.map(stage => {
+      const options = cohorts.flatMap(({ label }, index) =>
+        stages[index] === stage ? [el("option", { value: index }, label)] : []);
+      return options.length ? el("optgroup", { label: `Class exceptions · ${bellLabel(stage)}` }, options) : null;
     }),
   ]);
   function selectScope(value) {
     rememberPlan();
     scope = value;
     scopeSelect.value = value;
-    writePlan(overrides.get(scope) || schoolPlan);
+    writePlan(planForScope(scope));
   }
-  let problemIndex = -1;
-  const reviewClass = el("button", { type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
-    selectScope(String(problemIndex));
+  let reviewScope;
+  const reviewPlan = el("button", { type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
+    selectScope(reviewScope);
     scopeSelect.focus();
   } });
   const suggestButton = el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
     const suggestedRows = defaultPlan();
     const edited = readPlan();
     if (!scope) {
-      for (const [index, cohort] of cohorts.entries()) {
-        const gradeDefaults = suggested.cohortPlans.find((item) => item.grade === cohort.grade);
-        if (gradeDefaults && !overrides.has(String(index))) {
-          overrides.set(String(index), gradeDefaults.plan.map((item, i) => ({ ...item, room: edited[i].room })));
-        }
+      for (const { stage, plan } of suggestions.levelPlans) {
+        if (!plans.has(stage)) plans.set(stage, plan.map((item, i) => ({ ...item, room: edited[i].room })));
       }
     }
     writePlan(edited.map((item, i) => ({ ...suggestedRows[i], room: item.room })));
@@ -1963,75 +2001,83 @@ async function openAutoGenerateModal(profile, onComplete) {
   }
   function updateAllocationStatus() {
     error.textContent = "";
-    const scopeCanDouble = scope ? bellsByGrade.get(cohorts[Number(scope)].grade).canDouble : canDouble;
+    const { label, parent, grade, eligible, canDouble: scopeCanDouble } = scopes.get(scope);
+    const isLevel = scope && parent === "";
+    const hasSubjects = eligible.size > 0;
     for (const { allowed, pair, count } of rows) {
-      pair.disabled = count.disabled || !allowed || !scopeCanDouble || Number(count.value) < 2;
+      pair.disabled = count.disabled || !allowed || (!scopeCanDouble && !pair.checked) || Number(count.value) < 2;
       count.max = String(DAYS.length * (!pair.disabled && pair.checked ? 2 : 1));
     }
     const plan = readPlan();
-    const totals = reservations.map((reservation, i) => {
-      const classPlan = scope === String(i) ? plan : overrides.get(String(i)) || (scope ? schoolPlan : plan);
-      return weeklyAvailability(planFor(classPlan, i), reservation);
+    const planScopes = stages.map((stage, index) => {
+      const key = String(index);
+      if (key === scope || plans.has(key)) return key;
+      return stage === scope || plans.has(stage) ? stage : "";
     });
-    problemIndex = scope && totals[Number(scope)].remaining < 0 ? Number(scope) : totals.findIndex((t) => t.remaining < 0);
-    const blocked = problemIndex !== -1;
-    const current = scope ? totals[Number(scope)] : totals.filter((_, i) => !overrides.has(String(i)))
-      .sort((a, b) => a.remaining - b.remaining)[0];
-    const summary = blocked ? totals[problemIndex] : current;
-    const hasOverride = !!scope && differsFromSchoolPlan(plan);
-    useSchoolPlan.hidden = !hasOverride;
-    scopeHint.textContent = scope
-      ? `Changes here apply only to ${cohorts[Number(scope)].label}.`
-      : "Classes using the shared plan pick up counts for their own learning areas.";
-    if (scope) {
-      const { label, capacity } = bellsByGrade.get(cohorts[Number(scope)].grade);
-      bellHint.textContent = `${label} · ${capacity} teaching periods per week`;
+    const totals = reservations.map((reservation, i) => {
+      const key = planScopes[i];
+      const classPlan = key === scope ? plan : planForScope(key);
+      return { ...weeklyAvailability(planFor(classPlan, i), reservation), index: i };
+    });
+    const scopedTotals = totals.filter(({ index }) => planScopes[index] === scope);
+    const problem = scopedTotals.find(({ remaining }) => remaining < 0) || totals.find(({ remaining }) => remaining < 0);
+    const current = scopedTotals.sort((a, b) => a.remaining - b.remaining)[0];
+    const hasOverride = !!scope && (plans.has(scope) || !matchesPlan(plan, planForScope(parent)));
+    resetPlan.hidden = !hasSubjects || !hasOverride;
+    resetPlan.textContent = !scope || isLevel ? "Use school-wide defaults" : `Use ${bellLabel(parent)} plan`;
+    if (!scope) {
+      scopeHint.textContent = "Edit school-wide defaults. Level plans and class exceptions keep their own counts.";
+      bellHint.textContent = schoolBellHint;
+    } else if (grade) {
+      const { label: bellName, capacity } = bellsByGrade.get(grade);
+      scopeHint.textContent = isLevel
+        ? `Sets weekly counts for ${label} classes that follow the level plan.`
+        : hasOverride ? `${label} has its own weekly counts.` : `${label} follows the ${bellLabel(parent)} plan.`;
+      bellHint.textContent = `${bellName} · ${capacity} teaching periods per week`;
     } else {
-      bellHint.textContent = "Each class uses its level’s bell schedule, or the shared bell schedule when its level has none.";
+      scopeHint.textContent = `No classes are set up for ${label}.`;
+      bellHint.textContent = "";
     }
-    suggestButton.textContent = scope ? `Use ${cohorts[Number(scope)].grade} suggestions` :
-      suggested.cohortPlans.length ? "Use grade suggestions" : "Use suggested counts";
-    allocationTotal.textContent = blocked
-      ? `${cohorts[problemIndex].label} has ${summary.requested} lessons planned for ${summary.available} available periods.`
-      : summary ? `${summary.requested} of ${summary.available} weekly periods planned` : "Each class has its own weekly plan.";
-    if (blocked) {
-      const excess = -summary.remaining;
+    if (isLevel && grade) {
+      const exceptions = stages.filter((stage, index) => stage === scope && plans.has(String(index))).length;
+      if (exceptions) scopeHint.textContent += ` ${exceptions} ${exceptions === 1 ? "class has" : "classes have"} custom counts.`;
+    }
+    if (grade && !hasSubjects) scopeHint.textContent = `No subjects are set up for ${label}.`;
+    suggestButton.hidden = !hasSubjects;
+    planHelp.hidden = !hasSubjects;
+    planTable.hidden = !hasSubjects;
+    suggestButton.textContent = scope ? `Use ${isLevel ? label : grade} suggestions` : "Use suggested counts";
+    reviewScope = problem && (planScopes[problem.index] || stages[problem.index]);
+    if (problem) {
+      const { index, requested, available, remaining } = problem;
+      allocationTotal.textContent = `${cohorts[index].label} has ${requested} lessons planned for ${available} available periods.`;
+      const excess = -remaining;
       let guidance = `${excess} ${excess === 1 ? "lesson won’t" : "lessons won’t"} fit this week.`;
-      if (scope === String(problemIndex)) {
-        const fits = weeklyAvailability(defaultPlan(), reservations[problemIndex]).remaining >= 0;
+      if (scope === reviewScope) {
+        const fits = weeklyAvailability(planFor(defaultPlan(), index), reservations[index]).remaining >= 0;
         guidance += fits
-          ? ` Check the counts against your school’s plan or review the suggestions for ${cohorts[problemIndex].grade}.`
+          ? " Adjust the counts or use the suggested counts."
           : " Check the subject counts against your school’s weekly plan.";
       }
       allocationHint.textContent = guidance;
+      reviewPlan.textContent = `Review ${scopes.get(reviewScope).label}`;
     } else {
-      allocationHint.textContent = summary?.remaining > 0 ? `${summary.remaining} ${summary.remaining === 1 ? "period remains" : "periods remain"} open.` : "";
+      allocationTotal.textContent = current
+        ? `${scope === String(current.index) ? "" : `${cohorts[current.index].label} · `}${current.requested} of ${current.available} weekly periods planned`
+        : hasSubjects ? "Classes here use level plans or class exceptions." : "";
+      allocationHint.textContent = current?.remaining > 0 ? `${current.remaining} ${current.remaining === 1 ? "period remains" : "periods remain"} open.` : "";
     }
-    reviewClass.hidden = !blocked || scope === String(problemIndex);
-    if (blocked) reviewClass.textContent = `Review ${cohorts[problemIndex].label}`;
-    allocationStatus.toggleAttribute("data-over-capacity", blocked);
-    previewButton.disabled = blocked;
+    reviewPlan.hidden = !problem || scope === reviewScope;
+    allocationStatus.toggleAttribute("data-over-capacity", !!problem);
+    previewButton.disabled = !!problem;
   }
 
-  const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable", icon("arrow_forward", "text-sm")]);
-  const form = el("form", { class: "tt-plan-form", onInput: updateAllocationStatus }, [
-    el("div", { class: "tt-plan-controls" }, [
-      el("div", { class: "tt-plan-scope" }, [
-        el("label", { for: scopeSelect.id }, "Weekly plan for"),
-        scopeSelect,
-        scopeHint,
-        bellHint,
-      ]),
-      el("div", { class: "tt-plan-tools" }, [
-        useSchoolPlan,
-        suggestButton,
-      ]),
-    ]),
-    el("p", { class: "tt-plan-help" }, [
-      icon("info", "text-sm"),
-      el("span", {}, "Enter 0 to leave out a learning area. A double lesson uses two consecutive periods. Counts above five need enough double lessons to fit the week."),
-    ]),
-    el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
+  const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable for all classes", icon("arrow_forward", "text-sm")]);
+  const planHelp = el("p", { class: "tt-plan-help" }, [
+    icon("info", "text-sm"),
+    el("span", {}, "Enter 0 to leave out a learning area. A double lesson uses two consecutive periods. Counts above five need enough double lessons to fit the week."),
+  ]);
+  const planTable = el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
       el("table", { class: `tt-plan-table${useNamedRooms ? " tt-plan-table--rooms" : ""}` }, [
         el("thead", {}, el("tr", {}, ["Subject", "Periods per week", "Double lesson", ...(useNamedRooms ? ["Room"] : [])].map((name) =>
           el("th", { scope: "col" }, name)))),
@@ -2047,18 +2093,30 @@ async function openAutoGenerateModal(profile, onComplete) {
           ]);
           return item.row;
         })),
-      ])),
+      ]));
+  const form = el("form", { class: "tt-plan-form", onInput: updateAllocationStatus }, [
+    el("div", { class: "tt-plan-controls" }, [
+      el("div", { class: "tt-plan-scope" }, [
+        el("label", { for: scopeSelect.id }, "Weekly subject counts for"),
+        scopeSelect,
+        scopeHint,
+        bellHint,
+      ]),
+      el("div", { class: "tt-plan-tools" }, [resetPlan, suggestButton]),
+    ]),
+    planHelp,
+    planTable,
     activities.length ? el("label", { class: "tt-plan-preserve" }, [preserve, `Keep ${activities.length} saved activity periods`]) : null,
     freeSlots.length ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `The draft keeps ${freeSlots.length} marked free ${freeSlots.length === 1 ? "period" : "periods"}.`) : null,
     unmatchedReservations ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `${unmatchedReservations} saved activity or free periods have no matching time in the current bell schedules. Review them before publishing.`) : null,
     error,
-    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewClass, previewButton]),
+    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewPlan, previewButton]),
   ]);
   body.replaceChildren(form);
   scopeSelect.value = scope;
-  writePlan(overrides.get(scope) || schoolPlan);
+  writePlan(planForScope(scope));
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     updateAllocationStatus();
@@ -2068,9 +2126,12 @@ async function openAutoGenerateModal(profile, onComplete) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     try {
       rememberPlan();
-      const cohortPlans = [...overrides].map(([index, plan]) => ({ ...cohorts[Number(index)], plan }));
+      const levelPlans = levels.flatMap((stage) => plans.has(stage) ? [{ stage, plan: plans.get(stage) }] : []);
+      const cohortPlans = cohorts.flatMap((cohort, index) =>
+        plans.has(String(index)) ? [{ ...cohort, plan: plans.get(String(index)) }] : []);
       const draft = createTimetableDraft({
-        cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers, plan: schoolPlan, cohortPlans,
+        cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers,
+        plan: plans.get(""), levelPlans, cohortPlans,
         lockedSlots: preserve.checked ? savedReservations : freeSlots, useNamedRooms,
       });
       const conflicts = detectTimetableConflicts(draft.slots, { periods: bell, useNamedRooms });

@@ -36,6 +36,11 @@ vi.mock("../../js/services/platform-announcement.service.js", async (importOrigi
 vi.mock("../../views/marks.js", () => ({ render: () => document.createElement("input"), init: vi.fn() }));
 import { startRouter, renderRoute } from "../../js/router.js";
 import { stopIdleTimeoutWatcher, stopShellListeners } from "../../js/components/shell.js";
+import { clearDirtyTrackers, isFormDirty, setDirty } from "../../js/services/unsaved-changes.service.js";
+
+const sidebarLinks = () => [...document.querySelectorAll(".sidebar .nav-link")]
+  .filter(link => !link.hidden && !link.closest(".nav-group").hidden)
+  .map(link => link.getAttribute("href"));
 
 beforeEach(async () => {
   document.body.innerHTML = '<div id="app"></div>';
@@ -47,20 +52,21 @@ beforeEach(async () => {
 afterEach(async () => {
   stopShellListeners();
   stopIdleTimeoutWatcher();
+  clearDirtyTrackers();
   await forgetWorkspace();
   resumeWorkspace();
   vi.clearAllMocks();
   document.body.replaceChildren();
 });
 
-it("uses the regular dashboard and keeps offline navigation and the read-only roster on cold launch", async () => {
+it("keeps the normal sidebar on cold offline launch and checks availability when opening a page", async () => {
   history.replaceState(null, "", "/app/#/dashboard");
   await renderRoute();
   expect(fixture.error).not.toHaveBeenCalled();
   expect(document.querySelector(".shell--offline main")?.textContent).toContain("School dashboard");
   expect(document.querySelector(".shell--offline main [data-offline-page]")).toBeNull();
-  const visible = [...document.querySelectorAll(".nav-link")].filter(link => !link.hidden).map(link => link.dataset.route);
-  expect(visible).toEqual(["/dashboard", "/attendance", "/students"]);
+  const links = sidebarLinks();
+  expect(links).toEqual(expect.arrayContaining(["#/dashboard", "#/attendance", "#/timetable", "#/students", "#/fees", "#/settings"]));
   const currentLink = document.querySelector('nav a[aria-current="page"]');
   expect(currentLink.getAttribute("href")).toBe("#/dashboard");
   const groupToggle = currentLink.closest(".nav-group").querySelector("button");
@@ -77,6 +83,15 @@ it("uses the regular dashboard and keeps offline navigation and the read-only ro
   appearance.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(profileButton.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(profileButton);
+
+  history.replaceState(null, "", "/app/#/fees");
+  await renderRoute();
+  expect(fixture.error).toHaveBeenCalledWith(expect.any(HTMLElement), expect.objectContaining({
+    code: "unavailable", message: "Reconnect to load this page.",
+  }), expect.objectContaining({ offline: true }));
+  expect(sidebarLinks()).toEqual(links);
+  fixture.error.mockClear();
+
   history.replaceState(null, "", "/app/#/students");
   await renderRoute();
   expect(document.querySelector(".local-roster")?.textContent).toContain("Rowan");
@@ -84,23 +99,27 @@ it("uses the regular dashboard and keeps offline navigation and the read-only ro
   expect(fixture.error).not.toHaveBeenCalled();
   resumeWorkspace();
   expect(document.querySelector(".shell--offline")).toBeNull();
-  expect(document.querySelector('[data-route="/fees"]').hidden).toBe(false);
+  expect(sidebarLinks()).toEqual(links);
 });
 
-it("preserves the dashboard and lets the session open a cached editor after the connection drops", async () => {
+it("opens cached pages and keeps unsaved edits when clicking an unavailable page offline", async () => {
   for (const key of ["subjects:S", "assessments:S"]) await saveSnapshot(key, [], () => true);
   resumeWorkspace();
   history.replaceState(null, "", "/app/#/dashboard");
   await renderRoute();
   expect(fixture.error).not.toHaveBeenCalled();
   const dashboard = document.querySelector("main").firstElementChild;
+  const sidebar = document.querySelector(".sidebar");
+  const links = sidebarLinks();
   startRouter();
   pauseWorkspace();
   window.dispatchEvent(new Event("offline"));
-  await vi.waitFor(() => expect(document.querySelector('[data-route="/fees"]').hidden).toBe(true));
+  await vi.waitFor(() => expect(document.querySelector(".shell--offline")).not.toBeNull());
+  expect(document.querySelector(".sidebar")).toBe(sidebar);
+  expect(sidebarLinks()).toEqual(links);
   expect(document.querySelector("main").firstElementChild).toBe(dashboard);
 
-  location.hash = "#/marks";
+  sidebar.querySelector('[href="#/marks"]').click();
   const editor = await vi.waitFor(() => {
     const input = document.querySelector("main input");
     expect(input).not.toBeNull();
@@ -109,13 +128,41 @@ it("preserves the dashboard and lets the session open a cached editor after the 
   expect(fixture.error).not.toHaveBeenCalled();
   editor.value = "39";
   resumeWorkspace();
-  expect(document.querySelector('[data-route="/fees"]').hidden).toBe(false);
+  expect(document.querySelector(".shell--offline")).toBeNull();
+  expect(sidebarLinks()).toEqual(links);
   pauseWorkspace();
   window.dispatchEvent(new Event("offline"));
-  await vi.waitFor(() => expect(document.querySelector('[data-route="/fees"]').hidden).toBe(true));
+  await vi.waitFor(() => expect(document.querySelector(".shell--offline")).not.toBeNull());
+  expect(sidebarLinks()).toEqual(links);
   expect(document.querySelector("main input")).toBe(editor);
   expect(editor.value).toBe("39");
+
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  try {
+    setDirty();
+    document.querySelector('.sidebar [href="#/fees"]').click();
+    await vi.waitFor(() => expect(document.querySelector("#toast-root [role=status]")?.textContent).toBe("Reconnect to open this page."));
+    expect(location.hash).toBe("#/marks");
+    expect(document.querySelector('.sidebar [aria-current="page"]').getAttribute("href")).toBe("#/marks");
+    expect(document.querySelector("main input")).toBe(editor);
+    expect(editor.value).toBe("39");
+    expect(isFormDirty()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+
+    location.hash = "#/settings?tab=calendar";
+    await vi.waitFor(() => expect(document.querySelectorAll("#toast-root [role=status]")).toHaveLength(2));
+    expect(location.hash).toBe("#/marks");
+    expect(document.querySelector("main input")).toBe(editor);
+    expect(isFormDirty()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
   resumeWorkspace();
-  expect(document.querySelector('[data-route="/fees"]').hidden).toBe(false);
+  expect(document.querySelector(".shell--offline")).toBeNull();
+  expect(sidebarLinks()).toEqual(links);
   expect(document.querySelector("main input").value).toBe("39");
 });
