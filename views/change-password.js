@@ -105,7 +105,7 @@ function renderInShellScreen(profile, onBack) {
       icon("lock_person", "", { style: "font-size: 32px;" })
     ]),
     el("h1", { style: "font-size: var(--fs-xl); margin: 0 0 8px; color: var(--color-primary-900);" }, "Change Password"),
-    el("p", { class: "text-muted", style: "margin: 0; font-size: var(--fs-md);" }, ""),
+    el("p", { class: "text-muted", style: "margin: 0; font-size: var(--fs-md);" }, "Update your password to keep your account secure."),
   ]);
 
   const card = el("div", { class: "card settings-card" });
@@ -141,7 +141,7 @@ function renderInShellScreen(profile, onBack) {
 
   form.append(curPwField, pw1Field, pw2Field, actions);
   card.append(form);
-  focusCol.append(header, notice, card);
+  focusCol.append(header, card);
 
   setupPasswordToggles([
     [curPwToggle, curPwInput],
