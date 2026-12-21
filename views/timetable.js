@@ -2881,7 +2881,10 @@ function renderPeriods(container, profile) {
     return;
   }
 
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive", style: "border:1px solid var(--color-line); border-radius:var(--radius-md); overflow:hidden;" });
+  const tableWrap = el("div", {
+    class: "table-wrap table-wrap--responsive tt-bell-periods",
+    tabindex: "0", role: "region", "aria-label": `${bellLabel(periodStage)} periods`,
+  });
   const table = el("table", { class: "reports-table" }, [
     el("thead", {}, el("tr", {}, [
       el("th", { style: "width:85px; text-align:center;" }, "Order"),

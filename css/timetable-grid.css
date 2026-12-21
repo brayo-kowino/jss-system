@@ -54,6 +54,10 @@
 }
 .tt-bell-room label, .tt-bell-room p { margin: 0; }
 
+@media (max-width: 640px) {
+  .tt-bell-periods.table-wrap { max-height: none; }
+}
+
 /* Timetable sheets */
 .tt-chart {
   --tt-paper: #fff;
