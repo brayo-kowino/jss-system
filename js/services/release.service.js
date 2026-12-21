@@ -13,17 +13,21 @@
 // { schoolId, academicYear, term, grade, reportMode, published,
 //   expiresAt (Timestamp | null), releasedBy, releasedAt, updatedAt }
 import {
+  collection,
   doc,
   getDoc,
+  query,
   setDoc,
   serverTimestamp,
   Timestamp,
+  where,
 } from "./firestore.js";
 import { db } from "../firebase-config.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { slugify } from "./academic.service.js";
 import { scopedId, toDate } from "../utils.js";
 import { logAction } from "./audit.service.js";
+import { confirmedRows, releaseReads } from "./navigation-reads.js";
 
 function releaseId(academicYear, term, grade, reportMode = "average") {
   return scopedId(
@@ -39,6 +43,12 @@ export async function getRelease({ academicYear, term, grade, reportMode = "aver
   const id = releaseId(academicYear, term, grade, reportMode);
   const snap = await getDoc(doc(db, "result_releases", id));
   return snap.exists() ? { id, ...snap.data() } : null;
+}
+
+export async function listPublishedReleases({ academicYear, term }) {
+  return confirmedRows("result-releases", [academicYear, term], query(collection(db, "result_releases"),
+    where("schoolId", "==", getCurrentSchoolId()), where("academicYear", "==", academicYear),
+    where("term", "==", term), where("published", "==", true)));
 }
 
 // expiresAtLocal is either a "YYYY-MM-DDTHH:mm" string straight from an
@@ -68,6 +78,7 @@ export async function setRelease(
     },
     { merge: true }
   );
+  releaseReads("result-releases");
   await logAction(userId, published ? "release_results" : "unrelease_results", "result_releases", id);
 }
 

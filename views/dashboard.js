@@ -5,18 +5,20 @@ import { listClasses } from "../js/services/academic.service.js";
 import { collection, getCountFromServer, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "../js/firebase-config.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
-import { getTodayAttendanceStat } from "../js/services/attendance.service.js";
+import { getTodayAttendanceStat, todayStr } from "../js/services/attendance.service.js";
 import { getTermCollectionTotal, getMonthlyRevenueTrend, getStudentsWithBalancesCount, formatKES } from "../js/services/fee.service.js";
 import { listAssessments } from "../js/services/assessment.service.js";
 import { listStudents } from "../js/services/student.service.js";
-import { getCurrentSchoolId } from "../js/services/auth.service.js";
+import { getCurrentSchool, getCurrentSchoolId } from "../js/services/auth.service.js";
+import { isStarterPlan } from "../js/services/subscription.service.js";
 import { cachedWithFallback } from "../js/services/query-cache.js";
-import { navigate } from "../js/router.js";
-import { el, formatDate, getBrandColors, hexToRgba, animateNumber } from "../js/utils.js";
-import { navigateDeepLink, internalLink } from "../js/services/deep-link.service.js";
+import { navigate, routes } from "../js/router.js";
+import { el, getBrandColors, hexToRgba, animateNumber } from "../js/utils.js";
+import { navigateDeepLink } from "../js/services/deep-link.service.js";
 import { buildMascotSvg } from "../js/components/mascot.js";
 import { animateGreetingMascot, GREETING_DURATION_MS } from "../js/components/greeting-mascot-3d.js";
 import { createSchoolChart } from "../js/components/school-chart.js";
+import { buildDashboardFollowUp, buildQuickInsights, isDuringTerm } from "../js/components/dashboard-follow-up.js";
 import { mixHex } from "../js/theme-engine.js";
 
 // getCountFromServer is server-only - no offline cache of its own - so a
@@ -81,11 +83,20 @@ function playDashboardGreeting(profile) {
   if (!stopMascot) showFallback();
 }
 
-export async function render({ profile }) {
+export async function render({ profile, offlinePages }) {
   const settings = await getSchoolSettings();
   currentSettings = settings;
   activeProfile = profile;
   const showRevenue = canReadReceipts(profile.role);
+  const offline = offlineMode();
+  const starter = isStarterPlan(getCurrentSchool());
+  function canOpen(path) {
+    const route = routes[path];
+    return Boolean(route && (route.allRoles || route.roles?.includes(profile.role)) &&
+      (!offline || offlinePages?.has(path)) &&
+      (!starter || (path !== "/attendance" && path !== "/release-results")));
+  }
+  const today = todayStr();
   const roster = listStudents();
 
   const [teachersResult, attendanceStat, feesCollectedResult, assessments, allStudents, studentsWithBalancesResult, monthlyRevenueResult, classesList] = await Promise.all([
@@ -120,7 +131,6 @@ export async function render({ profile }) {
   const { marked, present, failed: attendanceUnavailable } = attendanceStat;
   const attendanceTotal = studentsCount || marked;
   const attendancePct = marked > 0 ? Math.round((present / attendanceTotal) * 100) : null;
-  const rollCallPending = !attendanceUnavailable && marked < studentsCount;
   let attendanceCoverage = "No active students";
   if (attendanceUnavailable) {
     attendanceCoverage = "Attendance unavailable";
@@ -148,38 +158,6 @@ export async function render({ profile }) {
   // 3. Gender split (real headcount, not a guess)
   const boysCount = activeStudents.filter((s) => s.gender === "Male").length;
   const girlsCount = activeStudents.filter((s) => s.gender === "Female").length;
-
-  // 4. New admissions in the last 30 days
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-  const newAdmissionsCount = activeStudents.filter((s) => {
-    if (!s.admissionDate) return false;
-    const admitted = new Date(s.admissionDate).getTime();
-    return !isNaN(admitted) && Date.now() - admitted <= THIRTY_DAYS_MS;
-  }).length;
-
-  // 5. Assessment pipeline: what's open (needs marks) vs locked
-  const openAssessmentsCount = assessments.filter((a) => a.status === "open").length;
-  const lockedAssessmentsCount = assessments.filter((a) => a.status === "locked").length;
-
-  // 6. Which grade carries the largest headcount
-  let topGrade = null;
-  for (const [grade, count] of Object.entries(gradeDistribution)) {
-    if (!topGrade || count > topGrade.count) topGrade = { grade, count };
-  }
-
-  // 7. Month-over-month revenue trend (last two months of the bounded window)
-  let revenueTrend = null;
-  if (monthlyRevenue.length >= 2) {
-    const last = monthlyRevenue[monthlyRevenue.length - 1];
-    const prev = monthlyRevenue[monthlyRevenue.length - 2];
-    if (prev.total > 0) {
-      revenueTrend = {
-        label: last.label,
-        prevLabel: prev.label,
-        pct: Math.round(((last.total - prev.total) / prev.total) * 100),
-      };
-    }
-  }
 
   const wrap = el("div", { class: "dashboard-container" });
 
@@ -558,147 +536,11 @@ export async function render({ profile }) {
     // --- Left Column ---
     const leftCol = el("div", { class: "md3-col" });
 
-    let attendanceInsight = null;
-    if (rollCallPending) {
-      attendanceInsight = {
-        icon: "how_to_reg",
-        color: "accent",
-        text: marked > 0 ? "Finish today’s roll call" : "Start today’s roll call",
-        targetRoute: "/attendance",
-      };
-    } else if (attendancePct !== null && attendancePct < 90) {
-      attendanceInsight = {
-        icon: "how_to_reg",
-        color: attendancePct < 75 ? "red" : "accent",
-        text: attendancePct < 75 ? "Low attendance today" : "Attendance below 90%",
-        targetRoute: "/attendance",
-      };
-    }
-
-    const insightCandidates = [
-      attendanceInsight,
-
-      studentsWithBalancesCount > 0
-        ? {
-            icon: "warning",
-            color: "accent",
-            text: `${studentsWithBalancesCount} ${studentsWithBalancesCount === 1 ? "student" : "students"} with fee balances`,
-            targetRoute: "/fees",
-            targetParams: { status: "pending" },
-          }
-        : null,
-
-      openAssessmentsCount > 0
-        ? {
-            icon: "assignment",
-            color: "accent",
-            text: `${openAssessmentsCount} ${openAssessmentsCount === 1 ? "assessment" : "assessments"} awaiting marks`,
-            targetRoute: "/marks",
-            targetParams: { tab: "entry" },
-          }
-        : null,
-
-      settings.openingDate
-        ? { icon: "event_available", color: "primary", text: `Next term starts ${formatDate(settings.openingDate)}` }
-        : null,
-
-      studentsWithBalancesCount === 0 && studentsCount
-        ? {
-            icon: "check_circle",
-            color: "primary",
-            text: "All student fees up to date",
-            targetRoute: "/fees",
-            targetParams: { status: "cleared" },
-          }
-        : null,
-
-      revenueTrend
-        ? {
-            icon: revenueTrend.pct >= 0 ? "trending_up" : "trending_down",
-            color: revenueTrend.pct >= 0 ? "primary" : "red",
-            text: `${revenueTrend.label} revenue ${revenueTrend.pct >= 0 ? "up" : "down"} ${Math.abs(revenueTrend.pct)}% vs ${revenueTrend.prevLabel}`,
-            targetRoute: "/fees",
-          }
-        : null,
-
-      newAdmissionsCount > 0
-        ? {
-            icon: "person_add",
-            color: "primary",
-            text: `${newAdmissionsCount} ${newAdmissionsCount === 1 ? "admission" : "admissions"} in the last 30 days`,
-            targetRoute: "/students",
-            targetParams: { status: "active" },
-          }
-        : null,
-
-      boysCount + girlsCount > 0
-        ? {
-            icon: "groups",
-            color: "primary",
-            text: `${boysCount} ${boysCount === 1 ? "boy" : "boys"} and ${girlsCount} ${girlsCount === 1 ? "girl" : "girls"} enrolled`,
-            targetRoute: "/students",
-          }
-        : null,
-
-      !openAssessmentsCount && lockedAssessmentsCount > 0
-        ? {
-            icon: "lock",
-            color: "primary",
-            text: `${lockedAssessmentsCount} locked ${lockedAssessmentsCount === 1 ? "assessment" : "assessments"}`,
-            targetRoute: "/assessments",
-          }
-        : null,
-
-      topGrade
-        ? {
-            icon: "school",
-            color: "primary",
-            text: `Largest cohort · ${topGrade.grade} (${topGrade.count})`,
-            targetRoute: "/students",
-            targetParams: { grade: topGrade.grade },
-          }
-        : null,
-    ].filter(Boolean).slice(0, 6);
-
-    let insightsBody;
-    if (insightCandidates.length) {
-      insightsBody = el("ul", { class: "md3-alerts-list" }, insightCandidates.map((item) => {
-        const content = [
-          el("span", { class: `material-symbols-rounded text-${item.color}`, "aria-hidden": "true" }, item.icon),
-          el("span", { class: "md3-insight-text" }, item.text),
-        ];
-        const row = item.targetRoute
-          ? el("button", {
-              class: "md3-insight-row md3-insight-item--clickable",
-              type: "button",
-              onClick: () => navigateDeepLink(item.targetRoute, item.targetParams),
-            }, [...content, el("span", { class: "md3-insight-arrow", "aria-hidden": "true" }, "↗")])
-          : el("div", { class: "md3-insight-row" }, content);
-        return el("li", {}, row);
-      }));
-    } else {
-      insightsBody = el("div", { class: "card-empty-state" }, [
-        el("div", { class: "card-empty-state__halo card-empty-state__halo--primary" }, [
-          el("span", { class: "material-symbols-rounded" }, "insights")
-        ]),
-        el("p", { class: "card-empty-state__title" }, "No insights yet"),
-        el("p", { class: "card-empty-state__sub" }, "Updates appear as you record attendance, fees, and marks."),
-        el("button", {
-          class: "btn btn--outline btn--xs card-empty-state__btn",
-          onClick: () => navigate("/school-analytics")
-        }, [
-          el("span", { class: "material-symbols-rounded" }, "query_stats"), "School Analytics"
-        ]),
-      ]);
-    }
-
-    const alertsCard = el("div", { class: "md3-card md3-alerts-card" }, [
-      el("div", { class: "md3-card__header" }, [
-        el("h3", { class: "md3-card__title" }, "Quick Insights"),
-      ]),
-      el("div", { class: "md3-card__body", style: "flex: 1;" }, insightsBody),
-    ]);
-    leftCol.append(alertsCard);
+    leftCol.append(buildQuickInsights({
+      canOpen, assessments, attendance: attendanceStat, activeStudents, settings, today,
+      feeCount: studentsWithBalancesResult.stale ? null : studentsWithBalancesCount,
+      termOpen: isDuringTerm(settings, today),
+    }));
 
     // --- Center Column ---
     const centerCol = el("div", { class: "md3-col" });
@@ -859,10 +701,15 @@ export async function render({ profile }) {
     const chartCard = el("div", { class: "md3-card" }, chartCardContent);
     if (showRevenue) rightCol.append(chartCard);
 
-    mainGrid.append(leftCol, centerCol, rightCol);
+    mainGrid.append(leftCol, centerCol);
+    if (showRevenue) mainGrid.append(rightCol);
     wrap.append(mainGrid);
   }
 
+  wrap.append(buildDashboardFollowUp({
+    settings, students: allStudents, today, canOpen, offline,
+    showReceipts: showRevenue, showReleases: !starter,
+  }));
   return wrap;
 }
 

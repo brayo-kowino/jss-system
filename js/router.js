@@ -434,7 +434,7 @@ export async function renderRoute() {
         ? { render: () => renderOfflineRoster(profile) }
         : await maybeTimeout(loadView(path, route));
       if (!ownsMain()) return;
-      const options = { profile, title: route.title, params, ...route.viewOptions };
+      const options = { profile, title: route.title, params, offlinePages: pages, ...route.viewOptions };
       const content = await maybeTimeout(view.render(options));
       if (!ownsMain()) return;
       if (!(content instanceof Node)) throw new TypeError("The view did not return a page.");

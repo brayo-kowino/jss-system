@@ -18,6 +18,8 @@ import {
   sum,
   query,
   where,
+  orderBy,
+  limit,
   serverTimestamp,
 } from "./firestore.js";
 import { db } from "../firebase-config.js";
@@ -281,6 +283,13 @@ export async function getPayment(id) {
   assertReceipts();
   const snap = await getDoc(doc(db, "fee_payments", id));
   return snap.exists() ? { id, ...snap.data() } : null;
+}
+
+export async function listRecentPayments(count = 4) {
+  assertReceipts();
+  const ref = query(collection(db, "fee_payments"), where("schoolId", "==", getCurrentSchoolId()),
+    orderBy("date", "desc"), limit(count));
+  return confirmedRows("receipts", ["recent", count], ref);
 }
 
 /** For the dashboard's "Fees Collected (Term)" stat - a single server-side

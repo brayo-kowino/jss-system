@@ -8,6 +8,7 @@ import {
   saveFeeStructure,
   deleteFeeStructure,
   recordPayment,
+  getPayment,
   getClassLedger,
   backfillAllFeeStatuses,
   formatKES,
@@ -1086,11 +1087,18 @@ function showReceiptModal(payment) {
     actions,
   ]);
 
-  openModal({
+  const dismiss = () => close({ immediate: true });
+  const close = openModal({
     title: `Payment Receipt: ${payment.studentName || "Learner"}`,
     body,
     maxWidth: "480px",
+    onClose: () => {
+      window.removeEventListener("hashchange", dismiss);
+      window.removeEventListener("shell-closed", dismiss);
+    },
   });
+  window.addEventListener("hashchange", dismiss);
+  window.addEventListener("shell-closed", dismiss);
 }
 
 function renderReceipt(container, payment) {
@@ -1120,6 +1128,16 @@ async function handleDownload(btn, node, payment) {
   }
 }
 
-export function init() {
+export function init({ profile, params = {}, content } = {}) {
   prewarmPdfLibs();
+  if (!params.receiptId || !canReadReceipts(profile?.role)) return;
+  const receiptHash = location.hash;
+  const isCurrent = () => content?.isConnected && location.hash === receiptHash;
+  getPayment(params.receiptId).then(payment => {
+    if (!isCurrent()) return;
+    if (payment) showReceiptModal(payment);
+    else toast("This receipt is unavailable.", "info");
+  }).catch(() => {
+    if (isCurrent()) toast("Couldn’t open the receipt. Try again.", "error");
+  });
 }
