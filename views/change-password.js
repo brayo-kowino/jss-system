@@ -233,6 +233,7 @@ function friendlyError(err) {
   if (code.includes("requires-recent-login") || code.includes("invalid-user-token") || code.includes("user-token-expired")) {
     return "Please enter your current password to confirm this change.";
   }
+  
   if (code.includes("weak-password")) {
     return "Please choose a stronger password (at least 8 characters).";
   }
@@ -241,3 +242,4 @@ function friendlyError(err) {
   }
   return err.message || "Couldn't update your password. Please check your details and try again.";
 }
+

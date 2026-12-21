@@ -93,7 +93,7 @@ async function bootApp() {
         // The queue remains durable. Manual retry is also available from the sync indicator.
       }
     });
-    let firstLoad = true;
+    let firstLoad = true
     onAuthChange(async (profile) => {
       try {
         if (profile) {
@@ -106,7 +106,8 @@ async function bootApp() {
           firstLoad = false;
           if (!location.hash) {
             const home = profile ? getDefaultRoute(profile) : "/login";
-            navigate(home);
+            const targetHash = home.startsWith("#") ? home : `#${home}`;
+            history.replaceState(null, "", targetHash);
           }
         }
         window.__jssUpdateSplashProgress?.(95, "Rendering view…");
