@@ -3,7 +3,6 @@ import { disconnected } from "../services/offline-store.js";
 import { navigate } from "../router.js";
 import { el, icon, toast } from "../utils.js";
 import { ROLES } from "../services/auth.service.js";
-import { getSchoolSettings } from "../services/settings.service.js";
 import { startTour } from "./tour.js";
 import { TOUR_STEPS } from "../tour-steps.js";
 import { isInstallable, isRunningInstalled, installMethod, promptInstall, onInstallabilityChange } from "../services/install-prompt.js";
@@ -334,6 +333,8 @@ let settingsUntil = 0;
 async function loadSchoolSettingsOnce() {
   if (cachedSettings && settingsUntil > Date.now()) return cachedSettings;
   const token = settingsGeneration;
+  const { getSchoolSettings } = await import("../services/settings.service.js");
+  if (token !== settingsGeneration) throw new Error("School changed.");
   const settings = await getSchoolSettings();
   if (token !== settingsGeneration) throw new Error("School changed.");
   cachedSettings = settings;

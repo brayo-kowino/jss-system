@@ -10,7 +10,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 
 const sw = await readFile("dist/sw.js", "utf8");
+const loginAssets = JSON.parse(sw.match(/const BUILD_ASSETS = (.*);/)[1]);
 const workspaceAssets = JSON.parse(sw.match(/const WORKSPACE_ASSETS = (.*);/)[1]);
+const settingsChunk = /^\/assets\/settings\.service-[\w-]+\.js$/;
+assert.ok(loginAssets.every(path => !settingsChunk.test(path)), "Login precaches the school settings bundle");
+assert.ok(workspaceAssets.some(path => settingsChunk.test(path)), "Missing offline school settings bundle");
 const pages = workspaceAssets.filter(path => /^\/assets\/(marks|attendance|dashboard|timetable|sync-review)-[\w-]{8}\.js$/.test(path));
 assert.equal(pages.length, 5, "Missing deferred offline route bundles");
 const cachedWorkspace = `Promise.all(${JSON.stringify(workspaceAssets)}.map(async url => !!await caches.match(url)))`;
