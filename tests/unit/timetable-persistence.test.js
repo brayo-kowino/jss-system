@@ -227,6 +227,35 @@ describe("Publishing a timetable draft", () => {
     expect(payload.slots.find((s) => s.periodId === id)).toMatchObject({ day: "Friday", subjectCode: "PPI" });
   });
 
+  it.each([null, "0042"])("creates a timetable share only after confirming access (%s)", async (pin) => {
+    const close = timetableView.openShareTimetableModal({ title: "Master timetable", subTitle: "JSS", profile: { uid: "admin" } });
+    const modal = document.querySelector(".modal");
+    const create = modal.querySelector('button[type="submit"]');
+    const shares = () => [...firestore.docs].filter(([path]) => path.startsWith("shared_timetables/"));
+    expect(create.disabled).toBe(true);
+    expect(shares()).toEqual([]);
+    expect(modal.textContent).not.toContain("Link ready");
+    const choice = modal.querySelector(`[name="share-access"][value="${pin ? "pin" : "public"}"]`);
+    choice.checked = true;
+    choice.dispatchEvent(new Event("change", { bubbles: true }));
+    if (pin) {
+      const input = modal.querySelector("#share-timetable-pin");
+      expect(input.disabled).toBe(false);
+      input.value = "123";
+      create.click();
+      expect(shares()).toEqual([]);
+      input.value = pin;
+    }
+    expect(shares()).toEqual([]);
+    create.click();
+    await vi.waitFor(() => expect(modal.querySelector('[role="status"]')?.textContent).toBe("Link ready"));
+    expect(shares()).toHaveLength(1);
+    expect(shares()[0][1]).toMatchObject({ pin, type: "master" });
+    expect(modal.querySelector("details").open).toBe(false);
+    expect(modal.querySelector('[aria-label="Public timetable link"]').value).toContain(shares()[0][1].id);
+    close({ immediate: true });
+  });
+
   it("allows the school to add a morning period to correct a legacy afternoon Maths timetable", async () => {
     firestore.docs.set("periods/late", { schoolId: "school", name: "Afternoon", startTime: "13:00", endTime: "13:40" });
     firestore.docs.set("timetable_slots/legacy-slot", { ...legacy, subjectCode: "MATH", periodId: "late" });
@@ -294,6 +323,26 @@ describe("Publishing a timetable draft", () => {
     expect(await getMasterTimetable()).toEqual([]);
   });
 
+  it("automatically opens the lesson plan tooltip once for the admin and school", async () => {
+    const context = { profile: { role: "admin", uid: "new-timetable-admin" }, params: { tab: "master" } };
+    document.body.append(await timetableView.render(context));
+    const generate = [...document.querySelectorAll("button")].find((button) => button.textContent.includes("Generate timetable"));
+    const heading = () => document.querySelector(".tt-plan-scope-heading");
+    generate.click();
+    await vi.waitFor(() => expect(heading()?.hasAttribute("data-tooltip-intro")).toBe(true));
+
+    const modal = heading().closest(".tt-plan-modal");
+    modal.querySelector(".modal__close").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(heading().hasAttribute("data-tooltip-intro")).toBe(false);
+    modal.querySelector(".modal__close").click();
+
+    generate.click();
+    await vi.waitFor(() => expect(heading()).not.toBeNull());
+    expect(heading().hasAttribute("data-tooltip-intro")).toBe(false);
+    expect(heading().querySelector("button").getAttribute("aria-describedby")).toBe("tt-plan-scope-help");
+    heading().closest(".tt-plan-modal").querySelector(".modal__close").click();
+  });
+
   it("previews a draft from the module and replaces the old lessons only on save", async () => {
     firestore.docs.set("periods/p1", { schoolId: "school", name: "Period 1", startTime: "08:00", endTime: "08:40" });
     await getMasterTimetable(true);
@@ -308,11 +357,29 @@ describe("Publishing a timetable draft", () => {
     expect([...plan.querySelectorAll("thead th")].map((header) => header.textContent))
       .toEqual(["Subject", "Periods per week", "Double lesson"]);
     const scope = document.querySelector("#tt-plan-scope");
+    const scopeHelp = document.querySelector('[role="tooltip"]');
+    expect(scope.getAttribute("aria-describedby").split(" ")).toContain(scopeHelp.id);
+    expect(scopeHelp.textContent).toContain("Weekly subject counts can differ by level.");
+    expect(scopeHelp.textContent).toContain("Save lesson plan before choosing the next level.");
+    const help = document.querySelector('button[aria-describedby="tt-plan-scope-help"]');
+    help.click();
+    expect(document.activeElement).toBe(help);
+    const dismissHelp = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    help.dispatchEvent(dismissHelp);
+    expect(dismissHelp.defaultPrevented).toBe(true);
+    expect(help.parentElement.hasAttribute("data-tooltip-dismissed")).toBe(true);
     const count = document.querySelector('input[aria-label="Weekly periods for Mathematics"]');
     scope.value = "lowerPrimary";
     scope.dispatchEvent(new Event("change"));
     expect(document.querySelector(".tt-plan-scope-hint").textContent).toContain("No classes are set up for Lower Primary");
     expect(plan.hidden).toBe(true);
+    expect(scope.selectedOptions[0].textContent).toBe("Lower Primary · No classes");
+    scope.value = "junior";
+    scope.dispatchEvent(new Event("change"));
+    expect(scope.selectedOptions[0].textContent).toBe("Junior School (JSS) · Needs saving");
+    button("Save lesson plan").click();
+    await vi.waitFor(() => expect(scope.selectedOptions[0].textContent).toBe("Junior School (JSS) · Saved"));
+    expect((await loadTimetableDraftInputs()).levelPlans).toEqual([]);
     scope.value = "0";
     scope.dispatchEvent(new Event("change"));
     const reset = button("Use Junior School (JSS) plan");
@@ -440,7 +507,7 @@ describe("Publishing a timetable draft", () => {
       ["Junior School (JSS)", "Junior School (JSS)", "Mathematics", 4],
     ];
     const select = (name) => {
-      const option = [...picker.options].find(node => node.textContent === name);
+      const option = [...picker.options].find(node => node.textContent.split(" · ")[0] === name);
       picker.value = option.value;
       picker.dispatchEvent(new Event("change"));
       return option;
@@ -454,13 +521,17 @@ describe("Publishing a timetable draft", () => {
       if (name === "Upper Primary") {
         const saveStatus = document.querySelector('.tt-plan-scope [role="status"]');
         expect(saveStatus.textContent).toBe("Unsaved changes");
+        expect(picker.selectedOptions[0].textContent).toBe("Upper Primary · Needs saving");
         firestore.failAt = firestore.commits + 1;
         button("Save lesson plan").click();
         await vi.waitFor(() => expect(document.querySelector(".tt-plan-error").textContent).toBe("Interrupted write"));
         expect(saveStatus.textContent).toBe("Unsaved changes");
         button("Save lesson plan").click();
         await vi.waitFor(() => expect(saveStatus.textContent).toBe("Lesson plan saved"));
+        expect(picker.selectedOptions[0].textContent).toBe("Upper Primary · Saved");
+        expect([...picker.options].find(({ value }) => value === "lowerPrimary").textContent).toBe("Lower Primary · Needs saving");
         const saved = await loadTimetableDraftInputs();
+        expect(saved.savedPlanLevels).toEqual(["upperPrimary"]);
         expect(saved.levelPlans.map(({ stage }) => stage)).toEqual(["upperPrimary"]);
         expect(saved.levelPlans[0].plan.find(({ code }) => code === "MATH").count).toBe(3);
         expect(saved.slots).toEqual([{ ...legacy, id: "legacy-slot" }]);
@@ -504,6 +575,7 @@ describe("Publishing a timetable draft", () => {
       expect(slots.filter(slot => slot.periodId === "p1" && slot.stream === "Blue")).toHaveLength(2);
     });
     const saved = await loadTimetableDraftInputs();
+    expect(saved.savedPlanLevels).toEqual(["lowerPrimary", "upperPrimary", "junior"]);
     expect(saved.levelPlans.map(({ stage, plan }) => [stage, plan.map(({ code, count }) => [code, count])])).toEqual([
       ["lowerPrimary", [["MATH-ACT", 2], ["MATH", 5]]],
       ["upperPrimary", [["MATH-ACT", 5], ["MATH", 3]]],
@@ -543,8 +615,7 @@ describe("Publishing a timetable draft", () => {
     button.click();
     await vi.waitFor(() => expect(document.querySelector("#tt-plan-scope")).not.toBeNull());
     const scope = document.querySelector("#tt-plan-scope");
-    const primaryOption = [...scope.options].find((option) => option.textContent === "Upper Primary");
-    scope.value = primaryOption.value;
+    scope.value = "upperPrimary";
     scope.dispatchEvent(new Event("change"));
     const visible = [...document.querySelectorAll(".tt-plan-table tbody tr:not([hidden])")].map((row) =>
       row.querySelector("th").textContent);

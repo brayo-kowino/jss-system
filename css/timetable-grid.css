@@ -216,6 +216,32 @@
 }
 .tt-plan-scope { display: grid; gap: 4px; }
 .tt-plan-scope label { color: var(--color-ink); font-size: var(--fs-sm); font-weight: 700; }
+.tt-plan-scope-picker { position: relative; display: grid; gap: 4px; }
+.tt-plan-scope-picker .tt-plan-scope-heading { position: static; gap: 4px; }
+.tt-plan-scope-help-button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: help;
+}
+.tt-plan-scope .tt-plan-scope-heading.tooltip-wrap .tooltip-bubble {
+  inset: calc(100% + 4px) auto auto 0;
+  max-width: min(320px, 100%);
+  transform: none;
+}
+.tt-plan-scope-heading .tooltip-bubble::after { display: none; }
+.tt-plan-scope-heading.tooltip-wrap[data-tooltip-intro] .tooltip-bubble {
+  opacity: 1;
+  visibility: visible;
+}
+.tt-plan-scope-heading.tooltip-wrap[data-tooltip-dismissed] .tooltip-bubble {
+  opacity: 0;
+  visibility: hidden;
+}
 .tt-plan-scope-hint { margin: 0; color: var(--color-ink-soft); font-size: var(--fs-xs); }
 .tt-plan-bell-hint { margin: 0; color: var(--color-primary-700); font-size: var(--fs-xs); font-weight: 650; }
 .tt-plan-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -308,6 +334,58 @@
 .tt-plan-review-scroll > :is(p, details) { margin-block: 0 8px; }
 .tt-plan-review-scroll .tt-chart-scroll { max-height: none; }
 .tt-plan-review .tt-plan-footer { justify-content: flex-end; }
+
+/* Timetable sharing */
+.share-tt-modal-body, .share-tt-step, .share-tt-result { display: grid; gap: 12px; min-width: 0; }
+.share-tt-target {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+.share-tt-target strong { color: var(--color-primary-900); }
+.share-tt-target span, .share-tt-note { margin: 0; color: var(--color-ink-soft); font-size: var(--fs-xs); }
+.share-tt-access { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.share-tt-access legend { margin-bottom: 6px; padding: 0; font-size: var(--fs-sm); font-weight: 700; }
+.share-tt-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.share-tt-choice:has(input:checked) {
+  border-color: var(--color-primary-600);
+  background: color-mix(in srgb, var(--color-primary-100) 42%, var(--color-surface));
+}
+.share-tt-choice input { margin: 0; accent-color: var(--color-primary-700); }
+.share-tt-pin.field { margin: 4px 0 0; }
+.share-tt-pin[hidden], .share-tt-error:empty { display: none; }
+.share-tt-pin input { width: 9rem; }
+.share-tt-error { margin: 0; color: var(--color-red); font-size: var(--fs-sm); }
+.share-tt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+.share-tt-result { gap: 8px; }
+.share-tt-status { margin: 0; color: var(--color-primary-900); font-size: var(--fs-sm); font-weight: 700; }
+.share-tt-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.share-tt-link-row input { min-width: 0; font: var(--fs-xs)/1.4 var(--font-mono, monospace); }
+.share-tt-more { padding-top: 8px; border-top: 1px solid var(--color-line); }
+.share-tt-more summary { color: var(--color-primary-700); font-size: var(--fs-sm); cursor: pointer; }
+.share-tt-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.share-tt-revoke { color: var(--color-red); }
 
 /* Faculty workload */
 .tt-workload-body { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -432,6 +510,7 @@
 }
 @media (max-width: 440px) {
   .tt-plan-form .tt-plan-footer { flex-direction: column; align-items: stretch; }
+  .share-tt-link-row { grid-template-columns: minmax(0, 1fr); }
 }
 [data-theme="dark"] .tt-chart {
   --tt-paper: #192128;

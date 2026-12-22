@@ -292,10 +292,6 @@ export function openWorkflowGuideModal() {
   return closeFn;
 }
 
-/**
- * Complete Timetable Sharing Modal (No Login Required)
- * Generates an unguessable secure link for recipients to view and save schedules locally.
- */
 export function openShareTimetableModal({
   type = "master",
   targetId = "master",
@@ -306,207 +302,138 @@ export function openShareTimetableModal({
   cohorts = [],
   profile,
   schoolSettings = {},
-  teachers = [],
 }) {
-  const body = el("div", { class: "share-tt-modal-body" });
-
-  const intro = el("div", {
-    class: "callout callout--info",
-    style: "margin-bottom:16px; font-size:12.5px; display:flex; align-items:flex-start; gap:10px;",
-  }, [
-    icon("lock_open", "text-sm", "style: color:var(--color-primary-800); margin-top:2px; flex-shrink:0;"),
-    el("div", {}, [
-      el("strong", {}, "Secure Public Timetable Link: "),
-      "Generates a protected, unguessable link that allows recipients (faculty, parents, students) to view and save this timetable on their devices ",
-      el("strong", {}, "without needing an account or login password."),
-    ]),
-  ]);
-
-  const targetBox = el("div", {
-    style: "background:var(--color-cream-dim, #f8fafc); border:1px solid var(--color-line); border-radius:var(--radius-md); padding:12px 14px; margin-bottom:16px;",
-  }, [
-    el("div", { style: "font-size:11px; text-transform:uppercase; font-weight:700; color:var(--color-ink-soft);" }, "Sharing Schedule:"),
-    el("div", { style: "font-size:15px; font-weight:800; color:var(--color-primary-900); margin-top:2px;" }, title),
-    subTitle ? el("div", { style: "font-size:12px; color:var(--color-ink-soft); margin-top:2px;" }, subTitle) : null,
-    el("div", { style: "display:flex; gap:12px; margin-top:8px; font-size:11.5px; color:var(--color-ink-soft);" }, [
-      el("span", {}, `${slots.length} Scheduled Lessons`),
-      el("span", {}, "·"),
-      el("span", {}, `${periods.length} Daily Periods`),
-    ]),
-  ]);
-
-  // Security & PIN setting
-  const pinWrap = el("div", { style: "margin-bottom:16px; border-top:1px dashed var(--color-line); padding-top:12px;" });
-  const pinCheck = el("input", { type: "checkbox", id: "share-pin-check", style: "margin-top:2px;" });
+  const content = el("div");
+  const publicAccess = el("input", { type: "radio", name: "share-access", value: "public" });
+  const pinAccess = el("input", { type: "radio", name: "share-access", value: "pin" });
   const pinInput = el("input", {
-    type: "text",
-    placeholder: "e.g. 1234",
-    maxlength: "8",
-    style: "display:none; width:130px; margin-top:8px; font-size:13px; text-align:center; font-weight:700; letter-spacing:0.1em;",
+    id: "share-timetable-pin", type: "text", inputmode: "numeric", maxlength: "4", pattern: "[0-9]{4}",
+    autocomplete: "off", disabled: "true",
   });
-
-  pinCheck.addEventListener("change", () => {
-    pinInput.style.display = pinCheck.checked ? "inline-block" : "none";
-    if (pinCheck.checked) pinInput.focus();
-  });
-
-  const pinLabel = el("label", { style: "display:flex; align-items:flex-start; gap:8px; font-size:12px; cursor:pointer;" }, [
-    pinCheck,
-    el("div", {}, [
-      el("strong", {}, "Require a 4-digit PIN code to view (Optional)"),
-      el("div", { class: "text-muted text-xs", style: "margin-top:2px;" }, "Links expire after 30 days. Share the PIN separately."),
-    ]),
+  const pinField = el("div", { class: "field share-tt-pin", hidden: "true" }, [
+    el("label", { for: pinInput.id }, "Viewer PIN"), pinInput,
   ]);
-  pinWrap.append(pinLabel, pinInput);
-
-  // Link output mount
-  const linkOutputMount = el("div", { style: "margin-bottom:18px;" });
-
-  let currentShareResult = null;
-  let closeFn = null;
-
-  async function generateLink(btnElement = null) {
-    let restore = null;
-    if (btnElement) restore = busyButton(btnElement, "Generating secure link…");
-
-    try {
-      const pinValue = pinCheck.checked ? pinInput.value.trim() : null;
-      if (pinCheck.checked && !/^\d{4}$/.test(pinValue)) {
-        toast("Enter a four-digit PIN.", "error");
-        if (restore) restore();
-        return;
+  const access = el("fieldset", { class: "share-tt-access", onChange: (event) => {
+    if (event.target !== publicAccess && event.target !== pinAccess) return;
+    pinField.hidden = !pinAccess.checked;
+    pinInput.disabled = !pinAccess.checked;
+    pinInput.required = pinAccess.checked;
+    createButton.disabled = !publicAccess.checked && !pinAccess.checked;
+  } }, [
+    el("legend", {}, "Who can open the link?"),
+    el("label", { class: "share-tt-choice" }, [publicAccess, "Anyone with the link"]),
+    el("label", { class: "share-tt-choice" }, [pinAccess, "Require a four-digit PIN"]),
+    pinField,
+  ]);
+  const staffLink = () => el("button", {
+    type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
+      const params = { tab: type === "master" ? "master" : type === "class" ? "classes" : "teachers" };
+      if (type === "class") {
+        const [grade, stream] = targetId.split("|");
+        params.grade = grade;
+        if (stream) params.stream = stream;
+      } else if (type === "teacher") {
+        params.teacherId = targetId;
       }
-
-      currentShareResult = await createSharedTimetable(profile?.uid || "staff", {
-        type,
-        targetId,
-        title,
-        subTitle,
+      copyDeepLink("/timetable", params, `${title} staff link`);
+    },
+  }, [icon("lock", "text-xs"), "Copy staff link"]);
+  const error = el("p", { class: "share-tt-error", role: "alert" });
+  const createButton = el("button", { type: "submit", class: "btn btn--primary", disabled: "true" }, [icon("link", "text-sm"), "Create link"]);
+  const setup = el("form", { class: "share-tt-step", onSubmit: async (event) => {
+    event.preventDefault();
+    if (createButton.disabled || !setup.reportValidity()) return;
+    const pin = pinAccess.checked ? pinInput.value : null;
+    error.textContent = "";
+    const restore = busyButton(createButton, "Creating link…");
+    access.disabled = true;
+    try {
+      const result = await createSharedTimetable(profile?.uid || "staff", {
+        type, targetId, title, subTitle, periods, cohorts, schoolSettings, pin,
         slots: slots.map((slot) => ({ ...slot, category: subjectCategory(slot.subjectCode) })),
-        periods,
-        cohorts,
-        schoolSettings,
-        teachers,
-        pin: pinValue,
       });
-
-      renderLinkBox(currentShareResult.shareUrl, pinValue);
-      toast("Secure link created successfully!", "success");
+      if (body.isConnected && !body.closest("[inert]")) showLink(result, pin);
     } catch (err) {
-      toast(err.message || "Could not generate link.", "error");
+      error.textContent = err.message || "Could not create the timetable link.";
     } finally {
-      if (restore) restore();
+      access.disabled = false;
+      restore();
     }
+  } }, [
+    access,
+    el("p", { class: "share-tt-note" }, "Public links work without an account and expire after 30 days."),
+    error,
+    el("div", { class: "share-tt-actions" }, [staffLink(), createButton]),
+  ]);
+
+  function showLink({ shareId, shareUrl, payload }, pin) {
+    const status = el("p", { class: "share-tt-status", role: "status" }, "Link ready");
+    const urlInput = el("input", {
+      type: "text", "aria-label": "Public timetable link", readonly: "true", value: shareUrl,
+      onClick: (event) => event.currentTarget.select(),
+    });
+    const copy = el("button", { type: "button", class: "btn btn--primary", onClick: async () => {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        status.textContent = "Link copied";
+      } catch {
+        urlInput.focus();
+        urlInput.select();
+        status.textContent = "Copy the selected link.";
+      }
+    } }, [icon("content_copy", "text-sm"), "Copy link"]);
+    const revoke = el("button", { type: "button", class: "btn btn--ghost btn--sm share-tt-revoke", onClick: async () => {
+      if (!await confirmAction({
+        title: "Revoke timetable link?",
+        message: "Anyone using this link will lose access to the shared timetable.",
+        label: "Revoke link", danger: true,
+      })) return;
+      const restore = busyButton(revoke, "Revoking…");
+      try {
+        await revokeSharedTimetable(shareId);
+        content.replaceChildren(setup);
+        publicAccess.focus();
+        toast("Timetable link revoked.", "success");
+      } catch (err) {
+        toast(err.message || "Could not revoke the link.", "error");
+      } finally {
+        restore();
+      }
+    } }, "Revoke link");
+    const message = `${schoolSettings.schoolName || "School"} Timetable\n${title}\n\n${shareUrl}`;
+    content.replaceChildren(el("div", { class: "share-tt-step" }, [
+      el("div", { class: "share-tt-result" }, [
+        status,
+        el("p", { class: "share-tt-note" }, pin ? ["Viewer PIN ", el("strong", {}, pin), ". Share the PIN separately."] : "Anyone with the link can view."),
+        el("div", { class: "share-tt-link-row" }, [urlInput, copy]),
+      ]),
+      el("details", { class: "share-tt-more" }, [
+        el("summary", {}, "More options"),
+        el("div", { class: "share-tt-options" }, [
+          el("a", { href: shareUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn--ghost btn--sm" }, "Preview link"),
+          el("a", {
+            href: `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`,
+            target: "_blank", rel: "noopener noreferrer", class: "btn btn--ghost btn--sm",
+          }, "Share on WhatsApp"),
+          el("button", {
+            type: "button", class: "btn btn--ghost btn--sm", onClick: () => downloadStandaloneTimetableHtml(payload),
+          }, "Download offline HTML"),
+          staffLink(), revoke,
+        ]),
+      ]),
+    ]));
+    copy.focus();
   }
 
-  function renderLinkBox(url, pin) {
-    linkOutputMount.innerHTML = "";
-
-    const linkBox = el("div", {
-      style: "background:#ffffff; border:1.5px solid var(--color-primary-700); border-radius:var(--radius-md); padding:14px; display:flex; flex-direction:column; gap:10px;",
-    }, [
-      el("div", { style: "display:flex; justify-content:space-between; align-items:center;" }, [
-        el("span", { style: "font-size:11px; font-weight:700; color:var(--color-primary-900); text-transform:uppercase; letter-spacing:0.04em;" }, "Ready-to-Share Link:"),
-        pin ? el("span", { class: "badge badge--warning", style: "font-size:10px;" }, `PIN: ${pin}`) : el("span", { class: "badge badge--success", style: "font-size:10px;" }, "Instant Access (No PIN)"),
-      ]),
-      el("div", { style: "display:flex; gap:8px;" }, [
-        el("input", {
-          type: "text",
-          readonly: "true",
-          value: url,
-          style: "flex:1; font-size:12px; font-family:monospace; background:var(--color-cream-dim, #f1f5f9); border:1px solid var(--color-line); padding:8px 10px; border-radius:var(--radius-sm);",
-          onClick: (e) => e.target.select(),
-        }),
-        el("button", {
-          type: "button",
-          class: "btn btn--primary btn--sm",
-          style: "flex-shrink:0;",
-          onClick: () => {
-            navigator.clipboard.writeText(url).then(() => toast("Link copied to clipboard!", "success"));
-          },
-        }, [icon("content_copy", "text-xs"), "Copy Link"]),
-      ]),
-      el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;" }, [
-        el("a", {
-          href: `https://api.whatsapp.com/send?text=${encodeURIComponent(`*${schoolSettings.schoolName || "School"} Timetable*\n${title}\n\nView and save your schedule here:\n${url}`)}`,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          class: "btn btn--ghost btn--sm",
-          style: "color:#166534; border-color:#86efac; background:#f0fdf4;",
-        }, [icon("share", "text-xs"), "Share on WhatsApp"]),
-
-        el("button", {
-          type: "button",
-          class: "btn btn--ghost btn--sm",
-          title: "Download a single-file HTML timetable that can be opened anywhere offline",
-          onClick: () => {
-            if (currentShareResult && currentShareResult.payload) {
-              downloadStandaloneTimetableHtml(currentShareResult.payload);
-              toast("Offline timetable downloaded!", "success");
-            }
-          },
-        }, [icon("download", "text-xs"), "Download Offline HTML"]),
-
-        el("a", {
-          href: url,
-          target: "_blank",
-          rel: "noopener",
-          class: "btn btn--ghost btn--sm",
-        }, [icon("open_in_new", "text-xs"), "Preview Link"]),
-      ]),
-      el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed var(--color-line); font-size:11px; color:var(--color-ink-soft);" }, [
-        el("span", {}, "Internal link for logged-in staff only:"),
-        el("button", {
-          type: "button",
-          class: "btn btn--ghost btn--xs",
-          title: "Copy link for teachers and staff who have accounts in the system",
-          onClick: () => {
-            const p = { tab: type === "master" ? "master" : type === "class" ? "classes" : "teachers" };
-            if (type === "class" && classSelection.grade) {
-              p.grade = classSelection.grade;
-              if (classSelection.stream) p.stream = classSelection.stream;
-            } else if (type === "teacher" && teacherSelection.teacherId) {
-              p.teacherId = teacherSelection.teacherId;
-            }
-            copyDeepLink("/timetable", p, `${title} internal staff link`);
-          },
-        }, [icon("lock", "text-xs"), "Copy In-App Link"]),
-      ]),
-    ]);
-
-    linkBox.append(el("button", {
-      type: "button", class: "btn btn--ghost btn--sm",
-      onClick: async event => {
-        if (!await confirmAction({
-          title: "Revoke timetable link?",
-          message: "Anyone using this link will lose access to the shared timetable. You can generate a new link later.",
-          label: "Revoke link",
-          danger: true,
-        })) return;
-        const restore = busyButton(event.currentTarget, "Revoking…");
-        try {
-          await revokeSharedTimetable(currentShareResult.shareId);
-          currentShareResult = null;
-          linkOutputMount.replaceChildren();
-          toast("Timetable link revoked.", "success");
-        } catch (error) { toast(error.message || "Could not revoke the link.", "error"); }
-        finally { restore(); }
-      },
-    }, "Revoke link"));
-    linkOutputMount.append(linkBox);
-  }
-
-  const generateBtn = el("button", {
-    type: "button",
-    class: "btn btn--primary btn--block",
-    onClick: (e) => generateLink(e.currentTarget),
-  }, [icon("link", "text-xs"), "Generate / Update Link"]);
-
-  body.append(intro, targetBox, pinWrap, linkOutputMount, generateBtn);
-
-  closeFn = openModal({ title: "Share timetable", body, symbol: "link" });
-  generateLink();
-  return closeFn;
+  content.append(setup);
+  const body = el("div", { class: "share-tt-modal-body" }, [
+    el("div", { class: "share-tt-target" }, [
+      el("strong", {}, title),
+      subTitle ? el("span", {}, subTitle) : null,
+    ]),
+    content,
+  ]);
+  return openModal({ title: "Share timetable", body, symbol: "link" });
 }
 
 // ------------------------------------------------------------- Main Render --
@@ -724,7 +651,6 @@ async function renderMasterTab(container, profile) {
               cohorts,
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("share", "text-xs"), "Share Link"]),
@@ -1020,7 +946,6 @@ function renderClassPicker(container, profile, gridMount) {
             periods: timetableDisplayPeriods(periods, [classSelection.grade], cohortSlots),
             profile,
             schoolSettings,
-            teachers,
           });
         },
       }, [icon("share", "text-xs"), "Share Link"]),
@@ -1168,7 +1093,6 @@ async function renderTeacherPicker(container, profile, gridMount) {
               periods: periodsForTeacher(periods, t, tSlots),
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("share", "text-xs"), "Share Link"]),
@@ -1245,7 +1169,6 @@ async function renderTeacherPicker(container, profile, gridMount) {
               periods: periodsForTeacher(periods, own, tSlots),
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("smartphone", "text-xs"), "Save to Phone / Share Link"]),
@@ -1899,12 +1822,14 @@ async function openAutoGenerateModal(profile, onComplete) {
   let scope = "";
   const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, scopes.get(scope).grade) : suggestions.plan;
   const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
-  function planForScope(key) {
-    return plans.get(key) || planForScope(scopes.get(key).parent);
+  function planForScope(key, entries = plans) {
+    return entries.get(key) || planForScope(scopes.get(key).parent, entries);
   }
+  const savedLevelStages = () => base.savedPlanLevels ?? (base.levelPlans || []).map(({ stage }) => stage);
   const allocationTotal = el("strong");
   const allocationHint = el("small");
-  const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint]);
+  const saveReminder = el("small");
+  const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint, saveReminder]);
   const scopeHint = el("p", { class: "tt-plan-scope-hint", id: "tt-plan-scope-hint" });
   const bellHint = el("p", { class: "tt-plan-bell-hint", id: "tt-plan-bell-hint" });
   const saveStatus = el("p", { class: "tt-plan-scope-hint", role: "status", hidden: "true" });
@@ -1934,8 +1859,8 @@ async function openAutoGenerateModal(profile, onComplete) {
       room: useNamedRooms ? room.value.trim() : current[index].room || "",
     }));
   }
-  function matchesPlan(plan, other) {
-    return plan.every((item, index) => !scopes.get(scope).eligible.has(item.code) || (
+  function matchesPlan(plan, other, key = scope) {
+    return plan.every((item, index) => !scopes.get(key).eligible.has(item.code) || (
       item.count === other[index].count && (item.double === true) === (other[index].double === true) &&
       (item.room || "") === (other[index].room || "")
     ));
@@ -1978,20 +1903,47 @@ async function openAutoGenerateModal(profile, onComplete) {
       writePlan(planForScope(scope));
     },
   });
+  const scopeHelp = el("span", { id: "tt-plan-scope-help", class: "tooltip-bubble", role: "tooltip" }, [
+    "Choose each level your school offers. Weekly subject counts can differ by level. After editing a level, click ",
+    el("strong", {}, "Save lesson plan"),
+    " before choosing the next level.",
+  ]);
+  const levelOptions = new Map(levels.map((stage) => [stage, el("option", { value: stage }, bellLabel(stage))]));
   const scopeSelect = el("select", {
-    id: "tt-plan-scope", "aria-describedby": `${scopeHint.id} ${bellHint.id}`,
+    id: "tt-plan-scope", "aria-describedby": `${scopeHelp.id} ${scopeHint.id} ${bellHint.id}`,
     onChange: (event) => selectScope(event.currentTarget.value),
   }, [
     el("option", { value: "" }, "All levels"),
-    ...levels.map(stage => el("option", { value: stage }, bellLabel(stage))),
+    ...levelOptions.values(),
     ...levels.map(stage => {
       const options = cohorts.flatMap(({ label }, index) =>
         stages[index] === stage ? [el("option", { value: index }, label)] : []);
       return options.length ? el("optgroup", { label: `Class exceptions · ${bellLabel(stage)}` }, options) : null;
     }),
   ]);
+  const showScopeHelp = () => scopeHeading.removeAttribute("data-tooltip-dismissed");
+  const scopeHeading = el("div", { class: "tt-plan-scope-heading tooltip-wrap", onPointerenter: showScopeHelp }, [
+    el("label", { for: scopeSelect.id }, "Weekly subject counts for"),
+    el("button", {
+      type: "button", class: "tt-plan-scope-help-button", "aria-label": "Help with lesson plans by level",
+      "aria-describedby": scopeHelp.id, onFocus: showScopeHelp,
+      onClick: (event) => {
+        showScopeHelp();
+        event.currentTarget.focus();
+      },
+      onKeydown: (event) => {
+        if (event.key === "Escape" && !scopeHeading.hasAttribute("data-tooltip-dismissed")) {
+          event.preventDefault();
+          scopeHeading.setAttribute("data-tooltip-dismissed", "");
+        }
+      },
+    }, el("span", { class: "tooltip-trigger-icon material-symbols-rounded", "aria-hidden": "true" }, "help")),
+    scopeHelp,
+  ]);
+  const dismissScopeIntro = () => scopeHeading.removeAttribute("data-tooltip-intro");
   function selectScope(value) {
     if (working) return;
+    dismissScopeIntro();
     error.textContent = "";
     rememberPlan();
     scope = value;
@@ -2034,6 +1986,24 @@ async function openAutoGenerateModal(profile, onComplete) {
     const dirty = savedEntry ? !draftEntry || !matchesPlan(draftEntry, savedEntry) : !!draftEntry;
     saveStatus.textContent = dirty ? "Unsaved changes" : savedThisSession.has(scope) ? "Lesson plan saved" : "";
     saveStatus.hidden = !saveStatus.textContent;
+    const schoolDraft = scope ? plans.get("") : draftEntry;
+    const savedStages = new Set(savedLevelStages());
+    let pendingLevels = 0;
+    for (const [stage, option] of levelOptions) {
+      const level = scopes.get(stage);
+      let status = level.grade ? "No subjects" : "No classes";
+      if (level.eligible.size) {
+        const levelDraft = stage === scope ? draftEntry : plans.get(stage);
+        const matchesSaved = !!levelDraft === savedPlans.has(stage) &&
+          matchesPlan(levelDraft || schoolDraft, planForScope(stage, savedPlans), stage);
+        const saved = savedStages.has(stage) && matchesSaved;
+        status = saved ? "Saved" : "Needs saving";
+        if (!saved) pendingLevels += 1;
+      }
+      option.textContent = `${level.label} · ${status}`;
+    }
+    saveReminder.textContent = pendingLevels === 0 ? "All level plans saved." :
+      `${pendingLevels} level ${pendingLevels === 1 ? "plan needs" : "plans need"} saving.`;
     const planScopes = stages.map((stage, index) => {
       const key = String(index);
       if (key === scope || plans.has(key)) return key;
@@ -2110,6 +2080,7 @@ async function openAutoGenerateModal(profile, onComplete) {
     if (plans.has(scope)) nextSavedPlans.set(scope, plans.get(scope));
     else nextSavedPlans.delete(scope);
     const snapshot = lessonPlans(nextSavedPlans);
+    snapshot.savedPlanLevels = [...new Set([...savedLevelStages(), ...(levelOptions.has(scope) ? [scope] : [])])];
     const inactiveClassPlans = (base.cohortPlans || []).filter(({ grade, stream }) =>
       !cohorts.some((cohort) => cohort.grade === grade && cohort.stream === (stream || "")));
     snapshot.cohortPlans.push(...inactiveClassPlans);
@@ -2157,8 +2128,7 @@ async function openAutoGenerateModal(profile, onComplete) {
   } }, [
     el("div", { class: "tt-plan-controls" }, [
       el("div", { class: "tt-plan-scope" }, [
-        el("label", { for: scopeSelect.id }, "Weekly subject counts for"),
-        scopeSelect,
+        el("div", { class: "tt-plan-scope-picker" }, [scopeHeading, scopeSelect]),
         scopeHint,
         bellHint,
         saveStatus,
@@ -2178,6 +2148,20 @@ async function openAutoGenerateModal(profile, onComplete) {
   body.replaceChildren(form);
   scopeSelect.value = scope;
   writePlan(planForScope(scope));
+  const guideProfile = { uid: profile.uid, schoolId: base.schoolId };
+  const guideWorkspace = "timetable-generator-guide";
+  if (body.isConnected && !body.closest("[inert]") && !restoreWorkspaceSelection(guideProfile, guideWorkspace).seen) {
+    scopeHeading.setAttribute("data-tooltip-intro", "");
+    rememberWorkspaceSelection(guideProfile, guideWorkspace, { seen: true });
+    form.addEventListener("pointerdown", dismissScopeIntro, { once: true });
+    form.addEventListener("focusin", dismissScopeIntro, { once: true });
+    body.parentElement.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !scopeHeading.hasAttribute("data-tooltip-intro")) return;
+      event.preventDefault();
+      dismissScopeIntro();
+      scopeHeading.setAttribute("data-tooltip-dismissed", "");
+    });
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     updateAllocationStatus();

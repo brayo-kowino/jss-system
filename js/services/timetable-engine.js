@@ -552,6 +552,7 @@ export function createTimetableDraft({
   const keptFreePeriods = lockedSlots.filter((slot) => slot.isFree).length;
   return {
     slots: best.slots, issues, target, plan: rules, levelPlans: levels, cohortPlans: overrides,
+    planLevels: [...new Set(cohorts.map(({ grade }) => stageForGrade(grade)))],
     staffed: best.staffed, scheduled: best.filled,
     doubles: best.doubles, keptFreePeriods, keptActivities: lockedSlots.length - keptFreePeriods,
   };

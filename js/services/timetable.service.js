@@ -494,10 +494,10 @@ async function commitTimetableChange(schoolId, expectedRevision, update) {
   return revision;
 }
 
-export async function saveTimetableLessonPlans(userId, { plan, levelPlans, cohortPlans }, base) {
+export async function saveTimetableLessonPlans(userId, { plan, levelPlans, cohortPlans, savedPlanLevels }, base) {
   const schoolId = getCurrentSchoolId();
   if (!schoolId || base.schoolId !== schoolId) throw new Error("Open the timetable for your current school.");
-  const updates = { plan, levelPlans, cohortPlans };
+      const updates = { plan, levelPlans, cohortPlans, ...(savedPlanLevels ? { savedPlanLevels } : {}) };
   const revision = await commitTimetableChange(schoolId, base.revision, () => updates);
   await logAction(userId, "save_timetable_lesson_plan", "timetable_slots", schoolId);
   return { ...base, ...updates, revision };
@@ -582,6 +582,7 @@ export async function publishTimetableDraft(userId, draft, base) {
     }
     await commitTimetableChange(schoolId, base.revision, () => ({
       generation, plan: draft.plan, levelPlans: draft.levelPlans ?? base.levelPlans ?? [], cohortPlans: draft.cohortPlans || [],
+      ...(draft.planLevels ? { savedPlanLevels: draft.planLevels } : {}),
     }));
   } catch (error) {
     // A transport error can follow a successful commit. Check the pointer
