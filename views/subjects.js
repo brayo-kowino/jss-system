@@ -322,6 +322,7 @@ function openSubjectForm(profile, existing = null) {
               nameInput.value = cp.name;
               deptSelect.value = cp.department;
               for (const [stage, { input }] of levelControls) input.checked = cp.curriculumStages.includes(stage);
+              for (const [stage, { input }] of pathwayControls) input.value = subjectPathwayForStage(cp, stage);
               updatePathways();
             },
           }, `${cp.code} - ${cp.name}`)

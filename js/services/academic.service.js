@@ -289,7 +289,7 @@ export async function addStarterLearningAreas() {
     let added = 0;
     starters.forEach((subject, index) => {
       if (existing[index].exists()) return;
-      transaction.set(refs[index], { ...subject, schoolId, pathwaysByStage: {}, createdAt: serverTimestamp() });
+      transaction.set(refs[index], { ...subject, schoolId, createdAt: serverTimestamp() });
       added += 1;
     });
     return added;

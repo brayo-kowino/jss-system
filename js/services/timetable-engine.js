@@ -3,19 +3,19 @@ import {
   areAdjacentTeachingPeriods, isBreakPeriod, isDoubleEligibleSubject, isMathematics, isMorningPeriod, morningEnd,
   checkLessonPeriod, periodsForGrade, periodsOverlap, roomBookingKey, timeToMinutes, validateBellSchedule, validateTeacherLoads,
 } from "./timetable-rules.js";
-import { CURRICULUM_STAGES, stageForGrade, subjectAppliesToGrade, subjectsForGrade } from "./curriculum.js";
+import { CURRICULUM_STAGES, stageForGrade, starterLearningAreas, subjectAppliesToGrade } from "./curriculum.js";
 
-const DEFAULT_WEEKLY = {
-  ENG: 5, KIS: 4, KSL: 4, SCI: 5, AGR: 4, PTS: 4,
-  SST: 4, CRE: 4, IRE: 4, HRE: 4, RE: 4, CRA: 5, PPI: 1,
+const JUNIOR_WEEKLY = {
+  ENG: 5, KIS: 4, MATH: 5, SCI: 5, AGR: 4, PTS: 4, SST: 4, CRE: 4, CRA: 5,
 };
 const UPPER_PRIMARY_WEEKLY = {
-  ENG: 5, KIS: 4, KSL: 4, RE: 3, CRE: 3, IRE: 3, HRE: 3,
-  SCT: 4, AGR: 4, SST: 3, CRA: 6, PPI: 1,
+  ENG: 5, KIS: 4, CRE: 3, MATH: 5, "SCI-TECH": 4, AGR: 4, SST: 3, "UP-CRA": 6,
 };
 const LOWER_PRIMARY_WEEKLY = {
-  IND: 2, ENG: 5, KIS: 4, KSL: 4, MATH: 5, RE: 3, CRE: 3, IRE: 3, HRE: 3, ENV: 4, CREATIVE: 7, PPI: 1,
+  ENG: 5, KIS: 4, CRE: 3, "MATH-ACT": 5, "ENV-ACT": 4, "CREATIVE-ACT": 7,
 };
+const LEGACY_WEEKLY = { ...JUNIOR_WEEKLY, KSL: 4, IRE: 4, HRE: 4, RE: 4, PPI: 1 };
+const STARTER_SUBJECTS = new Map(starterLearningAreas("both").map((subject) => [subject.code, subject]));
 
 const AREA_CODES = new Map([
   ["english", "ENG"], ["integrated science", "SCI"], ["creative arts and sports", "CRA"],
@@ -37,27 +37,40 @@ function timetableStage(grade) {
 }
 
 const planDefaults = {
-  lowerPrimary: { weekly: LOWER_PRIMARY_WEEKLY, double: "CREATIVE" },
-  upperPrimary: { weekly: UPPER_PRIMARY_WEEKLY, double: "CRA" },
-  junior: { weekly: DEFAULT_WEEKLY, double: "SCI" },
+  lowerPrimary: { weekly: LOWER_PRIMARY_WEEKLY, double: "CREATIVE-ACT" },
+  upperPrimary: { weekly: UPPER_PRIMARY_WEEKLY, double: "UP-CRA" },
+  junior: { weekly: JUNIOR_WEEKLY, double: "SCI" },
 };
+
+export function timetableSubjectAppliesToGrade(subject, grade) {
+  const stage = timetableStage(grade);
+  const starter = STARTER_SUBJECTS.get(subject.code.trim().toUpperCase());
+  return subjectAppliesToGrade(subject, grade) && (!starter || stage === "custom" || starter.curriculumStages.includes(stage));
+}
+
+export function timetableSubjectName(subject) {
+  return STARTER_SUBJECTS.get(subject.code.trim().toUpperCase())?.name || subject.name || subject.code;
+}
 
 export function defaultTimetablePlan(subjects, grade) {
   const stage = timetableStage(grade);
-  const defaults = planDefaults[stage] || planDefaults.junior;
-  const eligible = new Set(subjectsForGrade(subjects, grade).map(({ code }) => code));
+  const defaults = planDefaults[stage];
+  const eligible = new Set(subjects.filter((subject) => timetableSubjectAppliesToGrade(subject, grade)).map(({ code }) => code));
   const codes = subjects.map(({ code, name }) => {
     const key = code.trim().toUpperCase();
+    if (defaults) return key;
     const area = (name || "").toLowerCase().replace(/&/g, "and").replace(/[-_/]/g, " ").replace(/\s+/g, " ").trim();
     return AREA_CODES.get(area) || key;
   });
-  const alternatives = [["KIS", "KSL"], ["RE", "CRE", "IRE", "HRE"]]
+  const alternatives = defaults ? [] : [["KIS", "KSL"], ["RE", "CRE", "IRE", "HRE"]]
     .filter((group) => codes.filter((key, index) => eligible.has(subjects[index].code) && group.includes(key)).length > 1).flat();
+  const { weekly, double } = defaults || { weekly: LEGACY_WEEKLY, double: "SCI" };
   return subjects.map(({ code, name }, index) => {
     const key = codes[index];
+    const suggestedCount = !defaults && isMathematics(code, name) ? 5 : Object.hasOwn(weekly, key) ? weekly[key] : 0;
     const count = eligible.has(code) && !alternatives.includes(key)
-      ? (isMathematics(code, name) ? 5 : defaults.weekly[key] || 0) : 0;
-    return { code, count, double: count >= 2 && key === defaults.double && isDoubleEligibleSubject(code, name), room: "" };
+      ? suggestedCount : 0;
+    return { code, count, double: count >= 2 && key === double && isDoubleEligibleSubject(code, name), room: "" };
   });
 }
 
@@ -437,7 +450,7 @@ export function createTimetableDraft({
   });
   const rulesByLevel = new Map(levels.map(({ stage, plan }) => [stage, plan]));
   if (rulesByLevel.size !== levels.length) throw new Error("Enter one weekly plan per curriculum level.");
-  const applies = (item, grade) => !byCode.has(item.code) || subjectAppliesToGrade(byCode.get(item.code), grade);
+  const applies = (item, grade) => !byCode.has(item.code) || timetableSubjectAppliesToGrade(byCode.get(item.code), grade);
   const overrides = cohortPlans.filter((item) => allowedCohorts.has(cohortKey(item)))
     .map(({ grade, stream = "", plan: entries }) => ({
       grade, stream, plan: normalizePlan(entries.filter((item) => applies(item, grade))),
@@ -487,7 +500,7 @@ export function createTimetableDraft({
       throw new Error(`${label} has ${expected} lessons planned for ${available} available periods. Check the subject counts against your school’s weekly plan.`);
     }
     for (const item of effectiveRules.filter(({ count }) => count)) {
-      const name = byCode.get(item.code).name || item.code;
+      const name = timetableSubjectName(byCode.get(item.code));
       if (item.double && !canDouble && (plan || explicitLevels.has(stage) || rulesByCohort.has(key) || item.count > days.length)) {
         throw new Error(`${name} needs two consecutive teaching periods with no gap or break in ${cohort.grade}.`);
       }

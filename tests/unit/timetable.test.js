@@ -19,7 +19,7 @@ import {
   MAX_TEACHER_WEEKLY_LESSONS,
   MAX_TEACHER_DAILY_LESSONS,
 } from "../../js/services/timetable.service.js";
-import { buildTimetableGrid, sharedTimetableDisplay } from "../../js/services/timetable-layout.js";
+import { buildTimetableGrid, masterTimetableBellSections, sharedTimetableDisplay } from "../../js/services/timetable-layout.js";
 import { renderTimetablePdf } from "../../js/services/timetable-pdf.js";
 import { FREE_PERIOD } from "../../js/services/timetable-rules.js";
 import { starterLearningAreas, subjectAppliesToGrade } from "../../js/services/curriculum.js";
@@ -65,6 +65,25 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
     ]);
     expect(grid.groups[0].rows[1].cells).toMatchObject([
       { empty: "—", unavailable: true }, { title: "English" },
+    ]);
+  });
+
+  it("groups master PDF rows by their effective bell schedule and keeps lessons saved under the shared bell", () => {
+    const periods = [
+      { id: "lower", curriculumStage: "lowerPrimary" },
+      { id: "upper", curriculumStage: "upperPrimary" },
+      { id: "shared" },
+    ];
+    const lower = { grade: "Grade 2", stream: "Blue" };
+    const upper = { grade: "Grade 5", stream: "Green" };
+    const junior = { grade: "Grade 7", stream: "Blue" };
+    const sections = masterTimetableBellSections(periods, [junior, upper, lower], [
+      { ...upper, periodId: "shared" },
+    ]);
+    expect(sections).toEqual([
+      { stage: "lowerPrimary", cohorts: [lower], periods: [periods[0]] },
+      { stage: "upperPrimary", cohorts: [upper], periods: [periods[1]] },
+      { stage: "", cohorts: [junior, upper], periods: [periods[2]] },
     ]);
   });
 
@@ -615,7 +634,7 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
         { code: "PTS", name: "Pre-Technical Studies" },
         { code: "SST", name: "Social Studies" },
         { code: "CRE", name: "CRE" },
-        { code: "CRA", name: "Creative Arts" },
+        { code: "UP-CRA", name: "Creative Arts" },
       ];
       const teachers = [
         {
@@ -623,8 +642,8 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
           fullName: "Allan Owino",
           teachingAssignments: [
             { grade: "Grade 5", stream: "", subjectCode: "MATH" },
-            { grade: "Grade 5", stream: "", subjectCode: "CRA" },
-            { grade: "Grade 5", stream: "", subjectCode: "PTS" },
+            { grade: "Grade 5", stream: "", subjectCode: "UP-CRA" },
+            { grade: "Grade 5", stream: "", subjectCode: "AGR" },
           ],
         },
       ];
@@ -645,7 +664,7 @@ describe("Timetable Conflict Detection & Scheduling Engine", () => {
       expect(mathDistinctPeriods.size).toBeGreaterThanOrEqual(4);
 
       // Verify Creative Arts is also distributed across multiple distinct periods
-      const craSlots = generated.filter((s) => s.subjectCode === "CRA");
+      const craSlots = generated.filter((s) => s.subjectCode === "UP-CRA");
       const craDistinctPeriods = new Set(craSlots.map((s) => s.periodId));
       expect(craDistinctPeriods.size).toBeGreaterThanOrEqual(4);
 

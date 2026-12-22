@@ -1,5 +1,7 @@
 import { CURRICULUM_STAGES } from "./curriculum.js";
-import { DAYS, FREE_PERIOD, canMergeLessons, isBreakPeriod, namedTimetableRoom, periodsForGrade, periodsOverlap } from "./timetable-rules.js";
+import {
+  DAYS, FREE_PERIOD, canMergeLessons, isBreakPeriod, namedTimetableRoom, periodsForGrade, periodsOverlap, timetableDisplayPeriods,
+} from "./timetable-rules.js";
 
 const PALETTE = {
   sciences: "#e2ead9",
@@ -29,6 +31,25 @@ export function getTimetableSubjectCategory(code, department = "") {
   if (/tech|applied/.test(name)) return "technical";
   if (/creat|art|sport/.test(name)) return "creative";
   return "";
+}
+
+export function masterTimetableBellSections(periods, cohorts, slots) {
+  const byStage = new Map();
+  for (const cohort of cohorts) {
+    const classSlots = slots.filter(({ grade, stream }) =>
+      grade === cohort.grade && (stream || "") === (cohort.stream || ""));
+    const displayed = timetableDisplayPeriods(periods, [cohort.grade], classSlots);
+    const stages = new Set(displayed.map(({ curriculumStage }) => curriculumStage || ""));
+    if (!stages.size) stages.add("");
+    for (const stage of stages) {
+      if (!byStage.has(stage)) byStage.set(stage, []);
+      byStage.get(stage).push(cohort);
+    }
+  }
+  const order = new Set([...Object.keys(CURRICULUM_STAGES), "", ...byStage.keys()]);
+  return [...order].filter((stage) => byStage.has(stage)).map((stage) => ({
+    stage, cohorts: byStage.get(stage), periods: periods.filter((period) => (period.curriculumStage || "") === stage),
+  }));
 }
 
 export function buildTimetableGrid({

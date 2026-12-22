@@ -75,6 +75,7 @@ import {
   DEFAULT_PERIODS, defaultTimetablePlan,
 } from "../../js/services/timetable.service.js";
 import { listClasses, listSubjects } from "../../js/services/academic.service.js";
+import { starterLearningAreas } from "../../js/services/curriculum.js";
 import { triggerBlobDownload } from "../../js/services/pdf.util.js";
 import * as timetableView from "../../views/timetable.js";
 
@@ -372,17 +373,21 @@ describe("Publishing a timetable draft", () => {
   });
 
   it("takes the user from a 41-of-40 warning to Upper Primary suggestions while preserving the Grade 7 plan", async () => {
-    const courses = ["MATH", "ENG", "KIS", "CRE", "SST", "AGR", "CRA", "PPI", "SCI", "PTS", "SCT"]
-      .map((code) => ({ code, name: code }));
+    const courses = starterLearningAreas("both");
     const classes = [{ grade: "Grade 7", streams: [] }, { grade: "Grade 5", streams: [] }];
     listClasses.mockResolvedValueOnce(classes);
     listSubjects.mockResolvedValueOnce(courses);
     DEFAULT_PERIODS.forEach((period, i) => firestore.docs.set(`periods/p${i + 1}`, { ...period, schoolId: "school" }));
     await listPeriods(true);
-    const shared = defaultTimetablePlan(courses);
-    const junior = shared.map((item) => item.code === "PPI" ? { ...item, count: 0 } : item);
+    const shared = defaultTimetablePlan(courses, "Grade 7");
+    const upper = defaultTimetablePlan(courses, "Grade 5").map((item) => {
+      if (item.code === "UP-CRA") return { ...item, count: 10 };
+      if (item.code === "AGR") return { ...item, count: 7, double: true };
+      return item;
+    });
     firestore.docs.set("timetable_slots/school__timetable_state", {
-      schoolId: "school", plan: shared, cohortPlans: [{ grade: "Grade 7", plan: junior }],
+      schoolId: "school", plan: shared, levelPlans: [{ stage: "upperPrimary", plan: upper }],
+      cohortPlans: [{ grade: "Grade 7", plan: shared }],
     });
     document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
     const button = (label) => [...document.querySelectorAll("button")].find((n) => n.textContent.includes(label));
@@ -394,11 +399,11 @@ describe("Publishing a timetable draft", () => {
     expect(button("Preview timetable").disabled).toBe(true);
     button("Review Upper Primary").click();
     button("Use Upper Primary suggestions").click();
-    expect(status.textContent).toContain("35 of 40 weekly periods planned");
+    expect(status.textContent).toContain("34 of 40 weekly periods planned");
     expect(button("Preview timetable").disabled).toBe(false);
-    expect(document.querySelector('[aria-label="Weekly periods for PTS"]').value).toBe("0");
+    expect(document.querySelector('[aria-label="Weekly periods for Pre-Technical Studies"]').closest("tr").hidden).toBe(true);
     button("Preview timetable").click();
-    await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("75 of 75 requested lessons placed"));
+    await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("74 of 74 requested lessons placed"));
     expect(firestore.docs.get("timetable_slots/school__timetable_state").plan).toEqual(shared);
   });
 
@@ -407,8 +412,10 @@ describe("Publishing a timetable draft", () => {
       { grade: "Grade 2", streams: [] }, { grade: "Grade 5", streams: [] },
       { grade: "Grade 6", streams: ["Blue", "Green"] }, { grade: "Grade 7", streams: ["Blue"] },
     ]);
+    listSubjects.mockResolvedValueOnce(starterLearningAreas("both").filter(({ code }) => ["MATH", "MATH-ACT"].includes(code)));
     firestore.docs.set("timetable_slots/school__timetable_state", {
-      schoolId: "school", plan: [{ code: "MATH", count: 5, double: false, room: "" }],
+      schoolId: "school", plan: ["MATH", "MATH-ACT"].map((code) => ({ code, count: 5, double: false, room: "" })),
+      levelPlans: [],
       cohortPlans: [{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 1, double: false, room: "" }] }],
     });
     firestore.docs.set("periods/lower", { schoolId: "school", name: "Period 1",
@@ -428,9 +435,9 @@ describe("Publishing a timetable draft", () => {
       "Bell schedules from Period Configuration · Lower Primary · Upper Primary (uses shared bell schedule) · Junior School (JSS)",
     );
     const plans = [
-      ["Lower Primary", "Lower Primary", 2],
-      ["Upper Primary", "Shared bell schedule", 3],
-      ["Junior School (JSS)", "Junior School (JSS)", 4],
+      ["Lower Primary", "Lower Primary", "Mathematical Activities", 2],
+      ["Upper Primary", "Shared bell schedule", "Mathematics", 3],
+      ["Junior School (JSS)", "Junior School (JSS)", "Mathematics", 4],
     ];
     const select = (name) => {
       const option = [...picker.options].find(node => node.textContent === name);
@@ -438,10 +445,10 @@ describe("Publishing a timetable draft", () => {
       picker.dispatchEvent(new Event("change"));
       return option;
     };
-    const input = document.querySelector('[aria-label="Weekly periods for Mathematics"]');
-    for (const [name, bell, count] of plans) {
+    for (const [name, bell, subjectName, count] of plans) {
       expect(select(name).parentElement).toBe(picker);
       expect(document.querySelector(".tt-plan-bell-hint").textContent).toBe(`${bell} · 5 teaching periods per week`);
+      const input = document.querySelector(`[aria-label="Weekly periods for ${subjectName}"]`);
       input.value = String(count);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       if (name === "Upper Primary") {
@@ -454,11 +461,13 @@ describe("Publishing a timetable draft", () => {
         button("Save lesson plan").click();
         await vi.waitFor(() => expect(saveStatus.textContent).toBe("Lesson plan saved"));
         const saved = await loadTimetableDraftInputs();
-        expect(saved.levelPlans).toMatchObject([{ stage: "upperPrimary", plan: [{ code: "MATH", count: 3 }] }]);
+        expect(saved.levelPlans.map(({ stage }) => stage)).toEqual(["upperPrimary"]);
+        expect(saved.levelPlans[0].plan.find(({ code }) => code === "MATH").count).toBe(3);
         expect(saved.slots).toEqual([{ ...legacy, id: "legacy-slot" }]);
       }
     }
     expect(select("Grade 6 Blue").parentElement.label).toBe("Class exceptions · Upper Primary");
+    const input = document.querySelector('[aria-label="Weekly periods for Mathematics"]');
     expect(input.value).toBe("1");
     expect(button("Use Upper Primary plan").hidden).toBe(false);
     input.value = "2";
@@ -466,7 +475,9 @@ describe("Publishing a timetable draft", () => {
     button("Save lesson plan").click();
     await vi.waitFor(async () => {
       const saved = await loadTimetableDraftInputs();
-      expect(saved.cohortPlans).toMatchObject([{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 2 }] }]);
+      expect(saved.cohortPlans).toHaveLength(1);
+      expect(saved.cohortPlans[0]).toMatchObject({ grade: "Grade 6", stream: "Blue" });
+      expect(saved.cohortPlans[0].plan.find(({ code }) => code === "MATH").count).toBe(2);
       expect(saved.levelPlans.map(({ stage }) => stage)).toEqual(["upperPrimary"]);
       expect(button("Save lesson plan")).toBeDefined();
     });
@@ -474,6 +485,14 @@ describe("Publishing a timetable draft", () => {
     expect(input.value).toBe("3");
     button("Preview timetable").click();
     await vi.waitFor(() => expect(button("Replace saved timetable")).toBeDefined());
+    const previewScope = document.querySelector("#tt-draft-scope");
+    previewScope.value = "combined";
+    previewScope.dispatchEvent(new Event("change"));
+    triggerBlobDownload.mockClear();
+    button("Download draft PDF").click();
+    await vi.waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledOnce());
+    const [draftPdf] = triggerBlobDownload.mock.calls[0];
+    expect((await draftPdf.text()).match(/\/Type \/Page\b/g)).toHaveLength(3);
     button("Replace saved timetable").click();
     await vi.waitFor(async () => {
       const slots = await getMasterTimetable(true);
@@ -485,10 +504,20 @@ describe("Publishing a timetable draft", () => {
       expect(slots.filter(slot => slot.periodId === "p1" && slot.stream === "Blue")).toHaveLength(2);
     });
     const saved = await loadTimetableDraftInputs();
-    expect(saved.levelPlans.map(({ stage, plan }) => [stage, plan[0].count])).toEqual([
-      ["lowerPrimary", 2], ["upperPrimary", 3], ["junior", 4],
+    expect(saved.levelPlans.map(({ stage, plan }) => [stage, plan.map(({ code, count }) => [code, count])])).toEqual([
+      ["lowerPrimary", [["MATH-ACT", 2], ["MATH", 5]]],
+      ["upperPrimary", [["MATH-ACT", 5], ["MATH", 3]]],
+      ["junior", [["MATH-ACT", 5], ["MATH", 4]]],
     ]);
     expect(saved.cohortPlans).toMatchObject([{ grade: "Grade 6", stream: "Blue", plan: [{ code: "MATH", count: 2 }] }]);
+    await vi.waitFor(() => expect(button("Combined")).toBeDefined());
+    button("Combined").click();
+    triggerBlobDownload.mockClear();
+    button("Download master PDF").click();
+    await vi.waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledOnce());
+    const [masterPdf, filename] = triggerBlobDownload.mock.calls[0];
+    expect(filename).toContain("Combined");
+    expect((await masterPdf.text()).match(/\/Type \/Page\b/g)).toHaveLength(3);
   });
 
   it("filters manual lesson choices and class plan rows by curriculum", async () => {
@@ -520,6 +549,46 @@ describe("Publishing a timetable draft", () => {
     const visible = [...document.querySelectorAll(".tt-plan-table tbody tr:not([hidden])")].map((row) =>
       row.querySelector("th").textContent);
     expect(visible).toEqual(["Science and Technology"]);
+  });
+
+  it("shows and suggests only the matching starter subjects even for older subject records", async () => {
+    listClasses.mockResolvedValueOnce(["Grade 2", "Grade 5", "Grade 7"].map((grade) => ({ grade, streams: [] })));
+    listSubjects.mockResolvedValueOnce(starterLearningAreas("both").map(({ code, name }) => ({
+      code, name: code === "AGR" ? "Agriculture" : code === "CRA" ? "Creative Arts" : name,
+      ...(code === "SCI" ? { curriculumStages: ["upperPrimary", "junior"] } : {}),
+    })));
+    DEFAULT_PERIODS.forEach((period, index) => firestore.docs.set(`periods/p${index + 1}`, { ...period, schoolId: "school" }));
+    await listPeriods(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "master" } }));
+    const button = (label) => [...document.querySelectorAll("button")].find((node) => node.textContent.includes(label));
+    button("Generate timetable").click();
+    await vi.waitFor(() => expect(button("Preview timetable")).toBeDefined());
+    const scope = document.querySelector("#tt-plan-scope");
+    const expected = [
+      ["lowerPrimary", "Lower Primary", {
+        English: 5, Kiswahili: 4, CRE: 3, "Mathematical Activities": 5,
+        "Environmental Activities": 4, "Creative Activities": 7,
+      }],
+      ["upperPrimary", "Upper Primary", {
+        English: 5, Kiswahili: 4, CRE: 3, Mathematics: 5, "Science and Technology": 4,
+        "Agriculture and Nutrition": 4, "Social Studies": 3, "Creative Arts": 6,
+      }],
+      ["junior", "Junior School (JSS)", {
+        English: 5, Kiswahili: 4, CRE: 4, Mathematics: 5, "Integrated Science": 5,
+        "Agriculture and Nutrition": 4, "Social Studies": 4, "Creative Arts and Sports": 5, "Pre-Technical Studies": 4,
+      }],
+    ];
+    for (const [stage, label, counts] of expected) {
+      scope.value = stage;
+      scope.dispatchEvent(new Event("change"));
+      document.querySelector('[aria-label="Weekly periods for English"]').value = "1";
+      button(`Use ${label} suggestions`).click();
+      const rows = [...document.querySelectorAll(".tt-plan-table tbody tr:not([hidden])")];
+      expect(Object.fromEntries(rows.map((row) => [row.querySelector("th").textContent, Number(row.querySelector("input").value)])))
+        .toEqual(counts);
+    }
+    button("Preview timetable").click();
+    await vi.waitFor(() => expect(document.querySelector(".tt-plan-review")?.textContent).toContain("102 of 102 requested lessons placed"));
   });
 
   it("opens the editor without null text and keeps a marked free slot when previewing", async () => {

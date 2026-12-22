@@ -1,5 +1,6 @@
 const MARGIN = 26;
 const FOOTER = 22;
+const BREAK_WEIGHT = 0.67;
 
 async function readLogo(url) {
   if (!url) return null;
@@ -12,26 +13,78 @@ async function readLogo(url) {
   return null;
 }
 
-export async function renderTimetablePdf(grid, letterhead, { format = "a4" } = {}) {
-  const [{ jsPDF }, logo] = await Promise.all([import("jspdf"), readLogo(letterhead.logo)]);
+function paginateDays(groups, pageHeight) {
+  const pages = [[]];
+  let remaining = pageHeight;
+  function nextPage() {
+    pages.push([]);
+    remaining = pageHeight;
+  }
+  for (const { day, rows } of groups) {
+    const dayHeight = rows.reduce((sum, row) => sum + row.height, 0);
+    if (dayHeight <= pageHeight && dayHeight > remaining) nextPage();
+    let block;
+    for (const row of rows) {
+      if (row.height > remaining && pages.at(-1).length) {
+        nextPage();
+        block = undefined;
+      }
+      if (!block) {
+        block = { day, rows: [], height: 0 };
+        pages.at(-1).push(block);
+      }
+      block.rows.push(row);
+      block.height += row.height;
+      remaining -= row.height;
+    }
+  }
+  return pages;
+}
+
+export async function renderTimetablePdf(gridOrSections, letterhead, { format = "a4" } = {}) {
+  const [{ jsPDF }, logoBytes] = await Promise.all([import("jspdf"), readLogo(letterhead.logo)]);
   const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format, compress: true, putOnlyUsedFonts: true });
   pdf.setProperties({ title: `${letterhead.school} - ${letterhead.title}` });
+  let logo;
+  if (logoBytes) {
+    try {
+      const { width, height, fileType } = pdf.getImageProperties(logoBytes);
+      const scale = 32 / Math.max(width, height);
+      logo = { bytes: logoBytes, fileType, width: width * scale, height: height * scale };
+    } catch {
+      // Continue with the text letterhead if the logo could not be decoded.
+    }
+  }
+  const sections = Array.isArray(gridOrSections) ? gridOrSections : [{ grid: gridOrSections }];
+  for (const [index, section] of sections.entries()) {
+    if (index) pdf.addPage();
+    renderSection(pdf, section, letterhead, logo);
+  }
+
+  const pages = pdf.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    pdf.setPage(page);
+    pdf.setFont("times", "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor("#566166");
+    pdf.text(`${page} / ${pages}`, pdf.internal.pageSize.getWidth() - MARGIN, pdf.internal.pageSize.getHeight() - MARGIN, { align: "right" });
+  }
+  return pdf.output("blob");
+}
+
+function renderSection(pdf, { grid, label }, letterhead, logo) {
   const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
   const width = pageWidth - MARGIN * 2;
-  const bottom = pageHeight - MARGIN - FOOTER;
+  const bottom = pdf.internal.pageSize.getHeight() - MARGIN - FOOTER;
   const master = grid.kind === "master";
-  const dayWidth = master ? 47 : 64;
-  const classWidth = master ? 74 : 0;
-  const baseSize = master ? 8.5 : 10;
-  const weight = grid.columns.reduce((sum, p) => sum + (p.isBreak ? 0.67 : 1), 0);
+  const dayWidth = master ? 47 : grid.columns.length ? 64 : width;
+  const classWidth = master ? (grid.columns.length ? 74 : width - dayWidth) : 0;
+  const weight = grid.columns.reduce((sum, p) => sum + (p.isBreak ? BREAK_WEIGHT : 1), 0);
   const unit = (width - dayWidth - classWidth) / Math.max(weight, 1);
-  const bodySize = Math.min(baseSize, Math.max(6, unit / 7.2));
-  const detailSize = bodySize - 0.8;
   const periodColumns = [];
   let columnX = MARGIN + dayWidth + classWidth;
   for (const period of grid.columns) {
-    const w = unit * (period.isBreak ? 0.67 : 1);
+    const w = unit * (period.isBreak ? BREAK_WEIGHT : 1);
     periodColumns.push({ ...period, x: columnX, w });
     columnX += w;
   }
@@ -65,107 +118,108 @@ export async function renderTimetablePdf(grid, letterhead, { format = "a4" } = {
     textBlock(entries, x, y, w, h);
   }
 
-  const headerLabels = [
+  pdf.setFont("times", "bold");
+  const headings = [
     { x: MARGIN, w: dayWidth, name: "DAY" },
     ...(master ? [{ x: MARGIN + dayWidth, w: classWidth, name: "CLASS / STREAM" }] : []),
     ...periodColumns,
-  ].map((column) => ({
-    ...column,
-    entries: [
-      line(column.time, column.w - 5, bodySize, "bold"),
-      line(column.name, column.w - 5, column.time ? detailSize : bodySize, column.time ? "normal" : "bold"),
-    ],
-  }));
-  const headerHeight = Math.max(22, ...headerLabels.map(({ entries }) => textHeight(entries) + 7));
-  let hasLogo = !!logo;
-  function startPage() {
-    let y = MARGIN - 3;
-    if (hasLogo) {
-      try {
-        const info = pdf.getImageProperties(logo);
-        const scale = Math.min(32 / info.width, 32 / info.height);
-        const logoWidth = scale * info.width;
-        const logoHeight = scale * info.height;
-        pdf.addImage(logo, info.fileType, (pageWidth - logoWidth) / 2, y, logoWidth, logoHeight, "school-logo", "FAST");
-        y += logoHeight + 4;
-      } catch {
-        hasLogo = false;
-      }
-    }
-    const header = [
-      line(letterhead.school.toUpperCase(), width, 14, "bold"),
-      line(letterhead.contact, width, 8, "normal"),
-      line(letterhead.motto, width, 8, "italic"),
-      line(letterhead.title.toUpperCase(), width, 11, "bold"),
-      line(letterhead.subtitle, width, 9.5, "bold"),
-      line(letterhead.term, width, 8.5, "normal"),
-    ];
-    const height = textHeight(header) + 4;
-    textBlock(header, MARGIN, y, width, height);
-    y += height + 7;
-    pdf.setDrawColor("#454d51");
-    pdf.setLineWidth(0.42);
-    for (const column of headerLabels) {
-      cell(column.x, y, column.w, headerHeight, column.entries, column.isBreak ? "#e9ecee" : "#f4f5f4");
-    }
-    return y + headerHeight;
+  ].map((column) => ({ ...column, timeWidth: column.time ? pdf.getStringUnitWidth(column.time) : 0 }));
+  const header = [
+    line(letterhead.school.toUpperCase(), width, 14, "bold"),
+    line(letterhead.contact, width, 8, "normal"),
+    line(letterhead.motto, width, 8, "italic"),
+    line(letterhead.title.toUpperCase(), width, 11, "bold"),
+    line(label || letterhead.subtitle, width, 10, "bold"),
+    line(letterhead.term, width, 8.5, "normal"),
+  ];
+  const letterheadHeight = textHeight(header) + 4;
+  const letterheadY = MARGIN - 3 + (logo ? logo.height + 4 : 0);
+  const tableY = letterheadY + letterheadHeight + 7;
+
+  function measure(bodySize) {
+    const detailSize = bodySize - 0.8;
+    const headerLabels = headings.map((column) => {
+      const timeSize = column.timeWidth ? Math.min(bodySize, Math.max(6, (column.w - 6) / column.timeWidth)) : bodySize;
+      return {
+        ...column,
+        entries: [
+          line(column.time, column.w - 5, timeSize, "bold"),
+          line(column.name, column.w - 5, column.time ? detailSize : bodySize, column.time ? "normal" : "bold"),
+        ],
+      };
+    });
+    const headerHeight = Math.max(22, ...headerLabels.map(({ entries }) => textHeight(entries) + 7));
+    const breakLabels = periodColumns.filter(({ isBreak }) => isBreak).map((period) => ({
+      ...period, entries: [line(period.name, period.w - 5, detailSize, "bold")],
+    }));
+    const minRowHeight = Math.max(master ? 21 : 38, ...breakLabels.map(({ entries }) => textHeight(entries) + 7));
+    const groups = grid.groups.map(({ day, rows }) => ({
+      day,
+      rows: rows.map((row) => {
+        const classLabel = master ? [line(row.label, classWidth - 7, bodySize, "bold")] : [];
+        const cells = row.cells.map((item) => {
+          const column = periodColumns[item.index];
+          const w = column.w + (item.colspan === 2 ? periodColumns[item.index + 1].w : 0);
+          const entries = [
+            line(item.title, w - 7, bodySize, "bold"),
+            line(item.detail || (!item.slot ? item.empty : ""), w - 7, detailSize, "normal",
+              item.isUnstaffed ? "#a02624" : "#3d484f"),
+          ];
+          return { ...item, x: column.x, w, entries };
+        });
+        const height = Math.max(minRowHeight, textHeight(classLabel) + 7,
+          ...cells.map(({ entries }) => textHeight(entries) + 7));
+        return { classLabel, cells, height };
+      }),
+    }));
+    const pageHeight = bottom - tableY - headerHeight;
+    const fits = pageHeight > 0 && groups.every(({ rows }) => rows.every(({ height }) => height <= pageHeight));
+    return { bodySize, headerLabels, headerHeight, breakLabels, fits, pages: paginateDays(groups, pageHeight) };
   }
 
-  let y = startPage();
-  const firstRowY = y;
-  function nextPage() {
-    pdf.addPage(format, "landscape");
-    y = startPage();
+  const baseline = Math.min(master ? 8.5 : 10, Math.max(6, unit / 7.2));
+  let layout = measure(baseline);
+  for (let size = baseline - 0.5; !layout.fits && size >= 5; size -= 0.5) layout = measure(size);
+  if (!layout.fits) throw new Error("Some timetable text is too long to fit on this paper size.");
+  const largestSize = Math.min(12, Math.floor(unit / 6.4 * 2) / 2);
+  for (let size = largestSize; size > layout.bodySize; size -= 0.5) {
+    const candidate = measure(size);
+    if (candidate.fits && candidate.pages.length <= layout.pages.length) {
+      layout = candidate;
+      break;
+    }
   }
-  for (const { day, rows } of grid.groups) {
-    const measured = rows.map((row) => {
-      const label = master ? [line(row.label, classWidth - 7, bodySize, "bold")] : [];
-      const cells = row.cells.map((item) => {
-        const column = periodColumns[item.index];
-        const w = column.w + (item.colspan === 2 ? periodColumns[item.index + 1].w : 0);
-        const entries = [
-          line(item.title, w - 7, bodySize, "bold"),
-          line(item.detail || (!item.slot ? item.empty : ""), w - 7, detailSize, "normal",
-            item.isUnstaffed ? "#a02624" : "#3d484f"),
-        ];
-        return { ...item, x: column.x, w, entries };
-      });
-      const height = Math.max(master ? 21 : 38, textHeight(label) + 7,
-        ...cells.map(({ entries }) => textHeight(entries) + 7));
-      return { label, cells, height };
-    });
-    const dayHeight = measured.reduce((sum, row) => sum + row.height, 0);
-    if (dayHeight <= bottom - firstRowY && y + dayHeight > bottom) nextPage();
-    for (let start = 0; start < measured.length;) {
-      if (y + measured[start].height > bottom && y > firstRowY) nextPage();
-      let end = start;
-      let height = 0;
-      while (end < measured.length && (height + measured[end].height <= bottom - y || end === start)) {
-        height += measured[end++].height;
+
+  for (const [index, blocks] of layout.pages.entries()) {
+    if (index) pdf.addPage();
+    if (logo) {
+      try {
+        pdf.addImage(logo.bytes, logo.fileType, (pageWidth - logo.width) / 2, MARGIN - 3, logo.width, logo.height, "school-logo", "FAST");
+      } catch {
+        logo = null;
       }
-      const dayText = master ? day.slice(0, 3).toUpperCase().split("").join("\n") : day;
-      cell(MARGIN, y, dayWidth, height, [line(dayText, dayWidth - 6, bodySize, "bold")], "#f4f5f4");
-      for (const period of periodColumns.filter((p) => p.isBreak)) {
-        cell(period.x, y, period.w, height, [line(period.name, period.w - 5, detailSize, "bold")], "#e9ecee");
+    }
+    textBlock(header, MARGIN, letterheadY, width, letterheadHeight);
+    pdf.setDrawColor("#454d51");
+    pdf.setLineWidth(0.42);
+    for (const column of layout.headerLabels) {
+      cell(column.x, tableY, column.w, layout.headerHeight, column.entries, column.isBreak ? "#e9ecee" : "#f4f5f4");
+    }
+    let y = tableY + layout.headerHeight;
+    for (const { day, rows, height } of blocks) {
+      const dayText = master ? day.slice(0, 3).toUpperCase() : day;
+      cell(MARGIN, y, dayWidth, height, [line(dayText, dayWidth - 6, layout.bodySize, "bold")], "#f4f5f4");
+      for (const { x, w, entries } of layout.breakLabels) {
+        cell(x, y, w, height, entries, "#e9ecee");
       }
-      for (const row of measured.slice(start, end)) {
-        if (master) cell(MARGIN + dayWidth, y, classWidth, row.height, row.label);
+      for (const row of rows) {
+        if (master) cell(MARGIN + dayWidth, y, classWidth, row.height, row.classLabel);
         for (const item of row.cells) cell(item.x, y, item.w, row.height, item.entries, item.fill);
         y += row.height;
       }
       pdf.setLineWidth(0.8);
       pdf.line(MARGIN, y, MARGIN + width, y);
       pdf.setLineWidth(0.42);
-      start = end;
     }
   }
-  const pages = pdf.getNumberOfPages();
-  for (let page = 1; page <= pages; page++) {
-    pdf.setPage(page);
-    pdf.setFont("times", "normal");
-    pdf.setFontSize(8);
-    pdf.setTextColor("#566166");
-    pdf.text(`${page} / ${pages}`, pageWidth - MARGIN, pageHeight - MARGIN, { align: "right" });
-  }
-  return pdf.output("blob");
 }

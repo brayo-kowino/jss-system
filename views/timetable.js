@@ -1,7 +1,7 @@
 import { offlineMode } from "../js/components/offline-workspace.js";
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
 import {
-  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectAppliesToGrade, subjectsForGrade,
+  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectsForGrade,
 } from "../js/services/curriculum.js";
 import { listTeachers, getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
@@ -46,10 +46,11 @@ import {
 } from "../js/services/timetable.service.js";
 import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
 import { renderTimetablePdf } from "../js/services/timetable-pdf.js";
-import { buildTimetableGrid, getTimetableSubjectCategory, timetableLetterhead } from "../js/services/timetable-layout.js";
+import { buildTimetableGrid, getTimetableSubjectCategory, masterTimetableBellSections, timetableLetterhead } from "../js/services/timetable-layout.js";
 import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isMathematics, isMorningPeriod, morningEnd,
   namedTimetableRoom, periodsForGrade, timetableDisplayPeriods, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
+import { timetableSubjectAppliesToGrade, timetableSubjectName } from "../js/services/timetable-engine.js";
 import { confirmAction, openModal } from "../js/components/modal.js";
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
 import { copyDeepLink } from "../js/services/deep-link.service.js";
@@ -1795,10 +1796,10 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
 async function openAutoGenerateModal(profile, onComplete) {
   const cohorts = getAllCohorts();
   const gradeSubjects = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) => [
-    grade, new Set(subjectsForGrade(subjects, grade).map(({ code }) => code)),
+    grade, new Set(subjects.filter((subject) => timetableSubjectAppliesToGrade(subject, grade)).map(({ code }) => code)),
   ]));
   const eligibleSubjects = new Set([...gradeSubjects.values()].flatMap((codes) => [...codes]));
-  const planSubjects = subjects;
+  const planSubjects = subjects.map((subject) => ({ ...subject, name: timetableSubjectName(subject) }));
   let bell = periods;
   let teaching = bell.filter((period) => !isBreakPeriod(period));
   if (!cohorts.length || !eligibleSubjects.size || !teaching.length) {
@@ -2239,12 +2240,10 @@ async function openAutoGenerateModal(profile, onComplete) {
       });
       const previewScopes = masterScopeOptions(cohorts);
       const chart = el("div", { class: "tt-draft-chart" });
-      let grid;
-      let letterhead;
       function showPreview(scope) {
         const view = getMasterView(scope, draft.slots);
-        grid = scheduleGrid("master", draft.slots, { cohorts: view.cohorts, bell, useNamedRooms });
-        letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
+        const grid = scheduleGrid("master", draft.slots, { cohorts: view.cohorts, bell, useNamedRooms });
+        const letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
         chart.replaceChildren(renderTimetableChart(grid, letterhead));
       }
       const previewScope = el("select", {
@@ -2260,7 +2259,9 @@ async function openAutoGenerateModal(profile, onComplete) {
           const restorePdf = busyButton(event.currentTarget, "Preparing PDF…");
           previewError.textContent = "";
           try {
-            const pdf = await renderTimetablePdf(grid, letterhead, { format: masterPaperSize });
+            const view = getMasterView(previewScope.value, draft.slots);
+            const letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
+            const pdf = await renderMasterSchedulePdf(draft.slots, { cohorts: view.cohorts, bell, useNamedRooms }, letterhead, masterPaperSize);
             triggerBlobDownload(pdf, "Draft_Master_Timetable.pdf");
           } catch (pdfError) {
             console.error("Draft timetable PDF export failed:", pdfError);
@@ -2310,7 +2311,9 @@ function periodsForTeacher(bell, teacher, slots) {
   return timetableDisplayPeriods(bell, grades, slots);
 }
 
-function scheduleGrid(kind, slots, { cohorts, target, days = DAYS, bell = periods, useNamedRooms = namedRoomsEnabled } = {}) {
+function scheduleGrid(kind, slots, {
+  cohorts, target, days = DAYS, bell = periods, useNamedRooms = namedRoomsEnabled, displayPeriods,
+} = {}) {
   const grades = new Set(cohorts?.map(({ grade }) => grade));
   const matchesTarget = (slot) => {
     if (kind === "teacher") return slot.teacherId === target.id;
@@ -2323,8 +2326,8 @@ function scheduleGrid(kind, slots, { cohorts, target, days = DAYS, bell = period
     kind === "master" ? keyFor(slot.day, slot.periodId, slot) : keyFor(slot.day, slot.periodId, {}), slot,
   ]));
   const conflictIds = new Set(detectTimetableConflicts(slots, { periods: bell, useNamedRooms }).flatMap(({ slotIds }) => slotIds));
-  const displayedPeriods = kind === "teacher" ? periodsForTeacher(bell, target, filtered) :
-    timetableDisplayPeriods(bell, kind === "class" ? [target.grade] : [...grades], filtered);
+  const displayedPeriods = displayPeriods ?? (kind === "teacher" ? periodsForTeacher(bell, target, filtered) :
+    timetableDisplayPeriods(bell, kind === "class" ? [target.grade] : [...grades], filtered));
   return buildTimetableGrid({
     kind, periods: displayedPeriods, days, cohorts, conflictIds, teacherSlots: kind === "teacher" ? filtered : [],
     getSlot: (day, periodId, cohort) => lookup.get(keyFor(day, periodId, kind === "master" ? cohort : {})),
@@ -2348,11 +2351,24 @@ function scheduleLetterhead(kind, target) {
 }
 
 function createSchedulePdf(kind, slots, target) {
-  const options = kind === "master"
-    ? { cohorts: target.cohorts, days: target.day === "All" ? DAYS : [target.day] }
-    : { target };
-  const format = kind === "master" ? target.paperSize : "a4";
-  return renderTimetablePdf(scheduleGrid(kind, slots, options), scheduleLetterhead(kind, target), { format });
+  const letterhead = scheduleLetterhead(kind, target);
+  if (kind === "master") {
+    const days = target.day === "All" ? DAYS : [target.day];
+    return renderMasterSchedulePdf(slots, { cohorts: target.cohorts, days }, letterhead, target.paperSize);
+  }
+  return renderTimetablePdf(scheduleGrid(kind, slots, { target }), letterhead);
+}
+
+function renderMasterSchedulePdf(slots, options, letterhead, format) {
+  const { bell = periods, days = DAYS } = options;
+  const sections = masterTimetableBellSections(bell, options.cohorts, slots.filter(({ day }) => days.includes(day)))
+    .map(({ stage, cohorts, periods: displayPeriods }) => ({
+      grid: scheduleGrid("master", slots, { ...options, cohorts, displayPeriods }),
+      label: !displayPeriods.length ? "No bell schedule configured" : stage
+        ? `${bellLabel(stage) || "Other"} bell schedule` : SHARED_BELL_LABEL,
+    }));
+  const documentGrid = sections.length ? sections : scheduleGrid("master", slots, options);
+  return renderTimetablePdf(documentGrid, letterhead, { format });
 }
 
 async function downloadTimetablePdf(button, kind, target) {
