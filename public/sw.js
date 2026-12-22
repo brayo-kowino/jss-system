@@ -9,6 +9,7 @@
 // Install the versioned login shell before retiring the previous worker.
 // Cache the offline workspace bundles separately after sign-in.
 const BUILD_ASSETS = [];
+const PUBLIC_BUILD_ASSETS = [];
 const WORKSPACE_ASSETS = [];
 const CACHE_VERSION = "eeskia-v4.0.0";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
@@ -49,7 +50,7 @@ const CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([
   // already were. Nothing loads from Google Fonts anymore.
 ]);
 
-async function cacheAssets(cache, files, { bestEffort = false } = {}) {
+async function cacheAssets(cache, files, { bestEffort = false, credentials = "omit" } = {}) {
   const urls = [...new Set(files)];
   // Bound concurrent downloads on mobile connections.
   await Promise.all(Array.from({ length: 6 }, async () => {
@@ -57,7 +58,7 @@ async function cacheAssets(cache, files, { bestEffort = false } = {}) {
       const url = urls.pop();
       try {
         if (await cache.match(url, { ignoreVary: true, ignoreSearch: true })) continue;
-        const response = await fetch(url, { cache: "no-cache", credentials: "omit" });
+        const response = await fetch(url, { cache: "no-cache", credentials });
         const mime = response.headers.get("content-type") || "";
         if (!response.ok || mime.includes("text/html") || (/\.js$/.test(url) && !mime.includes("javascript"))) {
           throw new Error("Missing offline asset " + url);
@@ -101,7 +102,7 @@ self.addEventListener("message", (event) => {
   }
   if (event.data?.type === "PRECACHE_WORKSPACE" && WORKSPACE_ASSETS.length) {
     workspaceWarmup ??= caches.open(STATIC_CACHE)
-      .then(cache => cacheAssets(cache, WORKSPACE_ASSETS, { bestEffort: true }))
+      .then(cache => cacheAssets(cache, WORKSPACE_ASSETS, { bestEffort: true, credentials: "same-origin" }))
       .finally(() => { workspaceWarmup = null; });
     event.waitUntil(workspaceWarmup);
   }
@@ -191,6 +192,21 @@ async function cacheFirst(request, cacheName) {
     }
     throw err;
   }
+}
+
+async function workspaceAsset(request) {
+  // A server denial must take precedence over a cached offline copy.
+  let response;
+  try {
+    response = await fetch(request, { cache: "no-store" });
+  } catch {
+    const cache = await caches.open(STATIC_CACHE);
+    return (await cache.match(request)) || Response.error();
+  }
+  if (response.status === 200) {
+    await caches.open(STATIC_CACHE).then(cache => cache.put(request, response.clone())).catch(() => {});
+  }
+  return response;
 }
 
 async function staleWhileRevalidate(request, cacheName) {
@@ -290,6 +306,10 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.pathname.startsWith("/app/")) return;
+  if (/^\/assets\/(?:build\/|.*\.(?:js|mjs|css|map)$)/i.test(url.pathname) && !PUBLIC_BUILD_ASSETS.includes(url.pathname)) {
+    event.respondWith(workspaceAsset(request));
+    return;
+  }
   // Content-hashed build output and local fonts - immutable, served cache-first forever.
   if (
     CORE_PRECACHE_ASSETS.includes(url.pathname) || BUILD_ASSETS.includes(url.pathname) || WORKSPACE_ASSETS.includes(url.pathname) ||

@@ -170,7 +170,7 @@ async function revoke() {
   await forgetWorkspace().catch(() => {});
   if (attempt !== token || user !== auth.currentUser) return;
   authCallback?.(null);
-  await signOut(auth);
+  await signOutSecuritySession();
 }
 
 function watchCurrentUser(uid) {
@@ -493,15 +493,15 @@ export async function login(email, password, trustDevice = false) {
   try {
     ({ profile, school } = await loadSession(cred.user));
   } catch (err) {
-    await signOut(auth);
+    await signOutSecuritySession();
     throw err;
   }
   if (!profile) {
-    await signOut(auth);
+    await signOutSecuritySession();
     throw new Error("Account has no role profile. Contact the administrator.");
   }
   if (["suspended", "inactive"].includes(profile.status)) {
-    await signOut(auth);
+    await signOutSecuritySession();
     throw new Error(profile.status === "suspended" ? "This account has been suspended." : "This account is inactive.");
   }
   if (auth.currentUser !== cred.user) throw new Error("Sign-in changed. Please try again.");
@@ -883,7 +883,7 @@ export async function transferSchoolOwnership(currentAdminUid, { fullName, email
   await logAction(currentAdminUid, "transfer_ownership", "schools", schoolId);
 
   // 4. Sign out the current admin
-  await signOut(auth);
+  await signOutSecuritySession();
 }
 
 export const ROLES = [

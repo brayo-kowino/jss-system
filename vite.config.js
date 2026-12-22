@@ -23,6 +23,7 @@ const buildTime = new Date().toISOString();
 function versionTrackerPlugin() {
   const loginFiles = new Set();
   const workspaceFiles = new Set();
+  const publicFiles = new Set();
   return {
     name: "version-tracker",
     configureServer(server) {
@@ -49,10 +50,14 @@ function versionTrackerPlugin() {
     },
     writeBundle(_options, bundle) {
       // Include the static dependencies of the entry and the modules bootApp loads.
-      const loginEntries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service"]);
+      const loginEntries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service", "public-school.service"]);
+      const publicEntries = new Set([
+        ...loginEntries, "landing", "dataProtection", "terms", "admin", "emergency-freeze",
+        "shared-timetable", "change-password", "signout-modal", "vendor-jspdf",
+      ]);
       const workspaceEntries = new Set([
         "dashboard", "attendance", "marks", "timetable", "sync-review", "command-palette", "classwork-sync",
-        "subscription.service", "subscription-locked", "signout-modal", "modal", "utils", "vendor-chart"]);
+        "subscription.service", "subscription-locked", "shell", "modal", "utils", "vendor-chart"]);
       function include(file, files) {
         const part = bundle[file];
         if (!part || files.has(file)) return;
@@ -64,7 +69,11 @@ function versionTrackerPlugin() {
       for (const [file, part] of Object.entries(bundle)) {
         if (part.type !== "chunk") continue;
         if (loginEntries.has(part.name)) include(file, loginFiles);
-        if (workspaceEntries.has(part.name)) include(file, workspaceFiles);
+        if (publicEntries.has(part.name)) include(file, publicFiles);
+        if (workspaceEntries.has(part.name) && (part.name !== "shell"
+          || part.facadeModuleId?.replaceAll("\\", "/").endsWith("/js/components/shell.js"))) {
+          include(file, workspaceFiles);
+        }
       }
     },
     generateBundle() {
@@ -94,16 +103,26 @@ function versionTrackerPlugin() {
         // Include styles linked directly by the HTML, even when Vite emits them separately.
         const html = readFileSync(resolve(root, "dist/app/index.html"), "utf8");
         for (const [, file] of html.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) loginFiles.add(file);
+        for (const page of ["index.html", "admin/index.html", "data-protection.html", "terms-of-service.html"]) {
+          const markup = readFileSync(resolve(root, "dist", page), "utf8");
+          for (const [, file] of markup.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) publicFiles.add(file);
+        }
+        for (const file of loginFiles) publicFiles.add(file);
+        const workspaceOnly = /\/(?:shell|offline-workspace|settings\.service|dashboard|marks|attendance|timetable|export\.worker|overview)-[\w-]{8}\.js$/;
+        const leakedAsset = [...publicFiles].find(file => workspaceOnly.test(file));
+        if (leakedAsset) throw new Error("A workspace-only bundle is needed before sign-in: " + leakedAsset);
+        writeFileSync(resolve(root, "dist/workspace-asset-access.json"), JSON.stringify([...publicFiles].map(file => "/" + file)));
         for (const file of [...loginFiles, ...workspaceFiles]) {
           if (!existsSync(resolve(root, "dist", file))) throw new Error("Missing offline file " + file);
         }
         const assets = Array.from(loginFiles, file => "/" + file);
         const workspace = [...workspaceFiles].filter(file => !loginFiles.has(file)).map(file => "/" + file);
-        if (!assets.some(file => file.startsWith("/assets/app-"))) throw new Error("Missing offline entry point");
+        if (!assets.some(file => file.startsWith("/assets/build/app-"))) throw new Error("Missing offline entry point");
         const sdk = readFileSync(resolve(root, "js/firebase-config.js"), "utf8")
           .match(/https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-[\w-]+\.js/g);
         if (!assets.length || !sdk?.length) throw new Error("Offline precache manifest is empty");
         swContent = swContent.replace("const BUILD_ASSETS = [];", "const BUILD_ASSETS = " + JSON.stringify([...assets, ...new Set(sdk)]) + ";");
+        swContent = swContent.replace("const PUBLIC_BUILD_ASSETS = [];", "const PUBLIC_BUILD_ASSETS = " + JSON.stringify([...publicFiles].map(file => "/" + file)) + ";");
         swContent = swContent.replace("const WORKSPACE_ASSETS = [];", "const WORKSPACE_ASSETS = " + JSON.stringify(workspace) + ";");
         writeFileSync(swDistPath, swContent, "utf8");
       }
@@ -200,6 +219,13 @@ export default {
   publicDir: "public",
   worker: {
     format: "es",
+    rollupOptions: {
+      output: {
+        entryFileNames: "assets/build/[name]-[hash].js",
+        chunkFileNames: "assets/build/[name]-[hash].js",
+        assetFileNames: "assets/build/[name]-[hash][extname]",
+      },
+    },
   },
   build: {
     outDir: "dist",
@@ -237,11 +263,11 @@ export default {
       },
       external: isExternalUrl,
       output: {
-        // Stable, hashed, content-addressed filenames under /assets/ so the
-        // long-cache header rule in netlify.toml can target them safely.
-        entryFileNames: "assets/[name]-[hash].js",
-        chunkFileNames: "assets/[name]-[hash].js",
-        assetFileNames: "assets/[name]-[hash][extname]",
+        // Use a separate namespace from legacy public files and bundles that
+        // might still be in a browser's HTTP cache from an older deployment.
+        entryFileNames: "assets/build/[name]-[hash].js",
+        chunkFileNames: "assets/build/[name]-[hash].js",
+        assetFileNames: "assets/build/[name]-[hash][extname]",
         manualChunks(id) {
           if (id.includes("preload-helper")) return "preload-helper";
           if (id.includes("node_modules/xlsx")) return "vendor-xlsx";

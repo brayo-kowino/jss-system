@@ -42,9 +42,33 @@
 // ==========================================================================
 
 import type { Context } from "https://edge.netlify.com";
+import publicBuildAssets from "../../dist/workspace-asset-access.json" with { type: "json" };
+import { verifyFirebaseIdToken } from "./lib/firestore-rest.ts";
 
 const BYPASS_COOKIE = "jss_maint_bypass";
 const BYPASS_MAX_AGE_SECONDS = 60 * 60 * 12; // 12 hours
+const WORKSPACE_COOKIE = "__Host-eeskia_workspace";
+const WORKSPACE_SESSION_PATH = "/_workspace-session";
+const PUBLIC_BUILD_ASSETS = new Set(publicBuildAssets);
+const pendingWorkspaceChecks = new Map<string, Promise<string | null>>();
+
+function verifyWorkspaceSession(token: string | null) {
+  if (!token || token.length > 3800 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
+  let check = pendingWorkspaceChecks.get(token);
+  if (!check) {
+    check = verifyFirebaseIdToken(token, { workspace: true }).finally(() => pendingWorkspaceChecks.delete(token));
+    pendingWorkspaceChecks.set(token, check);
+  }
+  return check;
+}
+
+function workspaceResponse(status: number, cookie?: string) {
+  const headers = new Headers({ "Cache-Control": "private, no-store", "Netlify-CDN-Cache-Control": "no-store" });
+  if (cookie !== undefined) {
+    headers.set("Set-Cookie", `${WORKSPACE_COOKIE}=${cookie}; Path=/; HttpOnly; Secure; SameSite=Strict${cookie ? "" : "; Max-Age=0"}`);
+  }
+  return new Response(null, { status, headers });
+}
 
 const STYLE = `
     :root { color-scheme: light; }
@@ -171,12 +195,21 @@ function isAllowedOriginOrReferer(rawHost: string, currentHost: string): boolean
 
 export default async (request: Request, context: Context) => {
   const url = new URL(request.url);
+  // Classify the decoded path so URL encoding cannot change the access check.
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return workspaceResponse(400);
+  }
+  const isWorkspaceAsset = /^\/assets\/(?:build\/|.*\.(?:js|mjs|css|map)$)/i.test(pathname)
+    && !PUBLIC_BUILD_ASSETS.has(pathname);
 
   // --------------------------------------------------------------------------
-  // Asset Protection: reject hotlinking, cross-site embedding, or outside scraping
-  // of internal JS and application assets.
+  // Browser hotlink protection. Workspace authentication runs before the
+  // static response is served, independently of these request headers.
   // --------------------------------------------------------------------------
-  if (url.pathname.startsWith("/assets/")) {
+  if (pathname.startsWith("/assets/")) {
     const secFetchSite = (request.headers.get("sec-fetch-site") || "").toLowerCase();
     const origin = request.headers.get("origin");
     const referer = request.headers.get("referer");
@@ -237,7 +270,7 @@ export default async (request: Request, context: Context) => {
     // 4. Block direct address-bar navigation to JavaScript chunk bundles
     const secFetchDest = (request.headers.get("sec-fetch-dest") || "").toLowerCase();
     const secFetchMode = (request.headers.get("sec-fetch-mode") || "").toLowerCase();
-    if (url.pathname.endsWith(".js") && (secFetchDest === "document" || secFetchMode === "navigate")) {
+    if (/\.(?:js|mjs)$/i.test(pathname) && (secFetchDest === "document" || secFetchMode === "navigate")) {
       return new Response("Forbidden: Direct browser navigation to code assets is disabled.", {
         status: 403,
         headers: {
@@ -279,7 +312,8 @@ export default async (request: Request, context: Context) => {
     // internal edge functions. The public marketing site, /results/ lookup, 
     // and all their static assets remain accessible.
     const isApp = ["/app", "/admin"].some(path => url.pathname === path || url.pathname.startsWith(path + "/"));
-    const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status");
+    const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status")
+      || pathname === WORKSPACE_SESSION_PATH || isWorkspaceAsset;
 
     if (!isBypassed && (isApp || isApi)) {
       const styleHash = await sha256Base64(STYLE);
@@ -318,6 +352,28 @@ export default async (request: Request, context: Context) => {
     }
   }
 
+  if (pathname === WORKSPACE_SESSION_PATH || isWorkspaceAsset) {
+    try {
+      if (pathname === WORKSPACE_SESSION_PATH) {
+        if (request.method !== "POST" && request.method !== "DELETE") return workspaceResponse(405);
+        if (request.headers.get("Origin") !== url.origin) return workspaceResponse(403);
+        if (request.method === "DELETE") return workspaceResponse(204, "");
+        const bearer = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "")?.[1];
+        if (!bearer || !await verifyWorkspaceSession(bearer)) return workspaceResponse(401);
+        return workspaceResponse(204, bearer);
+      }
+
+      if (!await verifyWorkspaceSession(getCookie(request, WORKSPACE_COOKIE))) return workspaceResponse(401);
+      const response = await context.next();
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "private, no-store");
+      headers.set("CDN-Cache-Control", "no-store");
+      headers.set("Netlify-CDN-Cache-Control", "no-store");
+      return new Response(response.body, { status: response.status, headers });
+    } catch {
+      return workspaceResponse(503);
+    }
+  }
   const response = await context.next();
   return applyNonceCsp(response);
 };

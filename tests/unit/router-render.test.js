@@ -59,6 +59,10 @@ describe("Routing during startup", () => {
   });
 
   it("stops authenticated shell listeners when showing login", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    await renderRoute();
+    expect(state.mountShell).toHaveBeenCalledOnce();
+    state.mountShell.mockClear();
     state.profile.mockReturnValue(null);
     history.replaceState(null, "", "/app/#/login");
     await renderRoute();

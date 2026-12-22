@@ -2,6 +2,7 @@ import { initErrorHandling, showFatalError } from "./error-handler.js";
 import { checkVersionAtBoot, initVersionWatcher } from "./services/version.service.js";
 import { disconnected, offlineState, pauseWorkspace } from "./services/offline-store.js";
 import { initTheme } from "./theme.js";
+import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
 // Attaches the beforeinstallprompt listener as a side effect of import -
 // needs to happen this early since the event can fire before the router
 // or shell exist yet. See that module for why.
@@ -88,9 +89,16 @@ async function bootApp() {
     function scheduleWorkspaceWarmup() {
       if (workspaceWarmupScheduled || !hasVerifiedWorkspace()) return;
       workspaceWarmupScheduled = true;
-      const warm = () => {
-        workspaceWarmupScheduled = false;
-        if (hasVerifiedWorkspace()) navigator.serviceWorker?.controller?.postMessage({ type: "PRECACHE_WORKSPACE" });
+      const warm = async () => {
+        try {
+          if (!hasVerifiedWorkspace()) return;
+          await ensureWorkspaceAssetSession();
+          if (hasVerifiedWorkspace()) navigator.serviceWorker?.controller?.postMessage({ type: "PRECACHE_WORKSPACE" });
+        } catch {
+          // Retry on the next verified workspace visit.
+        } finally {
+          workspaceWarmupScheduled = false;
+        }
       };
       if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 4000 });
       else setTimeout(warm, 800);
@@ -100,6 +108,7 @@ async function bootApp() {
       scheduleWorkspaceWarmup();
       if (!offlineState().pending || disconnected()) return;
       try {
+        await ensureWorkspaceAssetSession();
         const { resumeClasswork } = await import("./services/classwork-sync.js");
         await resumeClasswork();
       } catch {
@@ -131,7 +140,11 @@ async function bootApp() {
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();
 
-        if (hasVerifiedWorkspace()) preloadPrivateEngines();
+        if (hasVerifiedWorkspace()) {
+          ensureWorkspaceAssetSession().then(() => {
+            if (hasVerifiedWorkspace()) preloadPrivateEngines();
+          }).catch(() => {});
+        }
       } catch (err) {
         showFatalError(err, { where: "app.onAuthChange" });
       }

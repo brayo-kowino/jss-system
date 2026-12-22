@@ -1,6 +1,6 @@
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
-import { getSharedTimetable, downloadStandaloneTimetableHtml } from "../js/services/timetable.service.js";
-import { triggerBlobDownload } from "../js/services/pdf.util.js";
+import { getSharedTimetable, downloadStandaloneTimetableHtml } from "../js/services/shared-timetable.service.js";
+import { triggerBlobDownload } from "../js/services/file-download.js";
 import { sharedTimetableDisplay } from "../js/services/timetable-layout.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
 import { renderTimetablePdf } from "../js/services/timetable-pdf.js";

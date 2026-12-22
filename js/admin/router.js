@@ -6,7 +6,7 @@ import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderR
 import { el, skeletonPage } from "../utils.js";
 import { renderInlineError, showFatalError } from "../error-handler.js";
 import { mountAdminLogin } from "./login.js";
-import { closeAdminShell, renderAdminShell } from "./shell.js";
+import { ensureWorkspaceAssetSession } from "../services/workspace-asset-session.js";
 import { ADMIN_DEFAULT_PATH, adminRoutes } from "./routes.js";
 
 const gates = {
@@ -17,6 +17,8 @@ const gates = {
 };
 let generation = 0;
 let lastUid;
+let adminShell;
+const closeAdminShell = () => adminShell?.closeAdminShell();
 
 function goToOverview() {
   history.replaceState(null, "", `#${ADMIN_DEFAULT_PATH}`);
@@ -71,11 +73,15 @@ export async function renderAdminRoute() {
       return;
     }
 
+    await ensureWorkspaceAssetSession();
+    if (!current()) return;
+    adminShell ??= await import("./shell.js");
+    if (!current()) return;
     const { path: requested, params } = parseDeepLink(location.hash);
     const path = ["/", "/login"].includes(requested) ? ADMIN_DEFAULT_PATH : requested;
     if (requested === "/login") history.replaceState(null, "", `#${ADMIN_DEFAULT_PATH}`);
     const route = Object.hasOwn(adminRoutes, path) ? adminRoutes[path] : null;
-    const mount = renderAdminShell(app, profile, path, route?.title || "Page not found");
+    const mount = adminShell.renderAdminShell(app, profile, path, route?.title || "Page not found");
     if (!route) {
       mount.replaceChildren(el("div", { class: "platform-admin__surface admin-console__missing" }, [
         el("p", {}, "This page isn’t available in the admin console."),

@@ -12,9 +12,9 @@
 //    blank the whole app - it falls back to a friendly in-shell error card
 //    with a "try again" button, and the sidebar/nav stay usable.
 // ==========================================================================
-import { offlineMode, offlinePages, renderOfflineRoster } from "./components/offline-workspace.js";
+import { disconnected, offlineState } from "./services/offline-store.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
-import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
+import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
 import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
@@ -139,6 +139,7 @@ function currentRouteState(profile) {
 
 let navigationRequest = 0;
 const reconnectMessage = "Reconnect to open this page.";
+const offlineMode = () => disconnected() || offlineState().suspended;
 
 function checkOfflineNavigation(targetHash, main) {
   if (!main || !offlineMode()) return null;
@@ -197,9 +198,9 @@ export function navigateWithParams(path, params = {}) {
 }
 
 function renderNotFound(app, { authed, badRoute, profile }) {
-  if (authed && profile) {
+  if (authed && profile && workspaceShell) {
     try {
-      const main = renderShell(app, profile, "/dashboard");
+      const main = workspaceShell.renderShell(app, profile, "/dashboard");
       renderAlienNotFound(main, {
         badRoute,
         routes,
@@ -218,6 +219,9 @@ function renderNotFound(app, { authed, badRoute, profile }) {
     onNavigate: navigate,
   });
 }
+
+let workspaceShell;
+const stopShellListeners = () => workspaceShell?.stopShellListeners();
 
 // Bumped on every renderRoute() call. Each call captures its own token and
 // checks it against this counter before it touches the DOM after an
@@ -254,7 +258,9 @@ function withTimeout(promise, ms) {
 }
 
 function getOfflinePages(profile) {
-  return withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set());
+  const pages = import("./components/offline-workspace.js")
+    .then(({ offlinePages }) => offlinePages(profile, getCurrentSchool(), routes));
+  return withTimeout(pages, 3000).catch(() => new Set());
 }
 
 export async function renderRoute() {
@@ -300,7 +306,7 @@ export async function renderRoute() {
 
   try {
     if (route.public) {
-      try { stopIdleTimeoutWatcher(); } catch(e) {}
+      workspaceShell?.stopIdleTimeoutWatcher();
       if (profile && !route.allowAuthed) {
         if (document.querySelector(".approval-wait") || document.querySelector(".twofa-gate")) {
           return;
@@ -380,6 +386,9 @@ export async function renderRoute() {
       return;
     }
 
+    await ensureWorkspaceAssetSession();
+    if (isStale()) return;
+
     // Hard lock, layer two (layer one is firestore.rules' isSubscriptionActive()
     // - this just means people see a clear message instead of a wall of
     // failed reads/writes). Every school role lands here the
@@ -433,7 +442,9 @@ export async function renderRoute() {
     const workspaceLoading = app.querySelector(".workspace-loading:not([aria-hidden])");
     let main;
     try {
-      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
+      workspaceShell ??= await import("./components/shell.js");
+      if (isStale()) return;
+      main = workspaceShell.renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
     } catch (err) {
       showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
       return;
@@ -464,7 +475,7 @@ export async function renderRoute() {
         throw Object.assign(new Error("Reconnect to load this page."), { code: "unavailable" });
       }
       const view = offline && path === "/students"
-        ? { render: () => renderOfflineRoster(profile) }
+        ? { render: async () => (await import("./components/offline-workspace.js")).renderOfflineRoster(profile) }
         : await maybeTimeout(loadView(path, route));
       if (!ownsMain()) return;
       const options = { profile, title: route.title, params, offlinePages: pages, ...route.viewOptions };
