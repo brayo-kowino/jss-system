@@ -54,6 +54,14 @@
 }
 .tt-bell-room label, .tt-bell-room p { margin: 0; }
 
+.tt-period-delete-preview { display: grid; gap: 10px; }
+.tt-period-delete-preview p { margin: 0; }
+.tt-period-delete-entries { min-width: 0; table-layout: fixed; border: 1px solid var(--color-line); }
+.tt-period-delete-entries :is(th, td) { padding: 6px 8px; white-space: normal; overflow-wrap: anywhere; }
+.tt-period-delete-entries th:first-child { width: 23%; }
+.tt-period-delete-entries th:nth-child(2) { width: 29%; }
+.tt-period-delete-entries small { display: block; color: var(--color-ink-soft); }
+
 @media (max-width: 640px) {
   .tt-bell-periods.table-wrap { max-height: none; }
 }

@@ -21,7 +21,8 @@ const buildId = `${appVersion}.${gitCommit || buildTimestamp.toString(36)}`;
 const buildTime = new Date().toISOString();
 
 function versionTrackerPlugin() {
-  const offlineFiles = new Set();
+  const loginFiles = new Set();
+  const workspaceFiles = new Set();
   return {
     name: "version-tracker",
     configureServer(server) {
@@ -47,19 +48,23 @@ function versionTrackerPlugin() {
       });
     },
     writeBundle(_options, bundle) {
-      // Follow the build graph for offline routes. Exclude unrelated screens
-      // and lazy export engines so a cold install stays small on mobile data.
-      const entries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service",
+      // Include the static dependencies of the entry and the modules bootApp loads.
+      const loginEntries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service"]);
+      const workspaceEntries = new Set([
         "dashboard", "attendance", "marks", "timetable", "sync-review", "command-palette", "classwork-sync",
         "subscription.service", "subscription-locked", "signout-modal", "modal", "utils", "vendor-chart"]);
-      function include(file) {
+      function include(file, files) {
         const part = bundle[file];
-        if (!part || offlineFiles.has(file)) return;
-        offlineFiles.add(file);
-        if (part.type === "chunk") part.imports.forEach(include);
+        if (!part || files.has(file)) return;
+        files.add(file);
+        if (part.type !== "chunk") return;
+        const { importedCss = [], importedAssets = [] } = part.viteMetadata || {};
+        for (const dependency of [...part.imports, ...importedCss, ...importedAssets]) include(dependency, files);
       }
       for (const [file, part] of Object.entries(bundle)) {
-        if (entries.has(part.name) || (!file.startsWith("assets/admin-") && /\.(css|woff2)$/.test(file))) include(file);
+        if (part.type !== "chunk") continue;
+        if (loginEntries.has(part.name)) include(file, loginFiles);
+        if (workspaceEntries.has(part.name)) include(file, workspaceFiles);
       }
     },
     generateBundle() {
@@ -86,15 +91,20 @@ function versionTrackerPlugin() {
           /const CACHE_VERSION = ["'][^"']+["'];/,
           `const CACHE_VERSION = "eeskia-${buildId}-${buildTimestamp}";`
         );
-        const assets = [...offlineFiles].map(file => {
+        // Include styles linked directly by the HTML, even when Vite emits them separately.
+        const html = readFileSync(resolve(root, "dist/app/index.html"), "utf8");
+        for (const [, file] of html.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) loginFiles.add(file);
+        for (const file of [...loginFiles, ...workspaceFiles]) {
           if (!existsSync(resolve(root, "dist", file))) throw new Error("Missing offline file " + file);
-          return "/" + file;
-        });
+        }
+        const assets = Array.from(loginFiles, file => "/" + file);
+        const workspace = [...workspaceFiles].filter(file => !loginFiles.has(file)).map(file => "/" + file);
         if (!assets.some(file => file.startsWith("/assets/app-"))) throw new Error("Missing offline entry point");
         const sdk = readFileSync(resolve(root, "js/firebase-config.js"), "utf8")
           .match(/https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-[\w-]+\.js/g);
         if (!assets.length || !sdk?.length) throw new Error("Offline precache manifest is empty");
         swContent = swContent.replace("const BUILD_ASSETS = [];", "const BUILD_ASSETS = " + JSON.stringify([...assets, ...new Set(sdk)]) + ";");
+        swContent = swContent.replace("const WORKSPACE_ASSETS = [];", "const WORKSPACE_ASSETS = " + JSON.stringify(workspace) + ";");
         writeFileSync(swDistPath, swContent, "utf8");
       }
     },

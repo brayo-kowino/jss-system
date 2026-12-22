@@ -143,6 +143,10 @@ function canReadOffline(user, profile) {
   return trustedFor(user, profile) || canReadInThisTab(user, profile);
 }
 
+export function hasVerifiedWorkspace() {
+  return !!currentProfile?.schoolId && !disconnected() && !offlineState().suspended && canReadInThisTab(auth.currentUser, currentProfile);
+}
+
 function stopWatching() {
   unsubscribeProfileListener?.();
   unsubscribeSchoolListener?.();

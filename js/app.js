@@ -59,7 +59,7 @@ async function bootApp() {
       return loaded;
     });
     const [
-      { onAuthChange, refreshSession, getCurrentProfile },
+      { onAuthChange, refreshSession, getCurrentProfile, hasVerifiedWorkspace },
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
       { startRouter, renderRoute, navigate, getDefaultRoute },
       iconsReady,
@@ -84,7 +84,20 @@ async function bootApp() {
     window.addEventListener("offline-storage-failed", () => {
       import("./utils.js").then(({ toast }) => toast("Offline storage unavailable. Keep this tab online.", "error"));
     });
+    let workspaceWarmupScheduled = false;
+    function scheduleWorkspaceWarmup() {
+      if (workspaceWarmupScheduled || !hasVerifiedWorkspace()) return;
+      workspaceWarmupScheduled = true;
+      const warm = () => {
+        workspaceWarmupScheduled = false;
+        if (hasVerifiedWorkspace()) navigator.serviceWorker?.controller?.postMessage({ type: "PRECACHE_WORKSPACE" });
+      };
+      if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 4000 });
+      else setTimeout(warm, 800);
+    }
+    navigator.serviceWorker?.addEventListener("controllerchange", scheduleWorkspaceWarmup);
     window.addEventListener("workspace-verified", async () => {
+      scheduleWorkspaceWarmup();
       if (!offlineState().pending || disconnected()) return;
       try {
         const { resumeClasswork } = await import("./services/classwork-sync.js");
@@ -118,8 +131,7 @@ async function bootApp() {
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();
 
-        // Tier 2: Only authenticated profiles trigger private engine warming in the background
-        if (profile && !disconnected()) preloadPrivateEngines();
+        if (hasVerifiedWorkspace()) preloadPrivateEngines();
       } catch (err) {
         showFatalError(err, { where: "app.onAuthChange" });
       }

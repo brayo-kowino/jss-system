@@ -140,12 +140,15 @@ export async function seedDefaultPeriodsIfEmpty() {
 
   if (existingDocs.length) return;
 
-  const batch = writeBatch(db);
-  for (const p of DEFAULT_PERIODS) {
-    const periodId = scopedId(schoolId, slugify(p.name), slugify(p.startTime));
-    batch.set(doc(db, "periods", periodId), { ...p, schoolId, createdAt: serverTimestamp() }, { merge: true });
-  }
-  await batch.commit();
+  const stateRef = timetableRef(schoolId);
+  await runTransaction(db, async (transaction) => {
+    const state = (await transaction.get(stateRef)).data();
+    if (state?.skipDefaultPeriods) return;
+    for (const p of DEFAULT_PERIODS) {
+      const periodId = scopedId(schoolId, slugify(p.name), slugify(p.startTime));
+      transaction.set(doc(db, "periods", periodId), { ...p, schoolId, createdAt: serverTimestamp() }, { merge: true });
+    }
+  });
   invalidate(periodsCacheKey());
 }
 
@@ -291,18 +294,112 @@ export async function resetToStandardPeriods(userId, curriculumStage = "") {
   await logAction(userId, "reset_periods", "periods", schoolId);
 }
 
-export async function deletePeriod(userId, id) {
-  const schoolId = getCurrentSchoolId();
-  const { revision, slots } = await readSchedule(schoolId, { fromServer: true });
-  const used = slots.filter((slot) => slot.periodId === id).length;
-  if (used > 0) {
-    throw new Error(`Cannot delete: ${used} timetable slot(s) still use this period. Clear them first.`);
+function doubleLessonPartners(schedule, entries, bell) {
+  const partners = new Set();
+  const options = { useNamedRooms: schedule.useNamedRooms === true };
+  for (const entry of entries) {
+    const dayBell = bell.filter(({ weekday }) => !weekday || weekday === entry.day);
+    const lessons = new Map(schedule.slots.filter((slot) => slot.day === entry.day && sameClass(slot, entry))
+      .map((slot) => [slot.periodId, slot]));
+    for (let index = 0; index < dayBell.length - 1; index++) {
+      const first = lessons.get(dayBell[index].id);
+      const next = lessons.get(dayBell[index + 1].id);
+      if (!canMergeLessons(first, next, dayBell[index], dayBell[index + 1], options)) continue;
+      const partner = first === entry ? next : next === entry ? first : undefined;
+      if (partner?.isDouble) partners.add(partner.id);
+      index++;
+    }
   }
-  await commitTimetableChange(schoolId, revision, (transaction) => {
-    transaction.delete(doc(db, "periods", id));
-  });
-  invalidate(periodsCacheKey());
+  return partners;
+}
+
+async function readPeriodDeletion(schoolId, id) {
+  if (!schoolId) throw new Error("Open the timetable for your current school.");
+  const schedule = await readSchedule(schoolId, { fromServer: true });
+  const snap = await getDocsFromServer(query(collection(db, "periods"), where("schoolId", "==", schoolId)));
+  const latest = (await getDocFromServer(timetableRef(schoolId))).data();
+  if (schedule.revision !== latest?.revision) throw new Error("The timetable changed. Review the affected entries again before deleting.");
+  const record = snap.docs.find((item) => item.id === id);
+  if (!record) throw new Error("This period has already been removed. Refresh the bell schedule.");
+  const period = { ...record.data(), id };
+  const entries = schedule.slots.filter((slot) => slot.periodId === id);
+  const bell = snap.docs.map((item) => ({ ...item.data(), id: item.id }))
+    .filter((item) => (item.curriculumStage || "") === (period.curriculumStage || ""))
+    .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  return { schedule, record, period, entries, partners: doubleLessonPartners(schedule, entries, bell) };
+}
+
+export async function previewPeriodDeletion(id) {
+  const schoolId = getCurrentSchoolId();
+  const { schedule, period, entries, partners } = await readPeriodDeletion(schoolId, id);
+  return { schoolId, revision: schedule.revision, period, entries, singleLessons: partners.size };
+}
+
+export async function deletePeriod(userId, id, preview) {
+  const schoolId = getCurrentSchoolId();
+  if (preview && (preview.schoolId !== schoolId || preview.period?.id !== id)) {
+    throw new Error("Review the period in your current school's bell schedule before deleting it.");
+  }
+  const { schedule, record, entries, partners } = await readPeriodDeletion(schoolId, id);
+  if (preview && preview.revision !== schedule.revision) {
+    throw new Error("The timetable changed. Review the affected entries again before deleting.");
+  }
+  if (!preview && entries.length) throw new Error("Review the affected timetable entries before deleting this period.");
+  const result = await removeBellPeriods(userId, schedule, [record], partners);
   await logAction(userId, "delete_period", "periods", id);
+  return result;
+}
+
+export async function clearBellSchedule(userId, curriculumStage = "") {
+  const schoolId = getCurrentSchoolId();
+  if (!schoolId) throw new Error("Open the timetable for your current school.");
+  if (curriculumStage && !Object.hasOwn(CURRICULUM_STAGES, curriculumStage)) throw new Error("Choose a curriculum level.");
+  const [schedule, snap] = await Promise.all([
+    readSchedule(schoolId, { fromServer: true }),
+    getDocsFromServer(query(collection(db, "periods"), where("schoolId", "==", schoolId))),
+  ]);
+  const selected = snap.docs.filter((record) => (record.data().curriculumStage || "") === curriculumStage);
+  if (!selected.length) return { periodsCleared: 0, slotsCleared: 0 };
+
+  const result = await removeBellPeriods(userId, schedule, selected);
+  await logAction(userId, "clear_bell_schedule", "periods", scopedId(schoolId, curriculumStage || "shared"));
+  return result;
+}
+
+async function removeBellPeriods(userId, schedule, selected, singleLessonIds = new Set()) {
+  const { schoolId } = schedule;
+  const periodIds = new Set(selected.map(({ id }) => id));
+  const retained = schedule.slots.filter(({ periodId }) => !periodIds.has(periodId))
+    .map((slot) => singleLessonIds.has(slot.id) ? { ...slot, isDouble: false } : slot);
+  const affected = schedule.docs.flatMap((record) => {
+    const data = record.data();
+    if (!isClassWeek(data)) {
+      if (periodIds.has(data.periodId)) return [{ ref: record.ref, update: null }];
+      return singleLessonIds.has(record.id) ? [{ ref: record.ref, update: { isDouble: false } }] : [];
+    }
+    const lessons = data.lessons.filter(({ periodId }) => !periodIds.has(periodId))
+      .map((lesson) => singleLessonIds.has(lessonId(record.id, lesson)) ? { ...lesson, isDouble: false } : lesson);
+    if (lessons.length === data.lessons.length && lessons.every((lesson, index) => lesson === data.lessons[index])) return [];
+    return [{ ref: record.ref, update: lessons.length ? { lessons } : null }];
+  });
+  const deletePeriods = (transaction) => {
+    for (const record of selected) transaction.delete(record.ref);
+    return { skipDefaultPeriods: true };
+  };
+
+  if (selected.length + affected.length > 450) {
+    await replaceTimetableGeneration(userId, retained, schedule, deletePeriods);
+  } else {
+    await commitTimetableChange(schoolId, schedule.revision, (transaction) => {
+      for (const { ref, update } of affected) {
+        if (update) transaction.set(ref, { ...update, updatedBy: userId, updatedAt: serverTimestamp() }, { merge: true });
+        else transaction.delete(ref);
+      }
+      return deletePeriods(transaction);
+    });
+  }
+  invalidate(periodsCacheKey());
+  return { periodsCleared: selected.length, slotsCleared: schedule.slots.length - retained.length };
 }
 
 //--------- Slots -------
@@ -559,9 +656,22 @@ export async function publishTimetableDraft(userId, draft, base) {
   const conflicts = detectTimetableConflicts(draft.slots, { periods, useNamedRooms: base.useNamedRooms === true });
   if (conflicts.length) throw new Error(conflicts[0].message);
 
+  await replaceTimetableGeneration(userId, draft.slots, base, () => ({
+    plan: draft.plan, levelPlans: draft.levelPlans ?? base.levelPlans ?? [], cohortPlans: draft.cohortPlans || [],
+    ...(draft.planLevels ? { savedPlanLevels: draft.planLevels } : {}),
+  }));
+  await logAction(userId, "generate_master_timetable", "timetable_slots", schoolId);
+  return {
+    totalSlots: draft.slots.length, conflictsCount: 0,
+    unassignedCount: draft.issues.reduce((sum, issue) => sum + issue.unassigned, 0),
+  };
+}
+
+async function replaceTimetableGeneration(userId, slots, base, update) {
+  const { schoolId } = base;
   const generation = generateSecureShareToken();
   const weeksById = new Map();
-  for (const slot of draft.slots) {
+  for (const slot of slots) {
     const id = classWeekId(schoolId, generation, slot);
     if (!weeksById.has(id)) weeksById.set(id, new Map());
     const lessons = weeksById.get(id);
@@ -580,10 +690,7 @@ export async function publishTimetableDraft(userId, draft, base) {
       }
       await batch.commit();
     }
-    await commitTimetableChange(schoolId, base.revision, () => ({
-      generation, plan: draft.plan, levelPlans: draft.levelPlans ?? base.levelPlans ?? [], cohortPlans: draft.cohortPlans || [],
-      ...(draft.planLevels ? { savedPlanLevels: draft.planLevels } : {}),
-    }));
+    await commitTimetableChange(schoolId, base.revision, (transaction) => ({ ...update(transaction), generation }));
   } catch (error) {
     // A transport error can follow a successful commit. Check the pointer
     // before removing staged data, and leave it intact if the server is unreachable.
@@ -596,11 +703,6 @@ export async function publishTimetableDraft(userId, draft, base) {
     invalidateTimetable(schoolId);
   }
   await removeGeneration(schoolId, base.generation, base.docs);
-  await logAction(userId, "generate_master_timetable", "timetable_slots", schoolId);
-  return {
-    totalSlots: draft.slots.length, conflictsCount: 0,
-    unassignedCount: draft.issues.reduce((sum, issue) => sum + issue.unassigned, 0),
-  };
 }
 
 export async function generateCollisionFreeTimetable(userId, { classes, subjects, teachers, periods, days = DAYS }) {

@@ -137,11 +137,14 @@ it("requires explicit consent, a matching session, active account and valid dead
 });
 
 it("lets a verified tab keep reading after a disconnect while pausing writes until revalidation", async () => {
+  expect(auth.hasVerifiedWorkspace()).toBe(false);
   await auth.login("test@example.org", "test");
+  expect(auth.hasVerifiedWorkspace()).toBe(true);
   const key = "marks:S:exam:math";
   await cache.cached(key, 1000, async () => []);
   online(false);
   store.pauseWorkspace();
+  expect(auth.hasVerifiedWorkspace()).toBe(false);
   expect(await auth.getAuthGateStatus(profile)).toBeNull();
   expect(await cache.cached(key, 1000, fake.reads)).toEqual([]);
   expect(store.requireOnline).toThrow(/Reconnect/);
@@ -155,6 +158,7 @@ it("lets a verified tab keep reading after a disconnect while pausing writes unt
   await auth.refreshSession();
   await auth.getAuthGateStatus(profile);
   expect(store.requireOnline).not.toThrow();
+  expect(auth.hasVerifiedWorkspace()).toBe(true);
 });
 
 it("never falls back to a cached role on permission denial or suspension", async () => {

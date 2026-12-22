@@ -12,8 +12,10 @@ import {
   addPeriod,
   updatePeriod,
   deletePeriod,
+  previewPeriodDeletion,
   batchUpdatePeriods,
   resetToStandardPeriods,
+  clearBellSchedule,
   starterBellSchedule,
   starterLessonMinutes,
   timeToMinutes,
@@ -2851,6 +2853,12 @@ function renderPeriods(container, profile) {
           title: "Replace periods for the selected schedule with editable starter times",
           onClick: () => handleResetStandardSchedule(profile, container)
         }, [icon("restore", "text-xs"), "Load starter schedule"]),
+        el("button", {
+          type: "button",
+          class: "btn btn--ghost btn--sm",
+          style: "color:var(--color-red);",
+          onClick: (event) => handleClearBellSchedule(profile, container, event.currentTarget),
+        }, [icon("delete_sweep", "text-xs"), "Clear bell schedule"]),
       ]) : null,
     ])
   );
@@ -2871,7 +2879,7 @@ function renderPeriods(container, profile) {
         el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, usesShared ? "Using the shared schedule" : "No periods configured"),
         el("p", { class: "text-muted text-sm", style: "margin-bottom:18px;" }, usesShared
           ? "This level uses the shared bell times until you save its own periods."
-          : "Add your own lesson and break times or load an editable starter schedule."),
+          : "Add lesson and break times or load a starter schedule. Then generate the timetable from Master Timetable."),
         el("div", { style: "display:flex; justify-content:center; flex-wrap:wrap; gap:8px;" }, [
           el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => handleResetStandardSchedule(profile, container) }, [icon("restore", "text-xs"), "Load starter schedule"]),
           el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => openPeriodModal(profile, null, container) }, [icon("add", "text-xs"), "Add Custom Period"]),
@@ -3026,7 +3034,7 @@ function renderPeriods(container, profile) {
             class: "btn btn--ghost btn--xs",
             style: "color:var(--color-red);",
             title: `Delete "${p.name}"`,
-            onClick: () => handleDeletePeriod(profile, p, container),
+            onClick: (event) => handleDeletePeriod(profile, p.id, container, event.currentTarget),
           }, [icon("delete", "text-xs"), "Delete"]),
         ]),
       ]),
@@ -3117,6 +3125,35 @@ async function handleResetStandardSchedule(profile, container) {
     toast(`Starter periods loaded for ${label}.`, "success");
   } catch (err) {
     toast("Could not reset periods: " + (err.message || err), "error");
+  }
+}
+
+async function handleClearBellSchedule(profile, container, button) {
+  const stage = periodStage;
+  const label = bellLabel(stage);
+  const impact = stage ? "" : " This can affect multiple levels that use the shared bell times.";
+  if (!await confirmAction({
+    title: "Clear bell schedule?",
+    message: `Delete all periods and breaks in ${label} and remove any timetable entries that use them.${impact} Set up the bell times again before regenerating the timetable.`,
+    label: "Clear bell schedule",
+    danger: true,
+  })) return;
+
+  const restore = busyButton(button, "Clearing…");
+  try {
+    const { periodsCleared, slotsCleared } = await clearBellSchedule(profile.uid, stage);
+    periods = await listPeriods(true);
+    renderPeriods(container, profile);
+    if (!periodsCleared) {
+      toast(`${label} has no periods to clear.`, "info");
+      return;
+    }
+    const removed = slotsCleared ? ` ${slotsCleared} timetable ${slotsCleared === 1 ? "entry" : "entries"} removed.` : "";
+    toast(`${label} cleared.${removed} Set up the bell times, then regenerate from Master Timetable.`, "success", 8000);
+  } catch (error) {
+    toast(error.message || "Could not clear the bell schedule.", "error");
+  } finally {
+    restore();
   }
 }
 
@@ -3445,19 +3482,47 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
   });
 }
 
-async function handleDeletePeriod(profile, period, container) {
-  if (!await confirmAction({
-    title: "Delete period?",
-    message: `Remove ${period.name} (${period.startTime}–${period.endTime}) from ${bellLabel(period.curriculumStage || "")}?`,
-    label: "Delete period", danger: true,
-  })) return;
+async function handleDeletePeriod(profile, id, container, button) {
+  const restore = busyButton(button, "Checking…");
   try {
-    await deletePeriod(profile.uid, period.id);
+    const preview = await previewPeriodDeletion(id);
+    if (!button.isConnected) return;
+    const { period, entries, singleLessons } = preview;
+    const subjectsByCode = new Map(subjects.map(({ code, name }) => [code, name]));
+    const classLabel = ({ grade, stream }) => [grade, stream].filter(Boolean).join(" ");
+    const sorted = [...entries].sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) ||
+      classLabel(a).localeCompare(classLabel(b), undefined, { numeric: true }));
+    const entryLabel = entries.length === 1 ? "timetable entry" : "timetable entries";
+    const body = el("div", { class: "tt-period-delete-preview" }, [
+      el("p", {}, `Remove ${period.name} (${period.startTime}–${period.endTime}) from ${bellLabel(period.curriculumStage || "") || "the bell schedule"}?`),
+      entries.length ? el("p", {}, `This will also remove ${entries.length} ${entryLabel}.`) : null,
+      entries.length ? el("table", { class: "tt-period-delete-entries", "aria-label": "Timetable entries to remove" }, [
+        el("thead", {}, el("tr", {}, ["Day", "Class / Stream", "Timetable entry"].map((label) => el("th", { scope: "col" }, label)))),
+        el("tbody", {}, sorted.map((slot) => el("tr", {}, [
+          el("td", {}, slot.day),
+          el("td", {}, classLabel(slot)),
+          el("td", {}, [
+            slot.isFree ? FREE_PERIOD.subjectName : slot.subjectName || subjectsByCode.get(slot.subjectCode) || slot.subjectCode || "Activity",
+            slot.teacherName ? el("small", {}, slot.teacherName) : null,
+          ]),
+        ]))),
+      ]) : null,
+      singleLessons ? el("p", { class: "text-muted text-sm" }, "The remaining halves of affected double lessons will become single lessons.") : null,
+      entries.length ? el("p", { class: "text-muted text-sm" }, "Regenerate the timetable from Master Timetable after changing bell times.") : null,
+    ]);
+    if (!await confirmAction({
+      title: "Delete period?", body, label: entries.length ? "Delete period and entries" : "Delete period", danger: true,
+    })) return;
+
+    const { slotsCleared } = await deletePeriod(profile.uid, id, preview);
     periods = await listPeriods(true);
     renderPeriods(container, profile);
-    toast(`Period "${period.name}" deleted.`, "success");
+    const removed = slotsCleared ? ` Removed ${slotsCleared} ${entryLabel}. Regenerate from Master Timetable.` : "";
+    toast(`${period.name} deleted.${removed}`, "success", 8000);
   } catch (err) {
     toast(err.message || "Could not delete period.", "error");
+  } finally {
+    restore();
   }
 }
 

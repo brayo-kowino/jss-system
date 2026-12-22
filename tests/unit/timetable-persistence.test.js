@@ -69,10 +69,11 @@ vi.mock("../../js/services/pdf.util.js", async (importOriginal) => ({
 }));
 
 import {
-  assignDoubleSlot, assignSlot, clearClassTimetableSlots, clearDoubleSlot, createSharedTimetable, getMasterTimetable,
+  assignDoubleSlot, assignSlot, clearBellSchedule, clearClassTimetableSlots, clearDoubleSlot, createSharedTimetable, getMasterTimetable,
   getTeacherTimetable, getTimetableRoomMode, listPeriods, loadTimetableDraftInputs, markSlotFree,
-  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod, resetToStandardPeriods, starterBellSchedule,
-  DEFAULT_PERIODS, defaultTimetablePlan,
+  publishTimetableDraft, setTimetableRoomMode, updatePeriod, addPeriod, deletePeriod, previewPeriodDeletion,
+  resetToStandardPeriods, starterBellSchedule,
+  DEFAULT_PERIODS, defaultTimetablePlan, seedDefaultPeriodsIfEmpty,
 } from "../../js/services/timetable.service.js";
 import { listClasses, listSubjects } from "../../js/services/academic.service.js";
 import { starterLearningAreas } from "../../js/services/curriculum.js";
@@ -150,6 +151,106 @@ describe("Publishing a timetable draft", () => {
       expect.objectContaining({ id: "lower", curriculumStage: "lowerPrimary", endTime: "08:30" }),
       expect.objectContaining({ ...upperStarter, curriculumStage: "upperPrimary" }),
     ]));
+  });
+
+  it("clears the selected bell schedule from Period Configuration and keeps other entries and lesson plans", async () => {
+    const junior = { schoolId: "school", name: "Junior lesson", startTime: "08:00", endTime: "08:40", curriculumStage: "junior" };
+    const plan = [{ code: "MATH", count: 5 }];
+    firestore.docs.set("periods/junior", junior);
+    firestore.docs.set("timetable_slots/school__timetable_state", { schoolId: "school", plan, savedPlanLevels: ["junior"] });
+    firestore.docs.set("timetable_slots/mixed-week", { kind: "class_week", schoolId: "school", grade: "Grade 7", stream: "Green", lessons: [
+      { day: "Monday", periodId: "p1", isFree: true },
+      { day: "Tuesday", periodId: "junior", subjectCode: "MATH" },
+    ] });
+    await listPeriods(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "periods", bell: "" } }));
+    const clear = () => [...document.querySelectorAll("#tt-bell-editor button")].find((button) => button.textContent.includes("Clear bell schedule"));
+    clear().click();
+    expect(document.querySelector(".modal").textContent).toContain("multiple levels that use the shared bell times");
+    expect(firestore.docs.has("periods/p1")).toBe(true);
+    [...document.querySelectorAll(".modal button")].find((button) => button.textContent === "Clear bell schedule").click();
+
+    await vi.waitFor(() => expect(document.querySelector("#tt-bell-editor").textContent).toContain("Then generate the timetable from Master Timetable"));
+    const saved = await loadTimetableDraftInputs();
+    expect(await listPeriods(true)).toEqual([{ ...junior, id: "junior", isBreak: false }]);
+    expect(saved).toMatchObject({ plan, savedPlanLevels: ["junior"], slots: [{ periodId: "junior", subjectCode: "MATH" }] });
+    expect(saved.slots).toHaveLength(1);
+    expect(firestore.docs.has("timetable_slots/legacy-slot")).toBe(false);
+  });
+
+  it("reviews a single period's entries before deleting it and keeps the other half of a double lesson", async () => {
+    const plan = [{ code: "SCI", count: 5, double: true }];
+    const science = { day: "Monday", subjectCode: "SCI", subjectName: "Integrated Science", teacherName: "A. Mwangi", isDouble: true };
+    firestore.docs.set("timetable_slots/school__timetable_state", { schoolId: "school", plan });
+    firestore.docs.set("timetable_slots/legacy-slot", { ...legacy, subjectName: "English" });
+    firestore.docs.set("periods/p2", { schoolId: "school", name: "Period 2", startTime: "08:40", endTime: "09:20" });
+    firestore.docs.set("timetable_slots/week", { kind: "class_week", schoolId: "school", grade: "Grade 7", stream: "Green", lessons: [
+      { ...science, periodId: "p1" }, { ...science, periodId: "p2" }, { day: "Friday", periodId: "p1", isFree: true },
+    ] });
+    await listPeriods(true);
+    document.body.append(await timetableView.render({ profile: { role: "admin", uid: "admin" }, params: { tab: "periods", bell: "" } }));
+    const deleteButton = () => [...document.querySelectorAll("#tt-bell-editor button")]
+      .find((button) => button.title === 'Delete "Period 1"');
+    const openReview = async () => {
+      await vi.waitFor(() => expect(deleteButton()?.disabled).toBe(false));
+      deleteButton().click();
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="Timetable entries to remove"]')).not.toBeNull());
+      return document.querySelector(".modal");
+    };
+    const review = await openReview();
+    const rows = [...review.querySelectorAll("tbody tr")].map((row) => [...row.cells].map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      ["Monday", "Grade 7 Blue", "English"],
+      ["Monday", "Grade 7 Green", "Integrated ScienceA. Mwangi"],
+      ["Friday", "Grade 7 Green", "Free period"],
+    ]);
+    expect(review.textContent).toContain("Regenerate the timetable from Master Timetable");
+    expect((await getMasterTimetable(true))).toHaveLength(4);
+    review.querySelector(".modal__close").click();
+    expect(firestore.docs.has("periods/p1")).toBe(true);
+
+    const confirmed = await openReview();
+    [...confirmed.querySelectorAll("button")].find((button) => button.textContent === "Delete period and entries").click();
+    await vi.waitFor(() => expect(deleteButton()).toBeUndefined());
+    expect((await listPeriods(true)).map(({ id }) => id)).toEqual(["p2"]);
+    expect(await loadTimetableDraftInputs()).toMatchObject({ plan, slots: [{ ...science, periodId: "p2", isDouble: false }] });
+    expect(await getMasterTimetable()).toHaveLength(1);
+  });
+
+  it("requires a new deletion review when another admin changes the timetable", async () => {
+    const preview = await previewPeriodDeletion("p1");
+    await expect(deletePeriod("admin", "p1")).rejects.toThrow("Review the affected timetable entries");
+    await assignSlot("other-admin", { ...legacy, day: "Tuesday", subjectCode: "MATH" });
+    await expect(deletePeriod("admin", "p1", preview)).rejects.toThrow("The timetable changed");
+    expect(firestore.docs.has("periods/p1")).toBe(true);
+    expect(await getMasterTimetable(true)).toHaveLength(2);
+  });
+
+  it("leaves an intentionally cleared schedule empty until the admin loads new periods", async () => {
+    await expect(clearBellSchedule("admin")).resolves.toEqual({ periodsCleared: 1, slotsCleared: 1 });
+    await seedDefaultPeriodsIfEmpty();
+    expect(await getMasterTimetable(true)).toEqual([]);
+    expect(await listPeriods(true)).toEqual([]);
+
+    await resetToStandardPeriods("admin");
+    expect(await listPeriods(true)).toHaveLength(DEFAULT_PERIODS.length);
+    expect(await getMasterTimetable(true)).toEqual([]);
+  });
+
+  it("keeps a large legacy schedule active if clearing its bell schedule is interrupted", async () => {
+    for (let index = 0; index < 450; index++) {
+      firestore.docs.set(`timetable_slots/old-${index}`, { ...legacy, stream: `Stream ${index}` });
+    }
+    firestore.docs.set("periods/junior", { schoolId: "school", name: "Junior lesson", startTime: "08:00", endTime: "08:40", curriculumStage: "junior" });
+    firestore.docs.set("timetable_slots/keep", { ...legacy, periodId: "junior" });
+    firestore.failAt = 2;
+    await expect(clearBellSchedule("admin")).rejects.toThrow("Interrupted write");
+    expect(await getMasterTimetable(true)).toHaveLength(452);
+    expect(firestore.docs.has("periods/p1")).toBe(true);
+
+    await expect(clearBellSchedule("admin")).resolves.toEqual({ periodsCleared: 1, slotsCleared: 451 });
+    expect(await getMasterTimetable(true)).toMatchObject([{ periodId: "junior", grade: "Grade 7", stream: "Blue" }]);
+    expect(firestore.docs.has("periods/p1")).toBe(false);
   });
 
   it("groups the bell schedules and loads lower-primary times without changing JSS or the shared schedule", async () => {

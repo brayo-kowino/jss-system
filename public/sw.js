@@ -6,9 +6,10 @@
 // where public/ files land unhashed post-build (see netlify.toml), it never
 // controls the marketing site at "/".
 //
-// Install a complete, versioned application before retiring the previous
-// worker. Never mix network HTML from a new deploy into the offline shell.
+// Install the versioned login shell before retiring the previous worker.
+// Cache the offline workspace bundles separately after sign-in.
 const BUILD_ASSETS = [];
+const WORKSPACE_ASSETS = [];
 const CACHE_VERSION = "eeskia-v4.0.0";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
@@ -48,6 +49,28 @@ const CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([
   // already were. Nothing loads from Google Fonts anymore.
 ]);
 
+async function cacheAssets(cache, files, { bestEffort = false } = {}) {
+  const urls = [...new Set(files)];
+  // Bound concurrent downloads on mobile connections.
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (urls.length) {
+      const url = urls.pop();
+      try {
+        if (await cache.match(url, { ignoreVary: true, ignoreSearch: true })) continue;
+        const response = await fetch(url, { cache: "no-cache", credentials: "omit" });
+        const mime = response.headers.get("content-type") || "";
+        if (!response.ok || mime.includes("text/html") || (/\.js$/.test(url) && !mime.includes("javascript"))) {
+          throw new Error("Missing offline asset " + url);
+        }
+        await cache.put(url, response);
+      } catch (error) {
+        if (!bestEffort) throw error;
+        // Keep successful downloads and retry missing files on the next warmup.
+      }
+    }
+  }));
+}
+
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const shell = await caches.open(SHELL_CACHE);
@@ -57,24 +80,14 @@ self.addEventListener("install", event => {
     const html = await page.clone().text();
     const entry = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
     if (BUILD_ASSETS.length && !BUILD_ASSETS.includes(entry)) throw new Error("Shell and assets belong to different releases");
-    const urls = [...new Set([...CORE_PRECACHE_ASSETS, ...BUILD_ASSETS])].filter(url => url !== APP_SHELL_URL);
-    // Bound concurrent downloads on mobile connections.
-    await Promise.all(Array.from({ length: 6 }, async () => {
-      while (urls.length) {
-        const url = urls.pop();
-        const response = await fetch(url, { cache: "no-cache", credentials: "omit" });
-        const mime = response.headers.get("content-type") || "";
-        if (!response.ok || mime.includes("text/html") || (/\.js$/.test(url) && !mime.includes("javascript"))) {
-          throw new Error("Missing offline asset " + url);
-        }
-        await assets.put(url, response);
-      }
-    }));
+    const urls = [...CORE_PRECACHE_ASSETS, ...BUILD_ASSETS].filter(url => url !== APP_SHELL_URL);
+    await cacheAssets(assets, urls);
     await shell.put(APP_SHELL_URL, page);
     await self.skipWaiting();
   })());
 });
 
+let workspaceWarmup;
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") {
     self.skipWaiting();
@@ -85,6 +98,12 @@ self.addEventListener("message", (event) => {
         Promise.allSettled(event.data.urls.filter(u => CORE_PRECACHE_ASSETS.includes(u) || u === "/assets/eeskia-hero-image.png").map(u => cache.add(u)))
       )
     );
+  }
+  if (event.data?.type === "PRECACHE_WORKSPACE" && WORKSPACE_ASSETS.length) {
+    workspaceWarmup ??= caches.open(STATIC_CACHE)
+      .then(cache => cacheAssets(cache, WORKSPACE_ASSETS, { bestEffort: true }))
+      .finally(() => { workspaceWarmup = null; });
+    event.waitUntil(workspaceWarmup);
   }
 });
 
@@ -273,7 +292,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/app/")) return;
   // Content-hashed build output and local fonts - immutable, served cache-first forever.
   if (
-    CORE_PRECACHE_ASSETS.includes(url.pathname) || BUILD_ASSETS.includes(url.pathname) ||
+    CORE_PRECACHE_ASSETS.includes(url.pathname) || BUILD_ASSETS.includes(url.pathname) || WORKSPACE_ASSETS.includes(url.pathname) ||
     (url.pathname.startsWith("/assets/") && /-[a-zA-Z0-9_-]{6,}\.(js|css|png|woff2)$/.test(url.pathname)) ||
     url.pathname.startsWith("/fonts/")
   ) {

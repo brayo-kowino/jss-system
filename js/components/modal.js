@@ -4,12 +4,12 @@ const dialogs = [];
 let initialOverflow;
 let nextId = 0;
 
-export function confirmAction({ title, message, label, danger = false, cancelLabel = "Cancel" }) {
+export function confirmAction({ title, message, body, label, danger = false, cancelLabel = "Cancel" }) {
   return new Promise(resolve => {
     let accepted = false;
     const cancel = () => close({ immediate: true });
     const close = openModal({
-      title, body: el("p", {}, message), symbol: danger ? "warning" : "help",
+      title, body: body ?? el("p", {}, message), symbol: danger ? "warning" : "help",
       actions: [
         { label: cancelLabel, variant: "ghost" },
         { label, variant: danger ? "danger" : "primary", onClick: () => { accepted = true; } },

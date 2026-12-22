@@ -9,6 +9,12 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 
+const sw = await readFile("dist/sw.js", "utf8");
+const workspaceAssets = JSON.parse(sw.match(/const WORKSPACE_ASSETS = (.*);/)[1]);
+const pages = workspaceAssets.filter(path => /^\/assets\/(marks|attendance|dashboard|timetable|sync-review)-[\w-]{8}\.js$/.test(path));
+assert.equal(pages.length, 5, "Missing deferred offline route bundles");
+const cachedWorkspace = `Promise.all(${JSON.stringify(workspaceAssets)}.map(async url => !!await caches.match(url)))`;
+
 const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
   ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml" };
 const server = createServer(async (req, res) => {
@@ -55,7 +61,7 @@ function send(method, params = {}, sessionId) {
     chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
 }
-async function page(offline) {
+async function page(offline, { warmWorkspace = false, expectWorkspace = false } = {}) {
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
@@ -83,11 +89,23 @@ async function page(offline) {
   assert.ok(state?.shell && state.controlled && state.login && state.icons);
   assert.equal(state.online, !offline);
   assert.equal(state.offlineControls, false);
-  if (offline) {
-    const sw = await readFile("dist/sw.js", "utf8");
-    const assets = JSON.parse(sw.match(/const BUILD_ASSETS = (.*);/)[1]);
-    const pages = assets.filter(path => /^\/assets\/(marks|attendance|dashboard|timetable|sync-review)-[\w-]{8}\.js$/.test(path));
-    assert.equal(pages.length, 5, "Missing offline route bundles");
+  async function workspaceStatus() {
+    const { result } = await call("Runtime.evaluate", { expression: cachedWorkspace, awaitPromise: true, returnByValue: true });
+    return result.value;
+  }
+  if (!expectWorkspace) assert.ok((await workspaceStatus()).every(cached => !cached), "Login cached deferred workspace files");
+  if (warmWorkspace) {
+    // Exercise the worker message sent after workspace verification without logging into a school.
+    await call("Runtime.evaluate", { expression: 'navigator.serviceWorker.controller.postMessage({ type: "PRECACHE_WORKSPACE" })' });
+    let status;
+    for (let i = 0; i < 30; i++) {
+      status = await workspaceStatus();
+      if (status.every(Boolean)) break;
+      await sleep(500);
+    }
+    assert.ok(status.every(Boolean), "Workspace warmup did not cache every asset");
+  }
+  if (offline && expectWorkspace) {
     const imports = await call("Runtime.evaluate", {
       expression: "Promise.all(" + JSON.stringify(pages) + ".map(url => import(url).then(() => true)))",
       awaitPromise: true, returnByValue: true,
@@ -101,6 +119,8 @@ async function page(offline) {
 try {
   await page(false);
   await page(true);
+  await page(false, { warmWorkspace: true });
+  await page(true, { expectWorkspace: true });
 } finally {
   server.close();
   const exit = once(chrome, "exit");
