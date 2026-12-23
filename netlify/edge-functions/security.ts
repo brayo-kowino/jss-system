@@ -96,7 +96,7 @@ const STYLE = `
     margin: 0 0 20px;
   }
   #footer {
-    color: #b8bb29;
+    color: #7A6200;
     font-size: 14px;
   }
   a {
