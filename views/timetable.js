@@ -1,7 +1,7 @@
 import { offlineMode } from "../js/components/offline-workspace.js";
 import { listClasses, listSubjects } from "../js/services/academic.service.js";
 import {
-  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectAppliesToGrade, subjectsForGrade,
+  CURRICULUM_MODES, CURRICULUM_STAGES, curriculumModeFor, stageForGrade, subjectsForGrade,
 } from "../js/services/curriculum.js";
 import { listTeachers, getTeacherByUserId, getTeacherByEmail } from "../js/services/teacher.service.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
@@ -12,8 +12,10 @@ import {
   addPeriod,
   updatePeriod,
   deletePeriod,
+  previewPeriodDeletion,
   batchUpdatePeriods,
   resetToStandardPeriods,
+  clearBellSchedule,
   starterBellSchedule,
   starterLessonMinutes,
   timeToMinutes,
@@ -29,6 +31,7 @@ import {
   defaultTimetablePlan,
   loadTimetablePlans,
   loadTimetableDraftInputs,
+  saveTimetableLessonPlans,
   publishTimetableDraft,
   clearAllTimetableSlots,
   clearClassTimetableSlots,
@@ -45,10 +48,11 @@ import {
 } from "../js/services/timetable.service.js";
 import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
 import { renderTimetablePdf } from "../js/services/timetable-pdf.js";
-import { buildTimetableGrid, getTimetableSubjectCategory, timetableLetterhead } from "../js/services/timetable-layout.js";
+import { buildTimetableGrid, getTimetableSubjectCategory, masterTimetableBellSections, timetableLetterhead } from "../js/services/timetable-layout.js";
 import { FREE_PERIOD, areAdjacentTeachingPeriods, canMergeLessons, isMathematics, isMorningPeriod, morningEnd,
   namedTimetableRoom, periodsForGrade, timetableDisplayPeriods, weeklyTeachingCapacity } from "../js/services/timetable-rules.js";
 import { renderTimetableChart } from "../js/components/timetable-grid.js";
+import { timetableSubjectAppliesToGrade, timetableSubjectName } from "../js/services/timetable-engine.js";
 import { confirmAction, openModal } from "../js/components/modal.js";
 import { el, icon, toast, skeleton, busyButton } from "../js/utils.js";
 import { copyDeepLink } from "../js/services/deep-link.service.js";
@@ -286,14 +290,10 @@ export function openWorkflowGuideModal() {
 
   body.append(intro, stepsGrid, safeguardBox, footerActions);
 
-  closeFn = openModal("Complete Timetable Implementation Workflow", body, "modal--wide");
+  closeFn = openModal("Timetable setup guide", body, "modal--wide");
   return closeFn;
 }
 
-/**
- * Complete Timetable Sharing Modal (No Login Required)
- * Generates an unguessable secure link for recipients to view and save schedules locally.
- */
 export function openShareTimetableModal({
   type = "master",
   targetId = "master",
@@ -304,207 +304,138 @@ export function openShareTimetableModal({
   cohorts = [],
   profile,
   schoolSettings = {},
-  teachers = [],
 }) {
-  const body = el("div", { class: "share-tt-modal-body" });
-
-  const intro = el("div", {
-    class: "callout callout--info",
-    style: "margin-bottom:16px; font-size:12.5px; display:flex; align-items:flex-start; gap:10px;",
-  }, [
-    icon("lock_open", "text-sm", "style: color:var(--color-primary-800); margin-top:2px; flex-shrink:0;"),
-    el("div", {}, [
-      el("strong", {}, "Secure Public Timetable Link: "),
-      "Generates a protected, unguessable link that allows recipients (faculty, parents, students) to view and save this timetable on their devices ",
-      el("strong", {}, "without needing an account or login password."),
-    ]),
-  ]);
-
-  const targetBox = el("div", {
-    style: "background:var(--color-cream-dim, #f8fafc); border:1px solid var(--color-line); border-radius:var(--radius-md); padding:12px 14px; margin-bottom:16px;",
-  }, [
-    el("div", { style: "font-size:11px; text-transform:uppercase; font-weight:700; color:var(--color-ink-soft);" }, "Sharing Schedule:"),
-    el("div", { style: "font-size:15px; font-weight:800; color:var(--color-primary-900); margin-top:2px;" }, title),
-    subTitle ? el("div", { style: "font-size:12px; color:var(--color-ink-soft); margin-top:2px;" }, subTitle) : null,
-    el("div", { style: "display:flex; gap:12px; margin-top:8px; font-size:11.5px; color:var(--color-ink-soft);" }, [
-      el("span", {}, `${slots.length} Scheduled Lessons`),
-      el("span", {}, "·"),
-      el("span", {}, `${periods.length} Daily Periods`),
-    ]),
-  ]);
-
-  // Security & PIN setting
-  const pinWrap = el("div", { style: "margin-bottom:16px; border-top:1px dashed var(--color-line); padding-top:12px;" });
-  const pinCheck = el("input", { type: "checkbox", id: "share-pin-check", style: "margin-top:2px;" });
+  const content = el("div");
+  const publicAccess = el("input", { type: "radio", name: "share-access", value: "public" });
+  const pinAccess = el("input", { type: "radio", name: "share-access", value: "pin" });
   const pinInput = el("input", {
-    type: "text",
-    placeholder: "e.g. 1234",
-    maxlength: "8",
-    style: "display:none; width:130px; margin-top:8px; font-size:13px; text-align:center; font-weight:700; letter-spacing:0.1em;",
+    id: "share-timetable-pin", type: "text", inputmode: "numeric", maxlength: "4", pattern: "[0-9]{4}",
+    autocomplete: "off", disabled: "true",
   });
-
-  pinCheck.addEventListener("change", () => {
-    pinInput.style.display = pinCheck.checked ? "inline-block" : "none";
-    if (pinCheck.checked) pinInput.focus();
-  });
-
-  const pinLabel = el("label", { style: "display:flex; align-items:flex-start; gap:8px; font-size:12px; cursor:pointer;" }, [
-    pinCheck,
-    el("div", {}, [
-      el("strong", {}, "Require a 4-digit PIN code to view (Optional)"),
-      el("div", { class: "text-muted text-xs", style: "margin-top:2px;" }, "Links expire after 30 days. Share the PIN separately."),
-    ]),
+  const pinField = el("div", { class: "field share-tt-pin", hidden: "true" }, [
+    el("label", { for: pinInput.id }, "Viewer PIN"), pinInput,
   ]);
-  pinWrap.append(pinLabel, pinInput);
-
-  // Link output mount
-  const linkOutputMount = el("div", { style: "margin-bottom:18px;" });
-
-  let currentShareResult = null;
-  let closeFn = null;
-
-  async function generateLink(btnElement = null) {
-    let restore = null;
-    if (btnElement) restore = busyButton(btnElement, "Generating secure link…");
-
-    try {
-      const pinValue = pinCheck.checked ? pinInput.value.trim() : null;
-      if (pinCheck.checked && !/^\d{4}$/.test(pinValue)) {
-        toast("Enter a four-digit PIN.", "error");
-        if (restore) restore();
-        return;
+  const access = el("fieldset", { class: "share-tt-access", onChange: (event) => {
+    if (event.target !== publicAccess && event.target !== pinAccess) return;
+    pinField.hidden = !pinAccess.checked;
+    pinInput.disabled = !pinAccess.checked;
+    pinInput.required = pinAccess.checked;
+    createButton.disabled = !publicAccess.checked && !pinAccess.checked;
+  } }, [
+    el("legend", {}, "Who can open the link?"),
+    el("label", { class: "share-tt-choice" }, [publicAccess, "Anyone with the link"]),
+    el("label", { class: "share-tt-choice" }, [pinAccess, "Require a four-digit PIN"]),
+    pinField,
+  ]);
+  const staffLink = () => el("button", {
+    type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
+      const params = { tab: type === "master" ? "master" : type === "class" ? "classes" : "teachers" };
+      if (type === "class") {
+        const [grade, stream] = targetId.split("|");
+        params.grade = grade;
+        if (stream) params.stream = stream;
+      } else if (type === "teacher") {
+        params.teacherId = targetId;
       }
-
-      currentShareResult = await createSharedTimetable(profile?.uid || "staff", {
-        type,
-        targetId,
-        title,
-        subTitle,
+      copyDeepLink("/timetable", params, `${title} staff link`);
+    },
+  }, [icon("lock", "text-xs"), "Copy staff link"]);
+  const error = el("p", { class: "share-tt-error", role: "alert" });
+  const createButton = el("button", { type: "submit", class: "btn btn--primary", disabled: "true" }, [icon("link", "text-sm"), "Create link"]);
+  const setup = el("form", { class: "share-tt-step", onSubmit: async (event) => {
+    event.preventDefault();
+    if (createButton.disabled || !setup.reportValidity()) return;
+    const pin = pinAccess.checked ? pinInput.value : null;
+    error.textContent = "";
+    const restore = busyButton(createButton, "Creating link…");
+    access.disabled = true;
+    try {
+      const result = await createSharedTimetable(profile?.uid || "staff", {
+        type, targetId, title, subTitle, periods, cohorts, schoolSettings, pin,
         slots: slots.map((slot) => ({ ...slot, category: subjectCategory(slot.subjectCode) })),
-        periods,
-        cohorts,
-        schoolSettings,
-        teachers,
-        pin: pinValue,
       });
-
-      renderLinkBox(currentShareResult.shareUrl, pinValue);
-      toast("Secure link created successfully!", "success");
+      if (body.isConnected && !body.closest("[inert]")) showLink(result, pin);
     } catch (err) {
-      toast(err.message || "Could not generate link.", "error");
+      error.textContent = err.message || "Could not create the timetable link.";
     } finally {
-      if (restore) restore();
+      access.disabled = false;
+      restore();
     }
+  } }, [
+    access,
+    el("p", { class: "share-tt-note" }, "Public links work without an account and expire after 30 days."),
+    error,
+    el("div", { class: "share-tt-actions" }, [staffLink(), createButton]),
+  ]);
+
+  function showLink({ shareId, shareUrl, payload }, pin) {
+    const status = el("p", { class: "share-tt-status", role: "status" }, "Link ready");
+    const urlInput = el("input", {
+      type: "text", "aria-label": "Public timetable link", readonly: "true", value: shareUrl,
+      onClick: (event) => event.currentTarget.select(),
+    });
+    const copy = el("button", { type: "button", class: "btn btn--primary", onClick: async () => {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        status.textContent = "Link copied";
+      } catch {
+        urlInput.focus();
+        urlInput.select();
+        status.textContent = "Copy the selected link.";
+      }
+    } }, [icon("content_copy", "text-sm"), "Copy link"]);
+    const revoke = el("button", { type: "button", class: "btn btn--ghost btn--sm share-tt-revoke", onClick: async () => {
+      if (!await confirmAction({
+        title: "Revoke timetable link?",
+        message: "Anyone using this link will lose access to the shared timetable.",
+        label: "Revoke link", danger: true,
+      })) return;
+      const restore = busyButton(revoke, "Revoking…");
+      try {
+        await revokeSharedTimetable(shareId);
+        content.replaceChildren(setup);
+        publicAccess.focus();
+        toast("Timetable link revoked.", "success");
+      } catch (err) {
+        toast(err.message || "Could not revoke the link.", "error");
+      } finally {
+        restore();
+      }
+    } }, "Revoke link");
+    const message = `${schoolSettings.schoolName || "School"} Timetable\n${title}\n\n${shareUrl}`;
+    content.replaceChildren(el("div", { class: "share-tt-step" }, [
+      el("div", { class: "share-tt-result" }, [
+        status,
+        el("p", { class: "share-tt-note" }, pin ? ["Viewer PIN ", el("strong", {}, pin), ". Share the PIN separately."] : "Anyone with the link can view."),
+        el("div", { class: "share-tt-link-row" }, [urlInput, copy]),
+      ]),
+      el("details", { class: "share-tt-more" }, [
+        el("summary", {}, "More options"),
+        el("div", { class: "share-tt-options" }, [
+          el("a", { href: shareUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn--ghost btn--sm" }, "Preview link"),
+          el("a", {
+            href: `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`,
+            target: "_blank", rel: "noopener noreferrer", class: "btn btn--ghost btn--sm",
+          }, "Share on WhatsApp"),
+          el("button", {
+            type: "button", class: "btn btn--ghost btn--sm", onClick: () => downloadStandaloneTimetableHtml(payload),
+          }, "Download offline HTML"),
+          staffLink(), revoke,
+        ]),
+      ]),
+    ]));
+    copy.focus();
   }
 
-  function renderLinkBox(url, pin) {
-    linkOutputMount.innerHTML = "";
-
-    const linkBox = el("div", {
-      style: "background:#ffffff; border:1.5px solid var(--color-primary-700); border-radius:var(--radius-md); padding:14px; display:flex; flex-direction:column; gap:10px;",
-    }, [
-      el("div", { style: "display:flex; justify-content:space-between; align-items:center;" }, [
-        el("span", { style: "font-size:11px; font-weight:700; color:var(--color-primary-900); text-transform:uppercase; letter-spacing:0.04em;" }, "Ready-to-Share Link:"),
-        pin ? el("span", { class: "badge badge--warning", style: "font-size:10px;" }, `PIN: ${pin}`) : el("span", { class: "badge badge--success", style: "font-size:10px;" }, "Instant Access (No PIN)"),
-      ]),
-      el("div", { style: "display:flex; gap:8px;" }, [
-        el("input", {
-          type: "text",
-          readonly: "true",
-          value: url,
-          style: "flex:1; font-size:12px; font-family:monospace; background:var(--color-cream-dim, #f1f5f9); border:1px solid var(--color-line); padding:8px 10px; border-radius:var(--radius-sm);",
-          onClick: (e) => e.target.select(),
-        }),
-        el("button", {
-          type: "button",
-          class: "btn btn--primary btn--sm",
-          style: "flex-shrink:0;",
-          onClick: () => {
-            navigator.clipboard.writeText(url).then(() => toast("Link copied to clipboard!", "success"));
-          },
-        }, [icon("content_copy", "text-xs"), "Copy Link"]),
-      ]),
-      el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;" }, [
-        el("a", {
-          href: `https://api.whatsapp.com/send?text=${encodeURIComponent(`*${schoolSettings.schoolName || "School"} Timetable*\n${title}\n\nView and save your schedule here:\n${url}`)}`,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          class: "btn btn--ghost btn--sm",
-          style: "color:#166534; border-color:#86efac; background:#f0fdf4;",
-        }, [icon("share", "text-xs"), "Share on WhatsApp"]),
-
-        el("button", {
-          type: "button",
-          class: "btn btn--ghost btn--sm",
-          title: "Download a single-file HTML timetable that can be opened anywhere offline",
-          onClick: () => {
-            if (currentShareResult && currentShareResult.payload) {
-              downloadStandaloneTimetableHtml(currentShareResult.payload);
-              toast("Offline timetable downloaded!", "success");
-            }
-          },
-        }, [icon("download", "text-xs"), "Download Offline HTML"]),
-
-        el("a", {
-          href: url,
-          target: "_blank",
-          rel: "noopener",
-          class: "btn btn--ghost btn--sm",
-        }, [icon("open_in_new", "text-xs"), "Preview Link"]),
-      ]),
-      el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed var(--color-line); font-size:11px; color:var(--color-ink-soft);" }, [
-        el("span", {}, "Internal link for logged-in staff only:"),
-        el("button", {
-          type: "button",
-          class: "btn btn--ghost btn--xs",
-          title: "Copy link for teachers and staff who have accounts in the system",
-          onClick: () => {
-            const p = { tab: type === "master" ? "master" : type === "class" ? "classes" : "teachers" };
-            if (type === "class" && classSelection.grade) {
-              p.grade = classSelection.grade;
-              if (classSelection.stream) p.stream = classSelection.stream;
-            } else if (type === "teacher" && teacherSelection.teacherId) {
-              p.teacherId = teacherSelection.teacherId;
-            }
-            copyDeepLink("/timetable", p, `${title} internal staff link`);
-          },
-        }, [icon("lock", "text-xs"), "Copy In-App Link"]),
-      ]),
-    ]);
-
-    linkBox.append(el("button", {
-      type: "button", class: "btn btn--ghost btn--sm",
-      onClick: async event => {
-        if (!await confirmAction({
-          title: "Revoke timetable link?",
-          message: "Anyone using this link will lose access to the shared timetable. You can generate a new link later.",
-          label: "Revoke link",
-          danger: true,
-        })) return;
-        const restore = busyButton(event.currentTarget, "Revoking…");
-        try {
-          await revokeSharedTimetable(currentShareResult.shareId);
-          currentShareResult = null;
-          linkOutputMount.replaceChildren();
-          toast("Timetable link revoked.", "success");
-        } catch (error) { toast(error.message || "Could not revoke the link.", "error"); }
-        finally { restore(); }
-      },
-    }, "Revoke link"));
-    linkOutputMount.append(linkBox);
-  }
-
-  const generateBtn = el("button", {
-    type: "button",
-    class: "btn btn--primary btn--block",
-    onClick: (e) => generateLink(e.currentTarget),
-  }, [icon("link", "text-xs"), "Generate / Update Link"]);
-
-  body.append(intro, targetBox, pinWrap, linkOutputMount, generateBtn);
-
-  closeFn = openModal("Share Timetable Securely (No Login Required)", body);
-  generateLink();
-  return closeFn;
+  content.append(setup);
+  const body = el("div", { class: "share-tt-modal-body" }, [
+    el("div", { class: "share-tt-target" }, [
+      el("strong", {}, title),
+      subTitle ? el("span", {}, subTitle) : null,
+    ]),
+    content,
+  ]);
+  return openModal({ title: "Share timetable", body, symbol: "link" });
 }
 
 // ------------------------------------------------------------- Main Render --
@@ -722,7 +653,6 @@ async function renderMasterTab(container, profile) {
               cohorts,
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("share", "text-xs"), "Share Link"]),
@@ -1018,7 +948,6 @@ function renderClassPicker(container, profile, gridMount) {
             periods: timetableDisplayPeriods(periods, [classSelection.grade], cohortSlots),
             profile,
             schoolSettings,
-            teachers,
           });
         },
       }, [icon("share", "text-xs"), "Share Link"]),
@@ -1166,7 +1095,6 @@ async function renderTeacherPicker(container, profile, gridMount) {
               periods: periodsForTeacher(periods, t, tSlots),
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("share", "text-xs"), "Share Link"]),
@@ -1243,7 +1171,6 @@ async function renderTeacherPicker(container, profile, gridMount) {
               periods: periodsForTeacher(periods, own, tSlots),
               profile,
               schoolSettings,
-              teachers,
             });
           },
         }, [icon("smartphone", "text-xs"), "Save to Phone / Share Link"]),
@@ -1585,7 +1512,7 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
   }
   setMode(currentMode);
 
-  const close = openModal(existing ? "Edit Timetable Slot" : "Assign Timetable Slot", body);
+  const close = openModal({ title: existing ? "Edit timetable slot" : "Assign timetable slot", body, symbol: "schedule" });
 
   // Clear Slot Actions
   if (existing) {
@@ -1794,12 +1721,13 @@ async function openAssignModal(profile, day, period, cohort, onSaved) {
 async function openAutoGenerateModal(profile, onComplete) {
   const cohorts = getAllCohorts();
   const gradeSubjects = new Map([...new Set(cohorts.map(({ grade }) => grade))].map((grade) => [
-    grade, new Set(subjectsForGrade(subjects, grade).map(({ code }) => code)),
+    grade, new Set(subjects.filter((subject) => timetableSubjectAppliesToGrade(subject, grade)).map(({ code }) => code)),
   ]));
-  const planSubjects = subjects.filter(({ code }) => [...gradeSubjects.values()].some((codes) => codes.has(code)));
+  const eligibleSubjects = new Set([...gradeSubjects.values()].flatMap((codes) => [...codes]));
+  const planSubjects = subjects.map((subject) => ({ ...subject, name: timetableSubjectName(subject) }));
   let bell = periods;
   let teaching = bell.filter((period) => !isBreakPeriod(period));
-  if (!cohorts.length || !planSubjects.length || !teaching.length) {
+  if (!cohorts.length || !eligibleSubjects.size || !teaching.length) {
     return toast("Add classes, subjects, and teaching periods before generating a timetable.", "error");
   }
 
@@ -1821,8 +1749,10 @@ async function openAutoGenerateModal(profile, onComplete) {
   const bellsByGrade = new Map([...gradeSubjects.keys()].map((grade) => {
     const gradeBell = periodsForGrade(bell, grade);
     const teaching = gradeBell.filter((period) => !isBreakPeriod(period));
+    const stage = gradeBell[0]?.curriculumStage || "";
     return [grade, {
-      label: bellLabel(gradeBell[0]?.curriculumStage || ""),
+      stage,
+      label: bellLabel(stage),
       capacity: weeklyTeachingCapacity(gradeBell, DAYS),
       ids: new Set(teaching.map(({ id }) => id)),
       canDouble: DAYS.some((day) => gradeBell.filter((p) => !p.weekday || p.weekday === day)
@@ -1834,6 +1764,13 @@ async function openAutoGenerateModal(profile, onComplete) {
     body.replaceChildren(el("p", { role: "alert" }, `Add teaching periods for ${missingBell[0]} in Period Configuration.`));
     return;
   }
+  const bellLabelsByLevel = new Map();
+  for (const [grade, { stage }] of bellsByGrade) {
+    const level = stageForGrade(grade);
+    const label = bellLabel(level);
+    bellLabelsByLevel.set(level, stage ? label : `${label} (uses shared bell schedule)`);
+  }
+  const schoolBellHint = ["Bell schedules from Period Configuration", ...bellLabelsByLevel.values()].join(" · ");
   const canDouble = [...bellsByGrade.values()].some((entry) => entry.canDouble);
   const eligibleReservations = base.slots.filter((slot) => (slot.isFree || slot.isActivity) && DAYS.includes(slot.day) &&
     cohorts.some(({ grade, stream }) => slot.grade === grade && (slot.stream || "") === stream));
@@ -1857,25 +1794,51 @@ async function openAutoGenerateModal(profile, onComplete) {
       ppi: slots.filter((slot) => slot.isActivity && slot.subjectCode === "PPI").length };
   });
   const preserve = el("input", { type: "checkbox", checked: activities.length ? "true" : undefined });
-  const overrides = new Map();
-  const { plan: initialPlan, cohortPlans, suggestions: suggested } = loadTimetablePlans(planSubjects, cohorts, base);
-  let scope = suggested.cohortPlans.length ? "0" : "";
-  const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, cohorts[Number(scope)].grade) : suggested.plan;
-  const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
-  let schoolPlan = initialPlan;
-  for (const [index, { grade, stream }] of cohorts.entries()) {
-    const cohortPlan = cohortPlans.find((item) => item.grade === grade && (item.stream || "") === stream);
-    if (cohortPlan) overrides.set(String(index), cohortPlan.plan);
+  const { plan: schoolPlan, levelPlans, cohortPlans, suggestions } = loadTimetablePlans(planSubjects, cohorts, base);
+  const levels = Object.keys(CURRICULUM_STAGES)
+    .filter((stage) => stage !== "custom" || bellLabelsByLevel.has(stage) || levelPlans.some((item) => item.stage === stage));
+  const stages = cohorts.map(({ grade }) => stageForGrade(grade));
+  const scopes = new Map([["", { label: "All levels", eligible: eligibleSubjects, canDouble }]]);
+  for (const stage of levels) {
+    const members = cohorts.filter((_, index) => stages[index] === stage);
+    const grade = members[0]?.grade;
+    scopes.set(stage, {
+      label: bellLabel(stage), parent: "", grade,
+      eligible: new Set(members.flatMap(({ grade }) => [...gradeSubjects.get(grade)])),
+      canDouble: bellsByGrade.get(grade)?.canDouble,
+    });
   }
+  for (const [index, { grade, label }] of cohorts.entries()) {
+    scopes.set(String(index), {
+      label, parent: stages[index], grade, eligible: gradeSubjects.get(grade), canDouble: bellsByGrade.get(grade).canDouble,
+    });
+  }
+  const plans = new Map([["", schoolPlan], ...levelPlans.map(({ stage, plan }) => [stage, plan])]);
+  for (const { grade, stream, plan } of cohortPlans) {
+    const index = cohorts.findIndex((item) => item.grade === grade && item.stream === (stream || ""));
+    if (index !== -1) plans.set(String(index), plan);
+  }
+  const savedPlans = new Map(plans);
+  const savedThisSession = new Set();
+  let working = false;
+  let scope = "";
+  const defaultPlan = () => scope ? defaultTimetablePlan(planSubjects, scopes.get(scope).grade) : suggestions.plan;
+  const planFor = (plan, index) => plan.filter(({ code }) => gradeSubjects.get(cohorts[index].grade).has(code));
+  function planForScope(key, entries = plans) {
+    return entries.get(key) || planForScope(scopes.get(key).parent, entries);
+  }
+  const savedLevelStages = () => base.savedPlanLevels ?? (base.levelPlans || []).map(({ stage }) => stage);
   const allocationTotal = el("strong");
   const allocationHint = el("small");
-  const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint]);
+  const saveReminder = el("small");
+  const allocationStatus = el("div", { class: "tt-plan-allocation", role: "status" }, [allocationTotal, allocationHint, saveReminder]);
   const scopeHint = el("p", { class: "tt-plan-scope-hint", id: "tt-plan-scope-hint" });
   const bellHint = el("p", { class: "tt-plan-bell-hint", id: "tt-plan-bell-hint" });
+  const saveStatus = el("p", { class: "tt-plan-scope-hint", role: "status", hidden: "true" });
   const error = el("p", { class: "tt-plan-error", role: "alert" });
   const rows = planSubjects.map((subject, index) => {
     const initial = schoolPlan[index];
-    const allowed = isDoubleEligibleSubject(subject.code, subject.name) && canDouble;
+    const allowed = isDoubleEligibleSubject(subject.code, subject.name);
     const count = el("input", {
       type: "number", min: "0", max: String(DAYS.length * (allowed ? 2 : 1)), step: "1",
       required: "true", value: initial.count, "aria-label": `Weekly periods for ${subject.name}`,
@@ -1891,66 +1854,116 @@ async function openAutoGenerateModal(profile, onComplete) {
     });
     return { subject, count, pair, room, allowed };
   });
-  const readPlan = () => rows.map(({ subject, count, pair, room }) =>
-    ({ code: subject.code, count: Number(count.value), double: pair.checked && !pair.disabled, room: room.value.trim() }));
-  const differsFromSchoolPlan = (plan) => JSON.stringify(planFor(plan, Number(scope))) !==
-    JSON.stringify(planFor(schoolPlan, Number(scope)));
+  function readPlan() {
+    const current = planForScope(scope);
+    return rows.map(({ subject, count, pair, room }, index) => count.disabled ? current[index] : ({
+      code: subject.code, count: Number(count.value), double: pair.checked && Number(count.value) >= 2,
+      room: useNamedRooms ? room.value.trim() : current[index].room || "",
+    }));
+  }
+  function matchesPlan(plan, other, key = scope) {
+    return plan.every((item, index) => !scopes.get(key).eligible.has(item.code) || (
+      item.count === other[index].count && (item.double === true) === (other[index].double === true) &&
+      (item.room || "") === (other[index].room || "")
+    ));
+  }
   function writePlan(plan) {
-    const eligible = scope ? gradeSubjects.get(cohorts[Number(scope)].grade) : null;
+    const { eligible } = scopes.get(scope);
     rows.forEach(({ subject, row, count, pair, room, allowed }, index) => {
-      const hidden = !!eligible && !eligible.has(subject.code);
+      const hidden = !eligible.has(subject.code);
       row.hidden = hidden;
       count.disabled = hidden;
       room.disabled = hidden;
       count.value = hidden ? "0" : String(plan[index].count);
-      pair.checked = !hidden && allowed && plan[index].double;
+      pair.checked = !hidden && allowed && plan[index].double === true;
       room.value = namedTimetableRoom(plan[index].room);
     });
     updateAllocationStatus();
   }
-  function rememberPlan() {
-    const plan = readPlan();
-    if (!scope) schoolPlan = plan;
-    else if (differsFromSchoolPlan(plan)) overrides.set(scope, plan);
-    else overrides.delete(scope);
+  function editedPlan(plan) {
+    if (matchesPlan(plan, planForScope(scope))) return plans.get(scope);
+    const { parent } = scopes.get(scope);
+    return scope && matchesPlan(plan, planForScope(parent)) ? undefined : plan;
   }
-  const useSchoolPlan = el("button", {
+  function rememberPlan() {
+    const plan = editedPlan(readPlan());
+    if (plan) plans.set(scope, plan);
+    else plans.delete(scope);
+  }
+  function lessonPlans(entries) {
+    return {
+      plan: entries.get(""),
+      levelPlans: levels.flatMap((stage) => entries.has(stage) ? [{ stage, plan: entries.get(stage) }] : []),
+      cohortPlans: cohorts.flatMap(({ grade, stream }, index) =>
+        entries.has(String(index)) ? [{ grade, stream, plan: entries.get(String(index)) }] : []),
+    };
+  }
+  const resetPlan = el("button", {
     type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
-      overrides.delete(scope);
-      writePlan(schoolPlan);
+      error.textContent = "";
+      plans.delete(scope);
+      writePlan(planForScope(scope));
     },
-  }, "Reset to school-wide plan");
+  });
+  const scopeHelp = el("span", { id: "tt-plan-scope-help", class: "tooltip-bubble", role: "tooltip" }, [
+    "Choose each level your school offers. Weekly subject counts can differ by level. After editing a level, click ",
+    el("strong", {}, "Save lesson plan"),
+    " before choosing the next level.",
+  ]);
+  const levelOptions = new Map(levels.map((stage) => [stage, el("option", { value: stage }, bellLabel(stage))]));
   const scopeSelect = el("select", {
-    id: "tt-plan-scope", "aria-describedby": `${scopeHint.id} ${bellHint.id}`,
+    id: "tt-plan-scope", "aria-describedby": `${scopeHelp.id} ${scopeHint.id} ${bellHint.id}`,
     onChange: (event) => selectScope(event.currentTarget.value),
   }, [
-    el("option", { value: "" }, "Shared weekly plan"),
-    ...Object.keys(CURRICULUM_STAGES).map(stage => {
-      const options = cohorts.flatMap(({ grade, label }, index) =>
-        stageForGrade(grade) === stage ? [el("option", { value: index }, label)] : []);
-      return options.length ? el("optgroup", { label: bellLabel(stage) }, options) : null;
+    el("option", { value: "" }, "All levels"),
+    ...levelOptions.values(),
+    ...levels.map(stage => {
+      const options = cohorts.flatMap(({ label }, index) =>
+        stages[index] === stage ? [el("option", { value: index }, label)] : []);
+      return options.length ? el("optgroup", { label: `Class exceptions · ${bellLabel(stage)}` }, options) : null;
     }),
   ]);
+  const showScopeHelp = () => scopeHeading.removeAttribute("data-tooltip-dismissed");
+  const scopeHeading = el("div", { class: "tt-plan-scope-heading tooltip-wrap", onPointerenter: showScopeHelp }, [
+    el("label", { for: scopeSelect.id }, "Weekly subject counts for"),
+    el("button", {
+      type: "button", class: "tt-plan-scope-help-button", "aria-label": "Help with lesson plans by level",
+      "aria-describedby": scopeHelp.id, onFocus: showScopeHelp,
+      onClick: (event) => {
+        showScopeHelp();
+        event.currentTarget.focus();
+      },
+      onKeydown: (event) => {
+        if (event.key === "Escape" && !scopeHeading.hasAttribute("data-tooltip-dismissed")) {
+          event.preventDefault();
+          scopeHeading.setAttribute("data-tooltip-dismissed", "");
+        }
+      },
+    }, el("span", { class: "tooltip-trigger-icon material-symbols-rounded", "aria-hidden": "true" }, "help")),
+    scopeHelp,
+  ]);
+  const dismissScopeIntro = () => scopeHeading.removeAttribute("data-tooltip-intro");
   function selectScope(value) {
+    if (working) return;
+    dismissScopeIntro();
+    error.textContent = "";
     rememberPlan();
     scope = value;
     scopeSelect.value = value;
-    writePlan(overrides.get(scope) || schoolPlan);
+    writePlan(planForScope(scope));
   }
-  let problemIndex = -1;
-  const reviewClass = el("button", { type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
-    selectScope(String(problemIndex));
+  let reviewScope;
+  const reviewPlan = el("button", { type: "button", class: "btn btn--ghost btn--sm", hidden: "true", onClick: () => {
+    selectScope(reviewScope);
     scopeSelect.focus();
   } });
   const suggestButton = el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => {
+    error.textContent = "";
     const suggestedRows = defaultPlan();
     const edited = readPlan();
     if (!scope) {
-      for (const [index, cohort] of cohorts.entries()) {
-        const gradeDefaults = suggested.cohortPlans.find((item) => item.grade === cohort.grade);
-        if (gradeDefaults && !overrides.has(String(index))) {
-          overrides.set(String(index), gradeDefaults.plan.map((item, i) => ({ ...item, room: edited[i].room })));
-        }
+      for (const { stage, plan } of suggestions.levelPlans) {
+        if (!plans.has(stage)) plans.set(stage, plan.map((item, i) => ({ ...item, room: edited[i].room })));
       }
     }
     writePlan(edited.map((item, i) => ({ ...suggestedRows[i], room: item.room })));
@@ -1962,76 +1975,139 @@ async function openAutoGenerateModal(profile, onComplete) {
     return { requested, available, remaining: available - requested };
   }
   function updateAllocationStatus() {
-    error.textContent = "";
-    const scopeCanDouble = scope ? bellsByGrade.get(cohorts[Number(scope)].grade).canDouble : canDouble;
+    const { label, parent, grade, eligible, canDouble: scopeCanDouble } = scopes.get(scope);
+    const isLevel = scope && parent === "";
+    const hasSubjects = eligible.size > 0;
     for (const { allowed, pair, count } of rows) {
-      pair.disabled = count.disabled || !allowed || !scopeCanDouble || Number(count.value) < 2;
+      pair.disabled = count.disabled || !allowed || (!scopeCanDouble && !pair.checked) || Number(count.value) < 2;
       count.max = String(DAYS.length * (!pair.disabled && pair.checked ? 2 : 1));
     }
     const plan = readPlan();
-    const totals = reservations.map((reservation, i) => {
-      const classPlan = scope === String(i) ? plan : overrides.get(String(i)) || (scope ? schoolPlan : plan);
-      return weeklyAvailability(planFor(classPlan, i), reservation);
-    });
-    problemIndex = scope && totals[Number(scope)].remaining < 0 ? Number(scope) : totals.findIndex((t) => t.remaining < 0);
-    const blocked = problemIndex !== -1;
-    const current = scope ? totals[Number(scope)] : totals.filter((_, i) => !overrides.has(String(i)))
-      .sort((a, b) => a.remaining - b.remaining)[0];
-    const summary = blocked ? totals[problemIndex] : current;
-    const hasOverride = !!scope && differsFromSchoolPlan(plan);
-    useSchoolPlan.hidden = !hasOverride;
-    scopeHint.textContent = scope
-      ? `Changes here apply only to ${cohorts[Number(scope)].label}.`
-      : "Classes using the shared plan pick up counts for their own learning areas.";
-    if (scope) {
-      const { label, capacity } = bellsByGrade.get(cohorts[Number(scope)].grade);
-      bellHint.textContent = `${label} · ${capacity} teaching periods per week`;
-    } else {
-      bellHint.textContent = "Each class uses its level’s bell schedule, or the shared bell schedule when its level has none.";
+    const draftEntry = editedPlan(plan);
+    const savedEntry = savedPlans.get(scope);
+    const dirty = savedEntry ? !draftEntry || !matchesPlan(draftEntry, savedEntry) : !!draftEntry;
+    saveStatus.textContent = dirty ? "Unsaved changes" : savedThisSession.has(scope) ? "Lesson plan saved" : "";
+    saveStatus.hidden = !saveStatus.textContent;
+    const schoolDraft = scope ? plans.get("") : draftEntry;
+    const savedStages = new Set(savedLevelStages());
+    let pendingLevels = 0;
+    for (const [stage, option] of levelOptions) {
+      const level = scopes.get(stage);
+      let status = level.grade ? "No subjects" : "No classes";
+      if (level.eligible.size) {
+        const levelDraft = stage === scope ? draftEntry : plans.get(stage);
+        const matchesSaved = !!levelDraft === savedPlans.has(stage) &&
+          matchesPlan(levelDraft || schoolDraft, planForScope(stage, savedPlans), stage);
+        const saved = savedStages.has(stage) && matchesSaved;
+        status = saved ? "Saved" : "Needs saving";
+        if (!saved) pendingLevels += 1;
+      }
+      option.textContent = `${level.label} · ${status}`;
     }
-    suggestButton.textContent = scope ? `Use ${cohorts[Number(scope)].grade} suggestions` :
-      suggested.cohortPlans.length ? "Use grade suggestions" : "Use suggested counts";
-    allocationTotal.textContent = blocked
-      ? `${cohorts[problemIndex].label} has ${summary.requested} lessons planned for ${summary.available} available periods.`
-      : summary ? `${summary.requested} of ${summary.available} weekly periods planned` : "Each class has its own weekly plan.";
-    if (blocked) {
-      const excess = -summary.remaining;
+    saveReminder.textContent = pendingLevels === 0 ? "All level plans saved." :
+      `${pendingLevels} level ${pendingLevels === 1 ? "plan needs" : "plans need"} saving.`;
+    const planScopes = stages.map((stage, index) => {
+      const key = String(index);
+      if (key === scope || plans.has(key)) return key;
+      return stage === scope || plans.has(stage) ? stage : "";
+    });
+    const totals = reservations.map((reservation, i) => {
+      const key = planScopes[i];
+      const classPlan = key === scope ? plan : planForScope(key);
+      return { ...weeklyAvailability(planFor(classPlan, i), reservation), index: i };
+    });
+    const scopedTotals = totals.filter(({ index }) => planScopes[index] === scope);
+    const problem = scopedTotals.find(({ remaining }) => remaining < 0) || totals.find(({ remaining }) => remaining < 0);
+    const current = scopedTotals.sort((a, b) => a.remaining - b.remaining)[0];
+    const hasOverride = !!scope && (plans.has(scope) || !matchesPlan(plan, planForScope(parent)));
+    resetPlan.hidden = !hasSubjects || !hasOverride;
+    resetPlan.textContent = !scope || isLevel ? "Use school-wide defaults" : `Use ${bellLabel(parent)} plan`;
+    if (!scope) {
+      scopeHint.textContent = "Edit school-wide defaults. Level plans and class exceptions keep their own counts.";
+      bellHint.textContent = schoolBellHint;
+    } else if (grade) {
+      const { label: bellName, capacity } = bellsByGrade.get(grade);
+      scopeHint.textContent = isLevel
+        ? `Sets weekly counts for ${label} classes that follow the level plan.`
+        : hasOverride ? `${label} has its own weekly counts.` : `${label} follows the ${bellLabel(parent)} plan.`;
+      bellHint.textContent = `${bellName} · ${capacity} teaching periods per week`;
+    } else {
+      scopeHint.textContent = `No classes are set up for ${label}.`;
+      bellHint.textContent = "";
+    }
+    if (isLevel && grade) {
+      const exceptions = stages.filter((stage, index) => stage === scope && plans.has(String(index))).length;
+      if (exceptions) scopeHint.textContent += ` ${exceptions} ${exceptions === 1 ? "class has" : "classes have"} custom counts.`;
+    }
+    if (grade && !hasSubjects) scopeHint.textContent = `No subjects are set up for ${label}.`;
+    suggestButton.hidden = !hasSubjects;
+    planHelp.hidden = !hasSubjects;
+    planTable.hidden = !hasSubjects;
+    suggestButton.textContent = scope ? `Use ${isLevel ? label : grade} suggestions` : "Use suggested counts";
+    reviewScope = problem && (planScopes[problem.index] || stages[problem.index]);
+    if (problem) {
+      const { index, requested, available, remaining } = problem;
+      allocationTotal.textContent = `${cohorts[index].label} has ${requested} lessons planned for ${available} available periods.`;
+      const excess = -remaining;
       let guidance = `${excess} ${excess === 1 ? "lesson won’t" : "lessons won’t"} fit this week.`;
-      if (scope === String(problemIndex)) {
-        const fits = weeklyAvailability(defaultPlan(), reservations[problemIndex]).remaining >= 0;
+      if (scope === reviewScope) {
+        const fits = weeklyAvailability(planFor(defaultPlan(), index), reservations[index]).remaining >= 0;
         guidance += fits
-          ? ` Check the counts against your school’s plan or review the suggestions for ${cohorts[problemIndex].grade}.`
+          ? " Adjust the counts or use the suggested counts."
           : " Check the subject counts against your school’s weekly plan.";
       }
       allocationHint.textContent = guidance;
+      reviewPlan.textContent = `Review ${scopes.get(reviewScope).label}`;
     } else {
-      allocationHint.textContent = summary?.remaining > 0 ? `${summary.remaining} ${summary.remaining === 1 ? "period remains" : "periods remain"} open.` : "";
+      allocationTotal.textContent = current
+        ? `${scope === String(current.index) ? "" : `${cohorts[current.index].label} · `}${current.requested} of ${current.available} weekly periods planned`
+        : hasSubjects ? "Classes here use level plans or class exceptions." : "";
+      allocationHint.textContent = current?.remaining > 0 ? `${current.remaining} ${current.remaining === 1 ? "period remains" : "periods remain"} open.` : "";
     }
-    reviewClass.hidden = !blocked || scope === String(problemIndex);
-    if (blocked) reviewClass.textContent = `Review ${cohorts[problemIndex].label}`;
-    allocationStatus.toggleAttribute("data-over-capacity", blocked);
-    previewButton.disabled = blocked;
+    reviewPlan.hidden = !problem || scope === reviewScope;
+    allocationStatus.toggleAttribute("data-over-capacity", !!problem);
+    scopeSelect.disabled = working;
+    resetPlan.disabled = working;
+    suggestButton.disabled = working;
+    reviewPlan.disabled = working;
+    savePlanButton.disabled = working || !hasSubjects;
+    previewButton.disabled = working || !!problem;
   }
 
-  const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable", icon("arrow_forward", "text-sm")]);
-  const form = el("form", { class: "tt-plan-form", onInput: updateAllocationStatus }, [
-    el("div", { class: "tt-plan-controls" }, [
-      el("div", { class: "tt-plan-scope" }, [
-        el("label", { for: scopeSelect.id }, "Weekly plan for"),
-        scopeSelect,
-        scopeHint,
-        bellHint,
-      ]),
-      el("div", { class: "tt-plan-tools" }, [
-        useSchoolPlan,
-        suggestButton,
-      ]),
-    ]),
-    el("p", { class: "tt-plan-help" }, [
-      icon("info", "text-sm"),
-      el("span", {}, "Enter 0 to leave out a learning area. A double lesson uses two consecutive periods. Counts above five need enough double lessons to fit the week."),
-    ]),
-    el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
+  const savePlanButton = el("button", { type: "button", class: "btn btn--ghost", onClick: async () => {
+    if (working || !form.reportValidity()) return;
+    error.textContent = "";
+    rememberPlan();
+    const nextSavedPlans = new Map(savedPlans);
+    if (plans.has(scope)) nextSavedPlans.set(scope, plans.get(scope));
+    else nextSavedPlans.delete(scope);
+    const snapshot = lessonPlans(nextSavedPlans);
+    snapshot.savedPlanLevels = [...new Set([...savedLevelStages(), ...(levelOptions.has(scope) ? [scope] : [])])];
+    const inactiveClassPlans = (base.cohortPlans || []).filter(({ grade, stream }) =>
+      !cohorts.some((cohort) => cohort.grade === grade && cohort.stream === (stream || "")));
+    snapshot.cohortPlans.push(...inactiveClassPlans);
+    working = true;
+    const restore = busyButton(savePlanButton, "Saving lesson plan…");
+    updateAllocationStatus();
+    try {
+      base = await saveTimetableLessonPlans(profile.uid, snapshot, base);
+      if (nextSavedPlans.has(scope)) savedPlans.set(scope, nextSavedPlans.get(scope));
+      else savedPlans.delete(scope);
+      savedThisSession.add(scope);
+    } catch (saveError) {
+      error.textContent = saveError.message || "Could not save the lesson plan.";
+    } finally {
+      working = false;
+      restore();
+      updateAllocationStatus();
+    }
+  } }, "Save lesson plan");
+  const previewButton = el("button", { type: "submit", class: "btn btn--primary" }, ["Preview timetable for all classes", icon("arrow_forward", "text-sm")]);
+  const planHelp = el("p", { class: "tt-plan-help" }, [
+    icon("info", "text-sm"),
+    el("span", {}, "Enter 0 to leave out a learning area. A double lesson uses two consecutive periods. Counts above five need enough double lessons to fit the week."),
+  ]);
+  const planTable = el("div", { class: "tt-plan-scroll", tabindex: "0", role: "region", "aria-label": "Weekly lesson allocations" },
       el("table", { class: `tt-plan-table${useNamedRooms ? " tt-plan-table--rooms" : ""}` }, [
         el("thead", {}, el("tr", {}, ["Subject", "Periods per week", "Double lesson", ...(useNamedRooms ? ["Room"] : [])].map((name) =>
           el("th", { scope: "col" }, name)))),
@@ -2047,30 +2123,61 @@ async function openAutoGenerateModal(profile, onComplete) {
           ]);
           return item.row;
         })),
-      ])),
+      ]));
+  const form = el("form", { class: "tt-plan-form", onInput: () => {
+    error.textContent = "";
+    updateAllocationStatus();
+  } }, [
+    el("div", { class: "tt-plan-controls" }, [
+      el("div", { class: "tt-plan-scope" }, [
+        el("div", { class: "tt-plan-scope-picker" }, [scopeHeading, scopeSelect]),
+        scopeHint,
+        bellHint,
+        saveStatus,
+      ]),
+      el("div", { class: "tt-plan-tools" }, [resetPlan, suggestButton]),
+    ]),
+    planHelp,
+    planTable,
     activities.length ? el("label", { class: "tt-plan-preserve" }, [preserve, `Keep ${activities.length} saved activity periods`]) : null,
     freeSlots.length ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `The draft keeps ${freeSlots.length} marked free ${freeSlots.length === 1 ? "period" : "periods"}.`) : null,
     unmatchedReservations ? el("p", { class: "text-muted text-xs", style: "margin:0;" },
       `${unmatchedReservations} saved activity or free periods have no matching time in the current bell schedules. Review them before publishing.`) : null,
     error,
-    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewClass, previewButton]),
+    el("div", { class: "tt-plan-footer" }, [allocationStatus, reviewPlan, savePlanButton, previewButton]),
   ]);
   body.replaceChildren(form);
   scopeSelect.value = scope;
-  writePlan(overrides.get(scope) || schoolPlan);
+  writePlan(planForScope(scope));
+  const guideProfile = { uid: profile.uid, schoolId: base.schoolId };
+  const guideWorkspace = "timetable-generator-guide";
+  if (body.isConnected && !body.closest("[inert]") && !restoreWorkspaceSelection(guideProfile, guideWorkspace).seen) {
+    scopeHeading.setAttribute("data-tooltip-intro", "");
+    rememberWorkspaceSelection(guideProfile, guideWorkspace, { seen: true });
+    form.addEventListener("pointerdown", dismissScopeIntro, { once: true });
+    form.addEventListener("focusin", dismissScopeIntro, { once: true });
+    body.parentElement.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !scopeHeading.hasAttribute("data-tooltip-intro")) return;
+      event.preventDefault();
+      dismissScopeIntro();
+      scopeHeading.setAttribute("data-tooltip-dismissed", "");
+    });
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     updateAllocationStatus();
     if (previewButton.disabled) return;
     error.textContent = "";
+    working = true;
     const restore = busyButton(previewButton, "Building draft…");
+    updateAllocationStatus();
     await new Promise((resolve) => setTimeout(resolve, 0));
     try {
       rememberPlan();
-      const cohortPlans = [...overrides].map(([index, plan]) => ({ ...cohorts[Number(index)], plan }));
       const draft = createTimetableDraft({
-        cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers, plan: schoolPlan, cohortPlans,
+        cohorts, periods: bell, instructionalPeriods: teaching, subjects: planSubjects, teachers,
+        ...lessonPlans(plans),
         lockedSlots: preserve.checked ? savedReservations : freeSlots, useNamedRooms,
       });
       const conflicts = detectTimetableConflicts(draft.slots, { periods: bell, useNamedRooms });
@@ -2119,12 +2226,10 @@ async function openAutoGenerateModal(profile, onComplete) {
       });
       const previewScopes = masterScopeOptions(cohorts);
       const chart = el("div", { class: "tt-draft-chart" });
-      let grid;
-      let letterhead;
       function showPreview(scope) {
         const view = getMasterView(scope, draft.slots);
-        grid = scheduleGrid("master", draft.slots, { cohorts: view.cohorts, bell, useNamedRooms });
-        letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
+        const grid = scheduleGrid("master", draft.slots, { cohorts: view.cohorts, bell, useNamedRooms });
+        const letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
         chart.replaceChildren(renderTimetableChart(grid, letterhead));
       }
       const previewScope = el("select", {
@@ -2140,7 +2245,9 @@ async function openAutoGenerateModal(profile, onComplete) {
           const restorePdf = busyButton(event.currentTarget, "Preparing PDF…");
           previewError.textContent = "";
           try {
-            const pdf = await renderTimetablePdf(grid, letterhead, { format: masterPaperSize });
+            const view = getMasterView(previewScope.value, draft.slots);
+            const letterhead = timetableLetterhead(schoolSettings, { title: "Draft master timetable", subtitle: view.label });
+            const pdf = await renderMasterSchedulePdf(draft.slots, { cohorts: view.cohorts, bell, useNamedRooms }, letterhead, masterPaperSize);
             triggerBlobDownload(pdf, "Draft_Master_Timetable.pdf");
           } catch (pdfError) {
             console.error("Draft timetable PDF export failed:", pdfError);
@@ -2174,7 +2281,9 @@ async function openAutoGenerateModal(profile, onComplete) {
     } catch (draftError) {
       error.textContent = draftError.message || "Could not build the timetable draft.";
     } finally {
+      working = false;
       restore();
+      updateAllocationStatus();
     }
   });
 }
@@ -2188,7 +2297,9 @@ function periodsForTeacher(bell, teacher, slots) {
   return timetableDisplayPeriods(bell, grades, slots);
 }
 
-function scheduleGrid(kind, slots, { cohorts, target, days = DAYS, bell = periods, useNamedRooms = namedRoomsEnabled } = {}) {
+function scheduleGrid(kind, slots, {
+  cohorts, target, days = DAYS, bell = periods, useNamedRooms = namedRoomsEnabled, displayPeriods,
+} = {}) {
   const grades = new Set(cohorts?.map(({ grade }) => grade));
   const matchesTarget = (slot) => {
     if (kind === "teacher") return slot.teacherId === target.id;
@@ -2201,8 +2312,8 @@ function scheduleGrid(kind, slots, { cohorts, target, days = DAYS, bell = period
     kind === "master" ? keyFor(slot.day, slot.periodId, slot) : keyFor(slot.day, slot.periodId, {}), slot,
   ]));
   const conflictIds = new Set(detectTimetableConflicts(slots, { periods: bell, useNamedRooms }).flatMap(({ slotIds }) => slotIds));
-  const displayedPeriods = kind === "teacher" ? periodsForTeacher(bell, target, filtered) :
-    timetableDisplayPeriods(bell, kind === "class" ? [target.grade] : [...grades], filtered);
+  const displayedPeriods = displayPeriods ?? (kind === "teacher" ? periodsForTeacher(bell, target, filtered) :
+    timetableDisplayPeriods(bell, kind === "class" ? [target.grade] : [...grades], filtered));
   return buildTimetableGrid({
     kind, periods: displayedPeriods, days, cohorts, conflictIds, teacherSlots: kind === "teacher" ? filtered : [],
     getSlot: (day, periodId, cohort) => lookup.get(keyFor(day, periodId, kind === "master" ? cohort : {})),
@@ -2226,11 +2337,24 @@ function scheduleLetterhead(kind, target) {
 }
 
 function createSchedulePdf(kind, slots, target) {
-  const options = kind === "master"
-    ? { cohorts: target.cohorts, days: target.day === "All" ? DAYS : [target.day] }
-    : { target };
-  const format = kind === "master" ? target.paperSize : "a4";
-  return renderTimetablePdf(scheduleGrid(kind, slots, options), scheduleLetterhead(kind, target), { format });
+  const letterhead = scheduleLetterhead(kind, target);
+  if (kind === "master") {
+    const days = target.day === "All" ? DAYS : [target.day];
+    return renderMasterSchedulePdf(slots, { cohorts: target.cohorts, days }, letterhead, target.paperSize);
+  }
+  return renderTimetablePdf(scheduleGrid(kind, slots, { target }), letterhead);
+}
+
+function renderMasterSchedulePdf(slots, options, letterhead, format) {
+  const { bell = periods, days = DAYS } = options;
+  const sections = masterTimetableBellSections(bell, options.cohorts, slots.filter(({ day }) => days.includes(day)))
+    .map(({ stage, cohorts, periods: displayPeriods }) => ({
+      grid: scheduleGrid("master", slots, { ...options, cohorts, displayPeriods }),
+      label: !displayPeriods.length ? "No bell schedule configured" : stage
+        ? `${bellLabel(stage) || "Other"} bell schedule` : SHARED_BELL_LABEL,
+    }));
+  const documentGrid = sections.length ? sections : scheduleGrid("master", slots, options);
+  return renderTimetablePdf(documentGrid, letterhead, { format });
 }
 
 async function downloadTimetablePdf(button, kind, target) {
@@ -2729,6 +2853,12 @@ function renderPeriods(container, profile) {
           title: "Replace periods for the selected schedule with editable starter times",
           onClick: () => handleResetStandardSchedule(profile, container)
         }, [icon("restore", "text-xs"), "Load starter schedule"]),
+        el("button", {
+          type: "button",
+          class: "btn btn--ghost btn--sm",
+          style: "color:var(--color-red);",
+          onClick: (event) => handleClearBellSchedule(profile, container, event.currentTarget),
+        }, [icon("delete_sweep", "text-xs"), "Clear bell schedule"]),
       ]) : null,
     ])
   );
@@ -2749,7 +2879,7 @@ function renderPeriods(container, profile) {
         el("h4", { style: "margin:0 0 8px; color:var(--color-primary-900);" }, usesShared ? "Using the shared schedule" : "No periods configured"),
         el("p", { class: "text-muted text-sm", style: "margin-bottom:18px;" }, usesShared
           ? "This level uses the shared bell times until you save its own periods."
-          : "Add your own lesson and break times or load an editable starter schedule."),
+          : "Add lesson and break times or load a starter schedule. Then generate the timetable from Master Timetable."),
         el("div", { style: "display:flex; justify-content:center; flex-wrap:wrap; gap:8px;" }, [
           el("button", { type: "button", class: "btn btn--primary btn--sm", onClick: () => handleResetStandardSchedule(profile, container) }, [icon("restore", "text-xs"), "Load starter schedule"]),
           el("button", { type: "button", class: "btn btn--ghost btn--sm", onClick: () => openPeriodModal(profile, null, container) }, [icon("add", "text-xs"), "Add Custom Period"]),
@@ -2759,7 +2889,10 @@ function renderPeriods(container, profile) {
     return;
   }
 
-  const tableWrap = el("div", { class: "table-wrap table-wrap--responsive", style: "border:1px solid var(--color-line); border-radius:var(--radius-md); overflow:hidden;" });
+  const tableWrap = el("div", {
+    class: "table-wrap table-wrap--responsive tt-bell-periods",
+    tabindex: "0", role: "region", "aria-label": `${bellLabel(periodStage)} periods`,
+  });
   const table = el("table", { class: "reports-table" }, [
     el("thead", {}, el("tr", {}, [
       el("th", { style: "width:85px; text-align:center;" }, "Order"),
@@ -2901,7 +3034,7 @@ function renderPeriods(container, profile) {
             class: "btn btn--ghost btn--xs",
             style: "color:var(--color-red);",
             title: `Delete "${p.name}"`,
-            onClick: () => handleDeletePeriod(profile, p, container),
+            onClick: (event) => handleDeletePeriod(profile, p.id, container, event.currentTarget),
           }, [icon("delete", "text-xs"), "Delete"]),
         ]),
       ]),
@@ -2992,6 +3125,35 @@ async function handleResetStandardSchedule(profile, container) {
     toast(`Starter periods loaded for ${label}.`, "success");
   } catch (err) {
     toast("Could not reset periods: " + (err.message || err), "error");
+  }
+}
+
+async function handleClearBellSchedule(profile, container, button) {
+  const stage = periodStage;
+  const label = bellLabel(stage);
+  const impact = stage ? "" : " This can affect multiple levels that use the shared bell times.";
+  if (!await confirmAction({
+    title: "Clear bell schedule?",
+    message: `Delete all periods and breaks in ${label} and remove any timetable entries that use them.${impact} Set up the bell times again before regenerating the timetable.`,
+    label: "Clear bell schedule",
+    danger: true,
+  })) return;
+
+  const restore = busyButton(button, "Clearing…");
+  try {
+    const { periodsCleared, slotsCleared } = await clearBellSchedule(profile.uid, stage);
+    periods = await listPeriods(true);
+    renderPeriods(container, profile);
+    if (!periodsCleared) {
+      toast(`${label} has no periods to clear.`, "info");
+      return;
+    }
+    const removed = slotsCleared ? ` ${slotsCleared} timetable ${slotsCleared === 1 ? "entry" : "entries"} removed.` : "";
+    toast(`${label} cleared.${removed} Set up the bell times, then regenerate from Master Timetable.`, "success", 8000);
+  } catch (error) {
+    toast(error.message || "Could not clear the bell schedule.", "error");
+  } finally {
+    restore();
   }
 }
 
@@ -3320,19 +3482,47 @@ function openPeriodModal(profile, existing, container, insertContext = null) {
   });
 }
 
-async function handleDeletePeriod(profile, period, container) {
-  if (!await confirmAction({
-    title: "Delete period?",
-    message: `Remove ${period.name} (${period.startTime}–${period.endTime}) from ${bellLabel(period.curriculumStage || "")}?`,
-    label: "Delete period", danger: true,
-  })) return;
+async function handleDeletePeriod(profile, id, container, button) {
+  const restore = busyButton(button, "Checking…");
   try {
-    await deletePeriod(profile.uid, period.id);
+    const preview = await previewPeriodDeletion(id);
+    if (!button.isConnected) return;
+    const { period, entries, singleLessons } = preview;
+    const subjectsByCode = new Map(subjects.map(({ code, name }) => [code, name]));
+    const classLabel = ({ grade, stream }) => [grade, stream].filter(Boolean).join(" ");
+    const sorted = [...entries].sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) ||
+      classLabel(a).localeCompare(classLabel(b), undefined, { numeric: true }));
+    const entryLabel = entries.length === 1 ? "timetable entry" : "timetable entries";
+    const body = el("div", { class: "tt-period-delete-preview" }, [
+      el("p", {}, `Remove ${period.name} (${period.startTime}–${period.endTime}) from ${bellLabel(period.curriculumStage || "") || "the bell schedule"}?`),
+      entries.length ? el("p", {}, `This will also remove ${entries.length} ${entryLabel}.`) : null,
+      entries.length ? el("table", { class: "tt-period-delete-entries", "aria-label": "Timetable entries to remove" }, [
+        el("thead", {}, el("tr", {}, ["Day", "Class / Stream", "Timetable entry"].map((label) => el("th", { scope: "col" }, label)))),
+        el("tbody", {}, sorted.map((slot) => el("tr", {}, [
+          el("td", {}, slot.day),
+          el("td", {}, classLabel(slot)),
+          el("td", {}, [
+            slot.isFree ? FREE_PERIOD.subjectName : slot.subjectName || subjectsByCode.get(slot.subjectCode) || slot.subjectCode || "Activity",
+            slot.teacherName ? el("small", {}, slot.teacherName) : null,
+          ]),
+        ]))),
+      ]) : null,
+      singleLessons ? el("p", { class: "text-muted text-sm" }, "The remaining halves of affected double lessons will become single lessons.") : null,
+      entries.length ? el("p", { class: "text-muted text-sm" }, "Regenerate the timetable from Master Timetable after changing bell times.") : null,
+    ]);
+    if (!await confirmAction({
+      title: "Delete period?", body, label: entries.length ? "Delete period and entries" : "Delete period", danger: true,
+    })) return;
+
+    const { slotsCleared } = await deletePeriod(profile.uid, id, preview);
     periods = await listPeriods(true);
     renderPeriods(container, profile);
-    toast(`Period "${period.name}" deleted.`, "success");
+    const removed = slotsCleared ? ` Removed ${slotsCleared} ${entryLabel}. Regenerate from Master Timetable.` : "";
+    toast(`${period.name} deleted.${removed}`, "success", 8000);
   } catch (err) {
     toast(err.message || "Could not delete period.", "error");
+  } finally {
+    restore();
   }
 }
 

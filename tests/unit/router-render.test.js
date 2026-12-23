@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
   supportView: vi.fn(), dashboardView: vi.fn(), dashboardInit: vi.fn(), fatalError: vi.fn(),
+  assetSession: vi.fn(), inlineError: vi.fn(), reportError: vi.fn(),
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -16,9 +17,12 @@ vi.mock("../../js/components/auth-gate.js", () => ({
   renderApprovalGate: vi.fn(), renderTwoFactorGate: vi.fn(), renderDeviceLimitGate: vi.fn(), renderRegistrationErrorGate: vi.fn(),
 }));
 vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: () => ({ active: true }) }));
-vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatalError, renderInlineError: vi.fn() }));
+vi.mock("../../js/services/workspace-asset-session.js", () => ({ ensureWorkspaceAssetSession: state.assetSession }));
+vi.mock("../../js/error-handler.js", () => ({
+  showFatalError: state.fatalError, renderInlineError: state.inlineError, reportError: state.reportError,
+}));
 vi.mock("../../views/login.js", () => ({ render: () => document.createElement("form") }));
-vi.mock("../../views/support.js", () => ({ render: state.supportView }));
+vi.mock("../../views/support.js", () => ({ render: state.supportView, init: undefined }));
 vi.mock("../../views/dashboard.js", () => ({ render: state.dashboardView, init: state.dashboardInit }));
 
 import { renderRoute } from "../../js/router.js";
@@ -31,10 +35,14 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';
   state.profile.mockReturnValue({ uid: "staff", role: "admin", schoolId: "school" });
   state.gate.mockResolvedValue(null);
+  state.assetSession.mockResolvedValue(undefined);
   state.mountShell.mockImplementation((app, profile, path, initialContent) => {
     const main = document.createElement("main");
     if (initialContent) main.append(initialContent);
-    app.replaceChildren(main);
+    const shell = document.createElement("div");
+    shell.className = "shell";
+    shell.append(main);
+    app.replaceChildren(shell);
     return main;
   });
   state.supportView.mockImplementation(() => {
@@ -59,6 +67,10 @@ describe("Routing during startup", () => {
   });
 
   it("stops authenticated shell listeners when showing login", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    await renderRoute();
+    expect(state.mountShell).toHaveBeenCalledOnce();
+    state.mountShell.mockClear();
     state.profile.mockReturnValue(null);
     history.replaceState(null, "", "/app/#/login");
     await renderRoute();
@@ -105,12 +117,12 @@ describe("Routing during startup", () => {
     finishView(dashboard);
     await vi.waitFor(() => expect(finishInit).toBeTypeOf("function"));
     expect(document.querySelector("main").firstElementChild).toBe(dashboard);
-    expect(document.querySelector("main").inert).toBe(true);
+    expect(document.querySelector(".shell").inert).toBe(true);
     expect(status.animate).not.toHaveBeenCalled();
 
     finishInit();
     await render;
-    expect(document.querySelector("main").inert).toBe(false);
+    expect(document.querySelector(".shell").inert).toBe(false);
     expect(status.getAttribute("aria-hidden")).toBe("true");
     expect(status.animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ duration: 240 }));
     expect(status.isConnected).toBe(true);
@@ -141,6 +153,39 @@ describe("Routing during startup", () => {
     finishView(content);
     await render;
     expect(document.querySelector("main").firstElementChild).toBe(content);
+  });
+
+  it("keeps the school shell and retries the destination after an asset verification timeout", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    await renderRoute();
+    const main = document.querySelector(".shell main");
+    const error = Object.assign(new Error("Verification timed out"), { code: "deadline-exceeded" });
+    state.assetSession.mockRejectedValueOnce(error);
+    history.replaceState(null, "", "/app/#/dashboard");
+    state.dashboardView.mockReturnValue(document.createElement("section"));
+
+    await renderRoute();
+
+    expect(main.isConnected).toBe(true);
+    expect(state.inlineError).toHaveBeenCalledWith(main, error, expect.objectContaining({ onRetry: renderRoute }));
+    expect(state.dashboardView).not.toHaveBeenCalled();
+    expect(state.fatalError).not.toHaveBeenCalled();
+
+    await state.inlineError.mock.calls[0][2].onRetry();
+    expect(state.inlineError).toHaveBeenCalledOnce();
+    expect(state.fatalError).not.toHaveBeenCalled();
+    expect(state.mountShell.mock.lastCall?.[2]).toBe("/dashboard");
+    expect(document.querySelector(".shell main").firstElementChild).toBe(state.dashboardView.mock.results[0]?.value);
+  });
+
+  it("removes the workspace and requests sign-in when the server rejects the asset session", async () => {
+    const error = Object.assign(new Error("Sign in again"), { code: "auth/requires-recent-login" });
+    state.assetSession.mockRejectedValue(error);
+    await renderRoute();
+
+    expect(renderRegistrationErrorGate).toHaveBeenCalledWith({ uid: "staff", needsSignIn: true });
+    expect(state.mountShell).not.toHaveBeenCalled();
+    expect(state.inlineError).not.toHaveBeenCalled();
   });
 
   it("keeps the completed Support view when an older school lookup finishes last", async () => {

@@ -45,7 +45,7 @@
 # ==========================================================================
 
 # ==========================================================================
-# Security edge function (maintenance mode + CSP nonce injection).
+# Security edge function (maintenance mode, workspace access, and CSP).
 # Its path ("/*") is declared inline in netlify/edge-functions/security.ts
 # via `export const config`, which is enough to wire it up — no
 # [[edge_functions]] block needed here too. It runs on every request,

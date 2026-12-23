@@ -10,7 +10,7 @@
 export const TOUR_STEPS = [
   {
     target: '[data-tour="sidebar-logo"]',
-    title: "Welcome to Eeskia ERP",
+    title: "Welcome to Eeskia",
     category: "Welcome",
     icon: "school",
     body: "Your school's unified cloud management platform for learners, attendance, CBC marks, report cards, finance, and schedules. Let's take a quick guided tour of your workspace.",
@@ -35,15 +35,15 @@ export const TOUR_STEPS = [
     title: "Live Cloud Sync & Offline Mode",
     category: "System",
     icon: "cloud_sync",
-    body: "Shows cloud connectivity and any edits waiting to sync. Reconnect to save changes to the cloud.",
+    body: "Open the cloud icon to check your connection, see the last confirmed sync, or review edits waiting to upload.",
   },
   {
     target: '[data-tour="topbar-user"]',
-    title: "User Profile, Themes & Preferences",
+    title: "Profile and preferences",
     category: "Account",
     shortcut: "?",
     icon: "account_circle",
-    body: "Your central preferences menu: switch between Light and Atmospheric Dark mode, install the Eeskia app, open the Keyboard Shortcuts Guide (Ctrl+K or ?), update your password, and sign out securely.",
+    body: "Choose Light, Dark or System under Appearance. Use this menu to install Eeskia, find keyboard shortcuts, change your password or sign out.",
   },
   {
     target: '[data-tour="nav-dashboard"]',
@@ -257,7 +257,7 @@ export const TOUR_STEPS = [
     target: '[data-tour="tour-trigger"]',
     title: "Need this tour again?",
     category: "Help & Assistant",
-    icon: "smart_toy",
-    body: "Click this robot icon anytime to replay the tour. The tour automatically adapts to show only the pages and tools your account is permitted to access!",
+    icon: "explore",
+    body: "Select the compass to replay the tour for the pages and tools available to your account.",
   },
 ];

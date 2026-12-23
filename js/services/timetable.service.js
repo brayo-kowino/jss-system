@@ -23,10 +23,7 @@ import { listSubjects, slugify } from "./academic.service.js";
 import { CURRICULUM_STAGES, subjectAppliesToGrade } from "./curriculum.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
-import { escapeHtml, scopedId } from "../utils.js";
-import { renderTimetableChart } from "../components/timetable-grid.js";
-import { sharedTimetableDisplay } from "./timetable-layout.js";
-import timetableGridCss from "../../css/timetable-grid.css?raw";
+import { scopedId } from "../utils.js";
 import { cached, invalidate } from "./query-cache.js";
 import { buildDeepLink } from "./deep-link.service.js";
 
@@ -140,12 +137,15 @@ export async function seedDefaultPeriodsIfEmpty() {
 
   if (existingDocs.length) return;
 
-  const batch = writeBatch(db);
-  for (const p of DEFAULT_PERIODS) {
-    const periodId = scopedId(schoolId, slugify(p.name), slugify(p.startTime));
-    batch.set(doc(db, "periods", periodId), { ...p, schoolId, createdAt: serverTimestamp() }, { merge: true });
-  }
-  await batch.commit();
+  const stateRef = timetableRef(schoolId);
+  await runTransaction(db, async (transaction) => {
+    const state = (await transaction.get(stateRef)).data();
+    if (state?.skipDefaultPeriods) return;
+    for (const p of DEFAULT_PERIODS) {
+      const periodId = scopedId(schoolId, slugify(p.name), slugify(p.startTime));
+      transaction.set(doc(db, "periods", periodId), { ...p, schoolId, createdAt: serverTimestamp() }, { merge: true });
+    }
+  });
   invalidate(periodsCacheKey());
 }
 
@@ -225,7 +225,9 @@ export async function batchUpdatePeriods(userId, updatedPeriods) {
 }
 
 export function starterLessonMinutes(stage) {
-  return stage === "lowerPrimary" ? 30 : 40;
+  if (stage === "lowerPrimary") return 30;
+  if (stage === "upperPrimary") return 35;
+  return 40;
 }
 
 export function starterBellSchedule(stage) {
@@ -289,18 +291,112 @@ export async function resetToStandardPeriods(userId, curriculumStage = "") {
   await logAction(userId, "reset_periods", "periods", schoolId);
 }
 
-export async function deletePeriod(userId, id) {
-  const schoolId = getCurrentSchoolId();
-  const { revision, slots } = await readSchedule(schoolId, { fromServer: true });
-  const used = slots.filter((slot) => slot.periodId === id).length;
-  if (used > 0) {
-    throw new Error(`Cannot delete: ${used} timetable slot(s) still use this period. Clear them first.`);
+function doubleLessonPartners(schedule, entries, bell) {
+  const partners = new Set();
+  const options = { useNamedRooms: schedule.useNamedRooms === true };
+  for (const entry of entries) {
+    const dayBell = bell.filter(({ weekday }) => !weekday || weekday === entry.day);
+    const lessons = new Map(schedule.slots.filter((slot) => slot.day === entry.day && sameClass(slot, entry))
+      .map((slot) => [slot.periodId, slot]));
+    for (let index = 0; index < dayBell.length - 1; index++) {
+      const first = lessons.get(dayBell[index].id);
+      const next = lessons.get(dayBell[index + 1].id);
+      if (!canMergeLessons(first, next, dayBell[index], dayBell[index + 1], options)) continue;
+      const partner = first === entry ? next : next === entry ? first : undefined;
+      if (partner?.isDouble) partners.add(partner.id);
+      index++;
+    }
   }
-  await commitTimetableChange(schoolId, revision, (transaction) => {
-    transaction.delete(doc(db, "periods", id));
-  });
-  invalidate(periodsCacheKey());
+  return partners;
+}
+
+async function readPeriodDeletion(schoolId, id) {
+  if (!schoolId) throw new Error("Open the timetable for your current school.");
+  const schedule = await readSchedule(schoolId, { fromServer: true });
+  const snap = await getDocsFromServer(query(collection(db, "periods"), where("schoolId", "==", schoolId)));
+  const latest = (await getDocFromServer(timetableRef(schoolId))).data();
+  if (schedule.revision !== latest?.revision) throw new Error("The timetable changed. Review the affected entries again before deleting.");
+  const record = snap.docs.find((item) => item.id === id);
+  if (!record) throw new Error("This period has already been removed. Refresh the bell schedule.");
+  const period = { ...record.data(), id };
+  const entries = schedule.slots.filter((slot) => slot.periodId === id);
+  const bell = snap.docs.map((item) => ({ ...item.data(), id: item.id }))
+    .filter((item) => (item.curriculumStage || "") === (period.curriculumStage || ""))
+    .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  return { schedule, record, period, entries, partners: doubleLessonPartners(schedule, entries, bell) };
+}
+
+export async function previewPeriodDeletion(id) {
+  const schoolId = getCurrentSchoolId();
+  const { schedule, period, entries, partners } = await readPeriodDeletion(schoolId, id);
+  return { schoolId, revision: schedule.revision, period, entries, singleLessons: partners.size };
+}
+
+export async function deletePeriod(userId, id, preview) {
+  const schoolId = getCurrentSchoolId();
+  if (preview && (preview.schoolId !== schoolId || preview.period?.id !== id)) {
+    throw new Error("Review the period in your current school's bell schedule before deleting it.");
+  }
+  const { schedule, record, entries, partners } = await readPeriodDeletion(schoolId, id);
+  if (preview && preview.revision !== schedule.revision) {
+    throw new Error("The timetable changed. Review the affected entries again before deleting.");
+  }
+  if (!preview && entries.length) throw new Error("Review the affected timetable entries before deleting this period.");
+  const result = await removeBellPeriods(userId, schedule, [record], partners);
   await logAction(userId, "delete_period", "periods", id);
+  return result;
+}
+
+export async function clearBellSchedule(userId, curriculumStage = "") {
+  const schoolId = getCurrentSchoolId();
+  if (!schoolId) throw new Error("Open the timetable for your current school.");
+  if (curriculumStage && !Object.hasOwn(CURRICULUM_STAGES, curriculumStage)) throw new Error("Choose a curriculum level.");
+  const [schedule, snap] = await Promise.all([
+    readSchedule(schoolId, { fromServer: true }),
+    getDocsFromServer(query(collection(db, "periods"), where("schoolId", "==", schoolId))),
+  ]);
+  const selected = snap.docs.filter((record) => (record.data().curriculumStage || "") === curriculumStage);
+  if (!selected.length) return { periodsCleared: 0, slotsCleared: 0 };
+
+  const result = await removeBellPeriods(userId, schedule, selected);
+  await logAction(userId, "clear_bell_schedule", "periods", scopedId(schoolId, curriculumStage || "shared"));
+  return result;
+}
+
+async function removeBellPeriods(userId, schedule, selected, singleLessonIds = new Set()) {
+  const { schoolId } = schedule;
+  const periodIds = new Set(selected.map(({ id }) => id));
+  const retained = schedule.slots.filter(({ periodId }) => !periodIds.has(periodId))
+    .map((slot) => singleLessonIds.has(slot.id) ? { ...slot, isDouble: false } : slot);
+  const affected = schedule.docs.flatMap((record) => {
+    const data = record.data();
+    if (!isClassWeek(data)) {
+      if (periodIds.has(data.periodId)) return [{ ref: record.ref, update: null }];
+      return singleLessonIds.has(record.id) ? [{ ref: record.ref, update: { isDouble: false } }] : [];
+    }
+    const lessons = data.lessons.filter(({ periodId }) => !periodIds.has(periodId))
+      .map((lesson) => singleLessonIds.has(lessonId(record.id, lesson)) ? { ...lesson, isDouble: false } : lesson);
+    if (lessons.length === data.lessons.length && lessons.every((lesson, index) => lesson === data.lessons[index])) return [];
+    return [{ ref: record.ref, update: lessons.length ? { lessons } : null }];
+  });
+  const deletePeriods = (transaction) => {
+    for (const record of selected) transaction.delete(record.ref);
+    return { skipDefaultPeriods: true };
+  };
+
+  if (selected.length + affected.length > 450) {
+    await replaceTimetableGeneration(userId, retained, schedule, deletePeriods);
+  } else {
+    await commitTimetableChange(schoolId, schedule.revision, (transaction) => {
+      for (const { ref, update } of affected) {
+        if (update) transaction.set(ref, { ...update, updatedBy: userId, updatedAt: serverTimestamp() }, { merge: true });
+        else transaction.delete(ref);
+      }
+      return deletePeriods(transaction);
+    });
+  }
+  invalidate(periodsCacheKey());
+  return { periodsCleared: selected.length, slotsCleared: schedule.slots.length - retained.length };
 }
 
 //--------- Slots -------
@@ -479,15 +575,26 @@ function invalidateTimetable(schoolId) {
 
 async function commitTimetableChange(schoolId, expectedRevision, update) {
   const stateRef = timetableRef(schoolId);
+  const revision = generateSecureShareToken();
   await runTransaction(db, async (transaction) => {
     const state = (await transaction.get(stateRef)).data() || {};
     if ((state.revision || "") !== (expectedRevision || "")) {
       throw new Error("The saved timetable changed while you were working. Refresh and try again.");
     }
     const updates = update(transaction) || {};
-    transaction.set(stateRef, { ...updates, schoolId, revision: generateSecureShareToken() }, { merge: true });
+    transaction.set(stateRef, { ...updates, schoolId, revision }, { merge: true });
   });
   invalidateTimetable(schoolId);
+  return revision;
+}
+
+export async function saveTimetableLessonPlans(userId, { plan, levelPlans, cohortPlans, savedPlanLevels }, base) {
+  const schoolId = getCurrentSchoolId();
+  if (!schoolId || base.schoolId !== schoolId) throw new Error("Open the timetable for your current school.");
+      const updates = { plan, levelPlans, cohortPlans, ...(savedPlanLevels ? { savedPlanLevels } : {}) };
+  const revision = await commitTimetableChange(schoolId, base.revision, () => updates);
+  await logAction(userId, "save_timetable_lesson_plan", "timetable_slots", schoolId);
+  return { ...base, ...updates, revision };
 }
 
 async function removeGeneration(schoolId, generation, knownDocs) {
@@ -546,9 +653,22 @@ export async function publishTimetableDraft(userId, draft, base) {
   const conflicts = detectTimetableConflicts(draft.slots, { periods, useNamedRooms: base.useNamedRooms === true });
   if (conflicts.length) throw new Error(conflicts[0].message);
 
+  await replaceTimetableGeneration(userId, draft.slots, base, () => ({
+    plan: draft.plan, levelPlans: draft.levelPlans ?? base.levelPlans ?? [], cohortPlans: draft.cohortPlans || [],
+    ...(draft.planLevels ? { savedPlanLevels: draft.planLevels } : {}),
+  }));
+  await logAction(userId, "generate_master_timetable", "timetable_slots", schoolId);
+  return {
+    totalSlots: draft.slots.length, conflictsCount: 0,
+    unassignedCount: draft.issues.reduce((sum, issue) => sum + issue.unassigned, 0),
+  };
+}
+
+async function replaceTimetableGeneration(userId, slots, base, update) {
+  const { schoolId } = base;
   const generation = generateSecureShareToken();
   const weeksById = new Map();
-  for (const slot of draft.slots) {
+  for (const slot of slots) {
     const id = classWeekId(schoolId, generation, slot);
     if (!weeksById.has(id)) weeksById.set(id, new Map());
     const lessons = weeksById.get(id);
@@ -567,9 +687,7 @@ export async function publishTimetableDraft(userId, draft, base) {
       }
       await batch.commit();
     }
-    await commitTimetableChange(schoolId, base.revision, () => ({
-      generation, plan: draft.plan, cohortPlans: draft.cohortPlans || [],
-    }));
+    await commitTimetableChange(schoolId, base.revision, (transaction) => ({ ...update(transaction), generation }));
   } catch (error) {
     // A transport error can follow a successful commit. Check the pointer
     // before removing staged data, and leave it intact if the server is unreachable.
@@ -582,21 +700,16 @@ export async function publishTimetableDraft(userId, draft, base) {
     invalidateTimetable(schoolId);
   }
   await removeGeneration(schoolId, base.generation, base.docs);
-  await logAction(userId, "generate_master_timetable", "timetable_slots", schoolId);
-  return {
-    totalSlots: draft.slots.length, conflictsCount: 0,
-    unassignedCount: draft.issues.reduce((sum, issue) => sum + issue.unassigned, 0),
-  };
 }
 
 export async function generateCollisionFreeTimetable(userId, { classes, subjects, teachers, periods, days = DAYS }) {
   const base = await loadTimetableDraftInputs();
   const cohorts = classes.flatMap(({ grade, streams }) =>
     (streams?.length ? streams : [""]).map((stream) => ({ grade, stream })));
-  const { plan, cohortPlans } = loadTimetablePlans(subjects, cohorts, base);
+  const { plan, levelPlans, cohortPlans } = loadTimetablePlans(subjects, cohorts, base);
   const draft = createTimetableDraft({
     cohorts, instructionalPeriods: periods, periods, days, subjects, teachers, useNamedRooms: base.useNamedRooms === true,
-    plan: base.plan ? plan : undefined, cohortPlans,
+    plan: base.plan ? plan : undefined, levelPlans: base.plan ? levelPlans : base.levelPlans, cohortPlans,
     lockedSlots: base.slots.filter((slot) => slot.isFree || slot.isActivity),
   });
   return publishTimetableDraft(userId, draft, base);
@@ -875,72 +988,4 @@ export async function revokeSharedTimetable(shareId) {
   await deleteDoc(doc(db, "shared_timetables", shareId));
 }
 
-export async function getSharedTimetable(shareId, pin) {
-  const response = await fetch("/api/shared-timetable", {
-    method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ shareId, pin }),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Timetable unavailable.");
-  return data;
-}
-
-/**
- * Builds a 100% self-contained standalone HTML document that can be saved
- * locally to any phone, tablet, or PC and opened offline forever in any browser.
- */
-export function generateStandaloneHtml(data) {
-  const { grid, letterhead } = sharedTimetableDisplay(data);
-  // A remote crest may require a connection. The saved grid and letterhead are fully embedded.
-  const content = renderTimetableChart(grid, letterhead).outerHTML;
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(letterhead.title)}</title>
-<style>
-${timetableGridCss}
-body { margin: clamp(12px, 3vw, 32px); font-family: system-ui, sans-serif; }
-.print-actions { margin: 0 0 18px; text-align: right; }
-.print-actions button { padding: 8px 14px; cursor: pointer; }
-@page { size: ${grid.kind === "master" ? "A3" : "A4"} landscape; margin: 9mm; }
-@media print {
-  * { print-color-adjust: exact; }
-  body { margin: 0; }
-  .print-actions { display: none; }
-  .tt-chart .tt-chart-scroll { overflow: visible; max-height: none; }
-  .tt-chart-table :is(thead, .tt-chart-day, .tt-chart-class) { position: static; }
-  .tt-chart-lesson, .tt-chart-table .tt-chart-break, .tt-chart-table .tt-chart-class { min-width: 0; }
-  .tt-chart-day-col, .tt-chart-break-col, .tt-chart-class-col { width: auto; }
-  .tt-chart-table { min-width: 0; font: 9pt/1.15 Georgia, serif; }
-  .tt-chart-table .tt-chart-cell { min-height: 0; }
-  .tt-chart-table tr { break-inside: avoid; }
-}
-</style>
-</head>
-<body>
-<div class="print-actions"><button type="button" onclick="window.print()">Print timetable</button></div>
-${content}
-</body>
-</html>`;
-}
-
-export function downloadStandaloneTimetableHtml(data) {
-  const html = generateStandaloneHtml(data);
-  const schoolSlug = ((data.schoolInfo && data.schoolInfo.name) || "School").replace(/[^a-zA-Z0-9_-]/g, "_");
-  const titleSlug = (data.title || "Timetable").replace(/[^a-zA-Z0-9_-]/g, "_");
-  const filename = `${schoolSlug}_${titleSlug}_Offline.html`;
-
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => {
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 150);
-}
+export { downloadStandaloneTimetableHtml, generateStandaloneHtml, getSharedTimetable } from "./shared-timetable.service.js";

@@ -138,9 +138,9 @@ export async function render({ profile, params = {} }) {
 
   // Enrollment summary
   const kpis = [
-    { label: "Total Registered", value: students.length, isNum: true, icon: "groups", color: "blue" },
-    { label: "Active Learners", value: activeCount, isNum: true, icon: "how_to_reg", color: "green" },
-    { label: "Boys / Girls", value: `${boysCount}B / ${girlsCount}G`, icon: "wc", color: "gold" },
+    { label: "Total Registered", value: students.length, isNum: true, icon: "groups", color: "primary" },
+    { label: "Active Learners", value: activeCount, isNum: true, icon: "how_to_reg", color: "primary" },
+    { label: "Boys / Girls", value: `${boysCount}B / ${girlsCount}G`, icon: "wc", color: "accent" },
     { label: "Welfare Alerts", value: totalOpenIssues, isNum: true, icon: "report", color: totalOpenIssues > 0 ? "red" : "green" },
   ];
   const kpiGrid = el("div", { class: "md3-kpi-grid module-metrics", style: "margin-bottom:var(--sp-4);" });

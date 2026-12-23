@@ -2,6 +2,7 @@ import { initErrorHandling, showFatalError } from "./error-handler.js";
 import { checkVersionAtBoot, initVersionWatcher } from "./services/version.service.js";
 import { disconnected, offlineState, pauseWorkspace } from "./services/offline-store.js";
 import { initTheme } from "./theme.js";
+import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
 // Attaches the beforeinstallprompt listener as a side effect of import -
 // needs to happen this early since the event can fire before the router
 // or shell exist yet. See that module for why.
@@ -59,7 +60,7 @@ async function bootApp() {
       return loaded;
     });
     const [
-      { onAuthChange, refreshSession, getCurrentProfile },
+      { onAuthChange, refreshSession, getCurrentProfile, hasVerifiedWorkspace },
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
       { startRouter, renderRoute, navigate, getDefaultRoute },
       iconsReady,
@@ -71,7 +72,7 @@ async function bootApp() {
     ]);
 
     if (!iconsReady) {
-      window.__jssIconFailure();
+      window.__jssBootFailed?.();
       return;
     }
     startRouter();
@@ -84,16 +85,37 @@ async function bootApp() {
     window.addEventListener("offline-storage-failed", () => {
       import("./utils.js").then(({ toast }) => toast("Offline storage unavailable. Keep this tab online.", "error"));
     });
+    let workspaceWarmupScheduled = false;
+    function scheduleWorkspaceWarmup() {
+      if (workspaceWarmupScheduled || !hasVerifiedWorkspace()) return;
+      workspaceWarmupScheduled = true;
+      const warm = async () => {
+        try {
+          if (!hasVerifiedWorkspace()) return;
+          await ensureWorkspaceAssetSession();
+          if (hasVerifiedWorkspace()) navigator.serviceWorker?.controller?.postMessage({ type: "PRECACHE_WORKSPACE" });
+        } catch {
+          // Retry on the next verified workspace visit.
+        } finally {
+          workspaceWarmupScheduled = false;
+        }
+      };
+      if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 4000 });
+      else setTimeout(warm, 800);
+    }
+    navigator.serviceWorker?.addEventListener("controllerchange", scheduleWorkspaceWarmup);
     window.addEventListener("workspace-verified", async () => {
+      scheduleWorkspaceWarmup();
       if (!offlineState().pending || disconnected()) return;
       try {
+        await ensureWorkspaceAssetSession();
         const { resumeClasswork } = await import("./services/classwork-sync.js");
         await resumeClasswork();
       } catch {
         // The queue remains durable. Manual retry is also available from the sync indicator.
       }
     });
-    let firstLoad = true;
+    let firstLoad = true
     onAuthChange(async (profile) => {
       try {
         if (profile) {
@@ -106,7 +128,8 @@ async function bootApp() {
           firstLoad = false;
           if (!location.hash) {
             const home = profile ? getDefaultRoute(profile) : "/login";
-            navigate(home);
+            const targetHash = home.startsWith("#") ? home : `#${home}`;
+            history.replaceState(null, "", targetHash);
           }
         }
         window.__jssUpdateSplashProgress?.(95, "Rendering view…");
@@ -117,10 +140,13 @@ async function bootApp() {
         window.__jssUpdateSplashProgress?.(100, "Ready!");
         window.__jssBootOk?.();
 
-        // Tier 2: Only authenticated profiles trigger private engine warming in the background
-        if (profile && !disconnected()) preloadPrivateEngines();
+        if (hasVerifiedWorkspace()) {
+          ensureWorkspaceAssetSession().then(() => {
+            if (hasVerifiedWorkspace()) preloadPrivateEngines();
+          }).catch(() => {});
+        }
       } catch (err) {
-        showFatalError(err, { where: "app.onAuthChange" });
+        if (!window.__jssBootFailed?.()) showFatalError(err, { where: "app.onAuthChange" });
       }
     });
 
@@ -129,7 +155,7 @@ async function bootApp() {
     // offline on first visit, syntax error in a module...). This is the one
     // place a hard failure is expected to be possible, so it gets its own
     // catch rather than relying on the global listeners.
-    showFatalError(err, { where: "app.boot" });
+    if (!window.__jssBootFailed?.()) showFatalError(err, { where: "app.boot" });
   }
 }
 

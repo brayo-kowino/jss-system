@@ -14,7 +14,7 @@ vi.mock("firebase/auth", () => ({
 }));
 vi.mock("../../js/router.js", () => ({ navigate: mocks.navigate, getDefaultRoute: vi.fn(), routes: {} }));
 vi.mock("../../js/services/deep-link.service.js", () => ({ resolvePostLoginDestination: () => "/dashboard" }));
-vi.mock("../../js/services/settings.service.js", () => ({
+vi.mock("../../js/services/public-school.service.js", () => ({
   getSchoolBySlug: mocks.school, SLUG_PREFIX: "ees", slugify: (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40),
 }));
 vi.mock("../../js/services/branding.service.js", () => ({ applyBranding: vi.fn() }));

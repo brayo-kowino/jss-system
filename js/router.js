@@ -12,13 +12,14 @@
 //    blank the whole app - it falls back to a friendly in-shell error card
 //    with a "try again" button, and the sidebar/nav stay usable.
 // ==========================================================================
-import { offlineMode, offlinePages, renderOfflineRoster } from "./components/offline-workspace.js";
+import { disconnected, offlineState } from "./services/offline-store.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
-import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "./components/shell.js";
+import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
+import { connectivityFailure } from "./services/query-cache.js";
 import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
-import { renderInlineError, showFatalError } from "./error-handler.js";
+import { renderInlineError, reportError, showFatalError } from "./error-handler.js";
 import { ADMIN_HOME, PLATFORM_PATHS } from "./services/portal-location.js";
 import {
   parseDeepLink,
@@ -137,12 +138,43 @@ function currentRouteState(profile) {
   return { path: raw, params: parsed.params, rawHash: parsed.raw };
 }
 
+let navigationRequest = 0;
+const reconnectMessage = "Reconnect to open this page.";
+const offlineMode = () => disconnected() || offlineState().suspended;
+
+function checkOfflineNavigation(targetHash, main) {
+  if (!main || !offlineMode()) return null;
+  const profile = getCurrentProfile();
+  if (!profile) return null;
+  const { path } = parseDeepLink(targetHash);
+  const route = routes[path];
+  if (path === "/dashboard" || !(route?.allRoles || route?.roles?.includes(profile.role))) return null;
+  return getOfflinePages(profile).then(pages => !offlineMode() || pages.has(path));
+}
+
 export function navigate(path) {
+  const request = ++navigationRequest;
+  const targetHash = path.startsWith("#") ? path : `#${path}`;
+  const main = document.querySelector("#app .shell main");
+  const availability = checkOfflineNavigation(targetHash, main);
+  if (!availability) return openRoute(targetHash);
+
+  const currentHash = location.hash;
+  return availability.then(available => {
+    if (request !== navigationRequest || !main.isConnected || location.hash !== currentHash) return;
+    if (!available) {
+      toast(reconnectMessage);
+      return;
+    }
+    openRoute(targetHash);
+  });
+}
+
+function openRoute(targetHash) {
   if (isFormDirty() && !confirmNavigationIfDirty()) {
     return;
   }
   clearDirtyTrackers();
-  const targetHash = path.startsWith("#") ? path : `#${path}`;
   if (location.hash === targetHash) {
     renderRoute().catch((err) => showFatalError(err, { where: "router.navigate" }));
   } else {
@@ -167,9 +199,9 @@ export function navigateWithParams(path, params = {}) {
 }
 
 function renderNotFound(app, { authed, badRoute, profile }) {
-  if (authed && profile) {
+  if (authed && profile && workspaceShell) {
     try {
-      const main = renderShell(app, profile, "/dashboard");
+      const main = workspaceShell.renderShell(app, profile, "/dashboard");
       renderAlienNotFound(main, {
         badRoute,
         routes,
@@ -188,6 +220,13 @@ function renderNotFound(app, { authed, badRoute, profile }) {
     onNavigate: navigate,
   });
 }
+
+let workspaceShell;
+let shellProfile;
+const stopShellListeners = () => {
+  shellProfile = null;
+  workspaceShell?.stopShellListeners();
+};
 
 // Bumped on every renderRoute() call. Each call captures its own token and
 // checks it against this counter before it touches the DOM after an
@@ -221,6 +260,12 @@ function withTimeout(promise, ms) {
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function getOfflinePages(profile) {
+  const pages = import("./components/offline-workspace.js")
+    .then(({ offlinePages }) => offlinePages(profile, getCurrentSchool(), routes));
+  return withTimeout(pages, 3000).catch(() => new Set());
 }
 
 export async function renderRoute() {
@@ -266,7 +311,7 @@ export async function renderRoute() {
 
   try {
     if (route.public) {
-      try { stopIdleTimeoutWatcher(); } catch(e) {}
+      workspaceShell?.stopIdleTimeoutWatcher();
       if (profile && !route.allowAuthed) {
         if (document.querySelector(".approval-wait") || document.querySelector(".twofa-gate")) {
           return;
@@ -346,6 +391,41 @@ export async function renderRoute() {
       return;
     }
 
+    try {
+      await ensureWorkspaceAssetSession();
+    } catch (error) {
+      if (isStale()) return;
+      const where = "router.workspaceAssetSession";
+      if (error?.code === "auth/requires-recent-login") {
+        stopShellListeners();
+        reportError(error, { where });
+        renderRegistrationErrorGate({ uid: profile.uid, needsSignIn: true });
+      } else if (connectivityFailure(error)) {
+        const sameWorkspace = shellProfile?.uid === profile.uid && shellProfile.schoolId === profile.schoolId
+          && shellProfile.role === profile.role && shellProfile.securityGeneration === profile.securityGeneration;
+        const main = sameWorkspace && app.querySelector(".shell main");
+        if (main) {
+          const loading = app.querySelector(".workspace-loading");
+          if (loading) {
+            main.closest(".shell").inert = false;
+            loading.remove();
+          }
+        } else {
+          stopShellListeners();
+        }
+        renderInlineError(main || app, error, {
+          context: { where }, homePath: main ? "/dashboard" : null, onRetry: renderRoute,
+        });
+      } else {
+        stopShellListeners();
+        showFatalError(error, { where });
+        return;
+      }
+      window.__jssBootOk?.();
+      return;
+    }
+    if (isStale()) return;
+
     // Hard lock, layer two (layer one is firestore.rules' isSubscriptionActive()
     // - this just means people see a clear message instead of a wall of
     // failed reads/writes). Every school role lands here the
@@ -394,15 +474,17 @@ export async function renderRoute() {
     // A superseded render must bail out before renderShell replaces #app.
     if (isStale()) return;
     const offline = offlineMode();
-    const pages = offline ? await withTimeout(offlinePages(profile, getCurrentSchool(), routes), 3000).catch(() => new Set()) : null;
+    const pages = offline ? await getOfflinePages(profile) : null;
     if (isStale()) return;
     const workspaceLoading = app.querySelector(".workspace-loading:not([aria-hidden])");
     let main;
     try {
-      main = renderShell(app, profile, path, skeletonPage(route.skeleton || {}), pages,
-        () => offlinePages(profile, getCurrentSchool(), routes));
+      workspaceShell ??= await import("./components/shell.js");
+      if (isStale()) return;
+      main = workspaceShell.renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
+      shellProfile = profile;
     } catch (err) {
-      showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
+      if (!isStale()) showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
       return;
     }
     if (isStale()) return;
@@ -431,10 +513,10 @@ export async function renderRoute() {
         throw Object.assign(new Error("Reconnect to load this page."), { code: "unavailable" });
       }
       const view = offline && path === "/students"
-        ? { render: () => renderOfflineRoster(profile) }
+        ? { render: async () => (await import("./components/offline-workspace.js")).renderOfflineRoster(profile) }
         : await maybeTimeout(loadView(path, route));
       if (!ownsMain()) return;
-      const options = { profile, title: route.title, params, ...route.viewOptions };
+      const options = { profile, title: route.title, params, offlinePages: pages, ...route.viewOptions };
       const content = await maybeTimeout(view.render(options));
       if (!ownsMain()) return;
       if (!(content instanceof Node)) throw new TypeError("The view did not return a page.");
@@ -469,10 +551,25 @@ let isRevertingHash = false;
 
 export function startRouter() {
   lastSafeHash = typeof location !== "undefined" ? location.hash : "";
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", async () => {
     if (isRevertingHash) {
       isRevertingHash = false;
       return;
+    }
+    const targetHash = location.hash;
+    if (targetHash === lastSafeHash) return;
+    const main = document.querySelector("#app .shell main");
+    const availability = checkOfflineNavigation(targetHash, main);
+    if (availability) {
+      const available = await availability;
+      if (!main.isConnected || location.hash !== targetHash) return;
+      if (!available) {
+        const currentUrl = new URL(location.href);
+        currentUrl.hash = lastSafeHash;
+        history.replaceState(history.state, "", currentUrl);
+        toast(reconnectMessage);
+        return;
+      }
     }
     if (isFormDirty()) {
       if (!confirmNavigationIfDirty()) {

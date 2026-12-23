@@ -1,5 +1,6 @@
 import { signInWithCustomToken, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { auth } from "../firebase-config.js";
+import { clearWorkspaceAssetSession } from "./workspace-asset-session.js";
 
 let sessionGeneration = 0;
 let signOutRequest = null;
@@ -17,6 +18,7 @@ export function signOutSecuritySession(cleanup) {
   if (!signOutRequest) {
     sessionGeneration += 1;
     signOutRequest = Promise.allSettled([...sessionExchanges, cleanup])
+      .then(clearWorkspaceAssetSession)
       .then(() => signOut(auth))
       .finally(() => { signOutRequest = null; });
   }

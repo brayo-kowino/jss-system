@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 
 describe("PWA Offline Assets & Service Worker Precache", () => {
   const swPath = resolve(process.cwd(), "public/sw.js");
@@ -52,6 +53,51 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
     expect(content).toContain('fetch(request, { cache: "no-store" })');
     expect(content).toContain("www.gstatic.com");
     expect(content).toContain("cdn.jsdelivr.net");
+  });
+
+  function loadProtectedAsset(fetch, cache) {
+    const origin = "https://eeskia.test";
+    const handlers = new Map();
+    runInNewContext(readFileSync(swPath, "utf8"), {
+      self: {
+        location: { origin },
+        addEventListener: (type, handler) => handlers.set(type, handler),
+      },
+      caches: { open: async () => cache },
+      fetch, URL, Response,
+    });
+    const event = {
+      request: new Request(origin + "/assets/build/dashboard-fixture.js"),
+      respondWith: vi.fn(),
+      waitUntil: vi.fn(),
+    };
+    handlers.get("fetch")(event);
+    return event;
+  }
+
+  it("retries a temporary protected asset failure before returning the module", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response("export const dashboard = true;"));
+    const cache = { put: vi.fn() };
+    const event = loadProtectedAsset(fetch, cache);
+    const response = await event.respondWith.mock.calls[0][0];
+    await event.waitUntil.mock.calls[0][0];
+
+    expect(response.status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(cache.put).toHaveBeenCalledOnce();
+  });
+
+  it("returns an access denial without loading a cached workspace asset", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    const cache = { match: vi.fn(), put: vi.fn() };
+    const event = loadProtectedAsset(fetch, cache);
+    const response = await event.respondWith.mock.calls[0][0];
+
+    expect(response.status).toBe(401);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(cache.match).not.toHaveBeenCalled();
   });
 
   it("validates site.webmanifest configuration for standalone PWA installation", () => {

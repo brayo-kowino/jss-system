@@ -10,7 +10,7 @@ import { navigate, getDefaultRoute, routes } from "../js/router.js";
 import { resolvePostLoginDestination } from "../js/services/deep-link.service.js";
 import { el, icon, toast, busyButton } from "../js/utils.js";
 
-import { getSchoolBySlug, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
+import { getSchoolBySlug, slugify, SLUG_PREFIX } from "../js/services/public-school.service.js";
 import { applyBranding } from "../js/services/branding.service.js";
 import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 

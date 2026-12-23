@@ -29,6 +29,16 @@ it("keeps the sign-in gate mounted when reCAPTCHA times out and still reports re
     expect(document.querySelector(".error-screen")).toBeNull();
     expect(getStoredErrors().at(-1)).toMatchObject({ kind: "timeout", severity: "warning" });
 
+    document.getElementById("app").innerHTML = '<div class="admin-console"></div>';
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    document.head.append(stylesheet);
+    stylesheet.dispatchEvent(new Event("error"));
+    stylesheet.remove();
+    expect(document.querySelector(".admin-console")).toBeTruthy();
+    expect(getStoredErrors().at(-1)).toMatchObject({ context: { where: "resource-load" }, severity: "warning" });
+
+    document.getElementById("app").replaceChildren();
     window.dispatchEvent(rejection("Router startup failed"));
     expect(document.querySelector(".error-card--fatal")).toBeTruthy();
     expect(getStoredErrors().at(-1)).toMatchObject({ severity: "critical" });
@@ -91,11 +101,9 @@ it("labels a support note as saved without claiming delivery", async () => {
   showFatalError(new Error("startup details"), { where: "app.boot" });
   const report = [...document.querySelectorAll(".error-card button")].find(button => button.textContent.endsWith("Add support note"));
   report.click();
-  const note = await vi.waitFor(() => {
-    const field = document.querySelector("[role=dialog] textarea");
-    expect(field).toBeTruthy();
-    return field;
-  });
+  await vi.dynamicImportSettled();
+  const note = document.querySelector("[role=dialog] textarea");
+  expect(note, document.getElementById("toast-root").textContent).toBeTruthy();
 
   const save = [...document.querySelectorAll("[role=dialog] button")].find(button => button.textContent === "Save note");
   expect(save.disabled).toBe(true);

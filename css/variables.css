@@ -20,10 +20,14 @@
   --color-white: #FFFFFF;
   --color-surface: #FFFFFF;
   --color-surface-alt: #F8FAFC;
+  --color-brand-ink: var(--color-primary-700);
+  --color-accent-ink: #795E13;
+  --color-brand-tint: color-mix(in srgb, var(--color-primary-700) 12%, var(--color-surface));
+  --color-accent-tint: color-mix(in srgb, var(--color-gold) 15%, var(--color-surface));
 
   --color-primary-800: #0E3A62;
   --color-sidebar-bg: var(--color-primary-900);
-  --color-sidebar-ink: #FAF6F0;
+  --color-sidebar-ink: #d4b88e;
   --hero-gradient: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
 
   /* Typography */
@@ -61,10 +65,28 @@
   --shadow-lg: 0 12px 32px rgba(11, 37, 69, 0.16);
 
   /* Layout */
-  --sidebar-w: 240px;
-  --sidebar-w-collapsed: 76px;
-  --topbar-h: 64px;
+  --sidebar-w: 216px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 54px;
   --transition: 160ms ease;
+}
+
+/* Compact spacing for workspaces and dialogs. */
+.shell, .admin-console, .modal-backdrop {
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 12px;
+  --sp-5: 16px;
+  --sp-6: 20px;
+  --sp-7: 28px;
+  --sp-8: 40px;
+  --control-min-height: 36px;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .shell, .admin-console, .modal-backdrop {
+    --control-min-height: 42px;
+  }
 }
 
 /* ==========================================================================
@@ -83,6 +105,7 @@
   --color-ink-soft: #94A3B8;
   --color-gold: #F59E0B;
   --color-gold-soft: #FDE68A;
+  --color-accent-ink: var(--color-gold);
   --color-green: #10B981;
   --color-red: #EF4444;
   --color-line: #263345;
@@ -110,6 +133,7 @@
     --color-ink-soft: #94A3B8;
     --color-gold: #F59E0B;
     --color-gold-soft: #FDE68A;
+    --color-accent-ink: var(--color-gold);
     --color-green: #10B981;
     --color-red: #EF4444;
     --color-line: #263345;

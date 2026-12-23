@@ -5,20 +5,22 @@ import { listClasses } from "../js/services/academic.service.js";
 import { collection, getCountFromServer, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "../js/firebase-config.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
-import { getTodayAttendanceStat } from "../js/services/attendance.service.js";
+import { getTodayAttendanceStat, todayStr } from "../js/services/attendance.service.js";
 import { getTermCollectionTotal, getMonthlyRevenueTrend, getStudentsWithBalancesCount, formatKES } from "../js/services/fee.service.js";
 import { listAssessments } from "../js/services/assessment.service.js";
 import { listStudents } from "../js/services/student.service.js";
-import { getCurrentSchoolId } from "../js/services/auth.service.js";
+import { getCurrentSchool, getCurrentSchoolId } from "../js/services/auth.service.js";
+import { isStarterPlan } from "../js/services/subscription.service.js";
 import { cachedWithFallback } from "../js/services/query-cache.js";
-import { navigate } from "../js/router.js";
-import { el, formatDate, getBrandColors, hexToRgba, animateNumber } from "../js/utils.js";
-import { navigateDeepLink, internalLink } from "../js/services/deep-link.service.js";
+import { navigate, routes } from "../js/router.js";
+import { el, getBrandColors, hexToRgba, animateNumber } from "../js/utils.js";
+import { navigateDeepLink } from "../js/services/deep-link.service.js";
 import { buildMascotSvg } from "../js/components/mascot.js";
 import { animateGreetingMascot, GREETING_DURATION_MS } from "../js/components/greeting-mascot-3d.js";
-
-import { Chart, registerables } from "chart.js";
-Chart.register(...registerables);
+import { createSchoolChart } from "../js/components/school-chart.js";
+import { buildQuickInsights, buildRecentActivity, buildSchoolCalendar, buildTermProgress } from "../js/components/dashboard-follow-up.js";
+import { getTermStatus, schoolToday } from "../js/services/term-calendar.js";
+import { mixHex } from "../js/theme-engine.js";
 
 // getCountFromServer is server-only - no offline cache of its own - so a
 // failed fetch falls back to the last count that *did* load this session
@@ -36,7 +38,6 @@ async function safeCount(collectionName) {
 let chartDataCache = {
   gradeLabels: [],
   gradeCounts: [],
-  gradeColors: [],
   revenueLabels: [],
   revenueData: [],
   hasRevenueData: false
@@ -83,38 +84,22 @@ function playDashboardGreeting(profile) {
   if (!stopMascot) showFallback();
 }
 
-function getGradePalette() {
-  const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
-  if (isDark) {
-    return [
-      "#38BDF8", // Luminous Sky Blue (high contrast against dark cards)
-      "#FBBF24", // Radiant Warm Amber/Gold (vivid, non-muddy)
-      "#34D399", // Emerald Green
-      "#FB923C", // Coral Orange
-      "#A78BFA", // Luminous Violet
-      "#F472B6", // Rose Pink
-      "#2DD4BF", // Bright Teal
-      "#FDE047"  // Soft Radiant Gold
-    ];
-  }
-  const { primary, accent } = getBrandColors();
-  return [
-    primary,
-    "#D97706", // Rich Amber with strong contrast
-    "#0284C7", // Sky blue
-    "#CA8A04", // Deep Gold
-    "#16A34A", // Emerald green
-    "#8B5CF6", // Purple
-    "#EC4899", // Pink
-    "#EA580C"  // Orange
-  ];
-}
-
-export async function render({ profile }) {
+export async function render({ profile, offlinePages }) {
   const settings = await getSchoolSettings();
   currentSettings = settings;
   activeProfile = profile;
   const showRevenue = canReadReceipts(profile.role);
+  const offline = offlineMode();
+  const starter = isStarterPlan(getCurrentSchool());
+  function canOpen(path) {
+    const route = routes[path];
+    return Boolean(route && (route.allRoles || route.roles?.includes(profile.role)) &&
+      (!offline || offlinePages?.has(path)) &&
+      (!starter || (path !== "/attendance" && path !== "/release-results")));
+  }
+  const today = todayStr();
+  const termToday = schoolToday();
+  const term = getTermStatus(settings, termToday);
   const roster = listStudents();
 
   const [teachersResult, attendanceStat, feesCollectedResult, assessments, allStudents, studentsWithBalancesResult, monthlyRevenueResult, classesList] = await Promise.all([
@@ -149,7 +134,6 @@ export async function render({ profile }) {
   const { marked, present, failed: attendanceUnavailable } = attendanceStat;
   const attendanceTotal = studentsCount || marked;
   const attendancePct = marked > 0 ? Math.round((present / attendanceTotal) * 100) : null;
-  const rollCallPending = !attendanceUnavailable && marked < studentsCount;
   let attendanceCoverage = "No active students";
   if (attendanceUnavailable) {
     attendanceCoverage = "Attendance unavailable";
@@ -173,44 +157,10 @@ export async function render({ profile }) {
   });
   chartDataCache.gradeLabels = Object.keys(gradeDistribution);
   chartDataCache.gradeCounts = Object.values(gradeDistribution);
-  const palette = getGradePalette();
-  chartDataCache.gradeColors = chartDataCache.gradeLabels.map((_, i) => palette[i % palette.length]);
 
   // 3. Gender split (real headcount, not a guess)
   const boysCount = activeStudents.filter((s) => s.gender === "Male").length;
   const girlsCount = activeStudents.filter((s) => s.gender === "Female").length;
-
-  // 4. New admissions in the last 30 days
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-  const newAdmissionsCount = activeStudents.filter((s) => {
-    if (!s.admissionDate) return false;
-    const admitted = new Date(s.admissionDate).getTime();
-    return !isNaN(admitted) && Date.now() - admitted <= THIRTY_DAYS_MS;
-  }).length;
-
-  // 5. Assessment pipeline: what's open (needs marks) vs locked
-  const openAssessmentsCount = assessments.filter((a) => a.status === "open").length;
-  const lockedAssessmentsCount = assessments.filter((a) => a.status === "locked").length;
-
-  // 6. Which grade carries the largest headcount
-  let topGrade = null;
-  for (const [grade, count] of Object.entries(gradeDistribution)) {
-    if (!topGrade || count > topGrade.count) topGrade = { grade, count };
-  }
-
-  // 7. Month-over-month revenue trend (last two months of the bounded window)
-  let revenueTrend = null;
-  if (monthlyRevenue.length >= 2) {
-    const last = monthlyRevenue[monthlyRevenue.length - 1];
-    const prev = monthlyRevenue[monthlyRevenue.length - 2];
-    if (prev.total > 0) {
-      revenueTrend = {
-        label: last.label,
-        prevLabel: prev.label,
-        pct: Math.round(((last.total - prev.total) / prev.total) * 100),
-      };
-    }
-  }
 
   const wrap = el("div", { class: "dashboard-container" });
 
@@ -267,54 +217,6 @@ export async function render({ profile }) {
   const hour = new Date().getHours();
   const greetingPeriod = hour < 12 ? "morning" : hour < 16 ? "afternoon" : "evening";
 
-  let termProgress = el("div", { class: "hero-term-progress" }, [
-    el("span", { style: "font-size: var(--fs-sm); color: var(--color-ink-soft); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;" }, "Term Progress")
-  ]);
-
-  if (settings.closingDate) {
-    const closes = new Date(settings.closingDate);
-    const today = new Date();
-    closes.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-
-    const msPerDay = 1000 * 60 * 60 * 24;
-    const diffDays = Math.ceil((closes - today) / msPerDay);
-    
-    let termLength = 90;
-    if (settings.termBegins) {
-      const begins = new Date(settings.termBegins);
-      begins.setHours(0,0,0,0);
-      const diffTotal = Math.ceil((closes - begins) / msPerDay);
-      if (diffTotal > 0) termLength = diffTotal;
-    }
-
-    const daysPassed = termLength - diffDays;
-    let pct = Math.max(0, Math.min(100, Math.round((daysPassed / termLength) * 100)));
-
-    if (diffDays < 0) {
-       termProgress.append(el("strong", { style: "font-size: 24px; line-height: 1; color: var(--color-red); margin-bottom: 4px;" }, "Closed"));
-       const daysAgo = Math.abs(diffDays);
-       termProgress.append(el("span", { style: "font-size: var(--fs-xs); color: var(--color-ink-soft);" }, `Ended ${daysAgo} ${daysAgo === 1 ? "day" : "days"} ago`));
-    } else {
-       const daysText = diffDays === 1 ? "1 Day Left" : (diffDays === 0 ? "Ends Today" : `${diffDays} Days Left`);
-       termProgress.append(el("strong", { style: "font-size: 24px; line-height: 1; color: var(--color-ink); margin-bottom: 4px;" }, daysText));
-       termProgress.append(el("div", { class: "hero-progress-track" }, [
-         el("div", { style: `height: 100%; width: ${pct}%; background: var(--color-primary-700); border-radius: 4px;` })
-       ]));
-    }
-  } else {
-    termProgress.style.cursor = "pointer";
-    termProgress.title = "Click to configure Academic Calendar in Settings";
-    termProgress.addEventListener("click", () => navigate("/settings?tab=calendar"));
-    termProgress.append(
-      el("strong", { style: "font-size: 20px; line-height: 1; color: var(--color-primary-700); margin-bottom: 4px; display: flex; align-items: center; gap: 4px;" }, [
-        "Not Set",
-        el("span", { class: "material-symbols-rounded", style: "font-size: 18px;" }, "arrow_forward")
-      ])
-    );
-    termProgress.append(el("span", { style: "font-size: var(--fs-xs); color: var(--color-primary-700); text-decoration: underline;" }, "Configure in Settings"));
-  }
-
   const divider = el("div", { class: "hero-divider", style: "display: flex; gap: 4px; margin: 0 var(--sp-4); padding: 4px 0;" }, [
     el("div", { style: "width: 3px; background: var(--color-primary-700); border-radius: 2px; height: 100%; opacity: 0.8;" }),
     el("div", { style: "width: 3px; background: var(--color-primary-700); border-radius: 2px; height: 100%; opacity: 0.3;" })
@@ -344,45 +246,19 @@ export async function render({ profile }) {
       }),
     ]),
     divider,
-    termProgress
+    buildTermProgress(term, canOpen("/settings")),
   ]);
   wrap.append(header);
 
-  // Promotion season banner — shown when the school is in its final term AND
-  // the term is nearing completion (≥75% elapsed) or has already ended. This
-  // avoids the banner appearing on day 1 of Term 3 when promotions are still
-  // weeks away. Falls back to a simple "is last term" check when the school
-  // hasn't configured calendar dates (termBegins / closingDate).
+  // Nudge near the end of the final term. Without a closing date, fall
+  // back to the configured final term once it has begun.
   const promoRoles = ["admin", "principal", "deputy_principal", "academic_master"];
   const terms = settings.terms || ["Term 1", "Term 2", "Term 3"];
   const isLastTerm = terms.length > 0 && (settings.currentTerm || "") === terms[terms.length - 1];
   const promoDismissKey = `jss_promo_banner_dismissed_${getCurrentSchoolId()}_${settings.currentAcademicYear || ""}`;
   const promoDismissed = (() => { try { return localStorage.getItem(promoDismissKey) === "1"; } catch { return false; } })();
 
-  // Compute whether the term is far enough along to warrant the nudge
-  let promoTimingReady = false;
-  if (isLastTerm && settings.closingDate) {
-    const closes = new Date(settings.closingDate);
-    const today = new Date();
-    closes.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-    const msPerDay = 1000 * 60 * 60 * 24;
-    const diffDays = Math.ceil((closes - today) / msPerDay);
-    let tLen = 90;
-    if (settings.termBegins) {
-      const begins = new Date(settings.termBegins);
-      begins.setHours(0,0,0,0);
-      const diffTotal = Math.ceil((closes - begins) / msPerDay);
-      if (diffTotal > 0) tLen = diffTotal;
-    }
-    const daysPassed = tLen - diffDays;
-    const termPct = Math.max(0, Math.round((daysPassed / tLen) * 100));
-    // Show when ≥75% done or the term has already closed
-    promoTimingReady = termPct >= 75 || diffDays < 0;
-  } else if (isLastTerm) {
-    // No calendar dates configured — show for the entire last term (legacy)
-    promoTimingReady = true;
-  }
+  const promoTimingReady = isLastTerm && term.phase !== "upcoming" && (term.progress === null || term.progress >= 75);
 
   if (promoTimingReady && promoRoles.includes(profile.role) && !promoDismissed) {
     const promoBanner = el("div", { class: "promotion-banner promotion-banner--dashboard" }, [
@@ -432,21 +308,21 @@ export async function render({ profile }) {
       rawNumber: studentsCount || 0,
       displayValue: String(studentsCount),
       icon: "school",
-      color: "blue",
+      color: "primary",
     },
     {
       label: "Active Staff",
       rawNumber: teachers ?? undefined,
       displayValue: teachers == null ? "Unavailable" : String(teachers),
       icon: "badge",
-      color: "gold",
+      color: "accent",
     },
     {
       label: "Attendance Today",
       displayValue: attendancePct === null ? "—" : `${attendancePct}%`,
       note: attendanceCoverage,
       icon: "how_to_reg",
-      color: "green",
+      color: "primary",
     },
     {
       label: "Term Revenue",
@@ -455,7 +331,7 @@ export async function render({ profile }) {
       decimals: 2,
       displayValue: feesCollected == null ? "Unavailable" : Number(feesCollected).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       icon: "account_balance_wallet",
-      color: "gold",
+      color: "accent",
     },
   ];
 
@@ -488,6 +364,11 @@ export async function render({ profile }) {
   }
   wrap.append(kpiGrid);
 
+  const calendar = buildSchoolCalendar(settings, termToday, canOpen);
+  const recentActivity = buildRecentActivity({
+    settings, students: allStudents, today, canOpen, offline,
+    showReceipts: showRevenue, showReleases: !starter,
+  });
   if (isNewSchool) {
     // School Launchpad for Brand-New Schools
     const classesCount = classesList ? classesList.length : 0;
@@ -499,7 +380,7 @@ export async function render({ profile }) {
         title: "School Calendar & Identity",
         desc: "Set current term, milestone dates, and Principal signature for official report cards.",
         icon: "calendar_month",
-        color: "gold",
+        color: "accent",
         route: "/settings?tab=calendar",
         btnLabel: hasCalendarConfig ? "View Calendar" : "Configure Dates",
         completed: hasCalendarConfig,
@@ -510,7 +391,7 @@ export async function render({ profile }) {
         title: "Academic Classes & Streams",
         desc: "Configure grade cohorts, streams, and learning areas for your school’s CBC levels.",
         icon: "account_tree",
-        color: "blue",
+        color: "primary",
         route: "/academics",
         btnLabel: hasClasses ? "Manage Classes" : "Configure Classes",
         completed: hasClasses,
@@ -521,7 +402,7 @@ export async function render({ profile }) {
         title: "Learner Admissions",
         desc: "Admit students individually or in bulk via Excel/CSV, assign admission numbers, and link parents.",
         icon: "person_add",
-        color: "green",
+        color: "primary",
         route: "/students",
         btnLabel: hasStudents ? "View Students" : "Admit Learners",
         completed: hasStudents,
@@ -581,158 +462,13 @@ export async function render({ profile }) {
       ))
     ]);
 
-    wrap.append(launchpad);
+    wrap.append(launchpad, el("div", { class: "dashboard-follow-up" }, [calendar, recentActivity]));
   } else {
-    // Active School: 3-column layout with actionable empty states
-    const mainGrid = el("div", { class: "md3-main-grid" });
-
-    // --- Left Column ---
-    const leftCol = el("div", { class: "md3-col" });
-
-    let attendanceInsight = null;
-    if (rollCallPending) {
-      attendanceInsight = {
-        icon: "how_to_reg",
-        color: "gold",
-        text: marked > 0 ? "Finish today’s roll call" : "Start today’s roll call",
-        targetRoute: "/attendance",
-      };
-    } else if (attendancePct !== null && attendancePct < 90) {
-      attendanceInsight = {
-        icon: "how_to_reg",
-        color: attendancePct < 75 ? "red" : "gold",
-        text: attendancePct < 75 ? "Low attendance today" : "Attendance below 90%",
-        targetRoute: "/attendance",
-      };
-    }
-
-    const insightCandidates = [
-      attendanceInsight,
-
-      studentsWithBalancesCount > 0
-        ? {
-            icon: "warning",
-            color: "gold",
-            text: `${studentsWithBalancesCount} ${studentsWithBalancesCount === 1 ? "student" : "students"} with fee balances`,
-            targetRoute: "/fees",
-            targetParams: { status: "pending" },
-          }
-        : null,
-
-      openAssessmentsCount > 0
-        ? {
-            icon: "assignment",
-            color: "gold",
-            text: `${openAssessmentsCount} ${openAssessmentsCount === 1 ? "assessment" : "assessments"} awaiting marks`,
-            targetRoute: "/marks",
-            targetParams: { tab: "entry" },
-          }
-        : null,
-
-      settings.openingDate
-        ? { icon: "event_available", color: "blue", text: `Next term starts ${formatDate(settings.openingDate)}` }
-        : null,
-
-      studentsWithBalancesCount === 0 && studentsCount
-        ? {
-            icon: "check_circle",
-            color: "green",
-            text: "All student fees up to date",
-            targetRoute: "/fees",
-            targetParams: { status: "cleared" },
-          }
-        : null,
-
-      revenueTrend
-        ? {
-            icon: revenueTrend.pct >= 0 ? "trending_up" : "trending_down",
-            color: revenueTrend.pct >= 0 ? "green" : "red",
-            text: `${revenueTrend.label} revenue ${revenueTrend.pct >= 0 ? "up" : "down"} ${Math.abs(revenueTrend.pct)}% vs ${revenueTrend.prevLabel}`,
-            targetRoute: "/fees",
-          }
-        : null,
-
-      newAdmissionsCount > 0
-        ? {
-            icon: "person_add",
-            color: "green",
-            text: `${newAdmissionsCount} ${newAdmissionsCount === 1 ? "admission" : "admissions"} in the last 30 days`,
-            targetRoute: "/students",
-            targetParams: { status: "active" },
-          }
-        : null,
-
-      boysCount + girlsCount > 0
-        ? {
-            icon: "groups",
-            color: "blue",
-            text: `${boysCount} ${boysCount === 1 ? "boy" : "boys"} and ${girlsCount} ${girlsCount === 1 ? "girl" : "girls"} enrolled`,
-            targetRoute: "/students",
-          }
-        : null,
-
-      !openAssessmentsCount && lockedAssessmentsCount > 0
-        ? {
-            icon: "lock",
-            color: "blue",
-            text: `${lockedAssessmentsCount} locked ${lockedAssessmentsCount === 1 ? "assessment" : "assessments"}`,
-            targetRoute: "/assessments",
-          }
-        : null,
-
-      topGrade
-        ? {
-            icon: "school",
-            color: "blue",
-            text: `Largest cohort · ${topGrade.grade} (${topGrade.count})`,
-            targetRoute: "/students",
-            targetParams: { grade: topGrade.grade },
-          }
-        : null,
-    ].filter(Boolean).slice(0, 6);
-
-    let insightsBody;
-    if (insightCandidates.length) {
-      insightsBody = el("ul", { class: "md3-alerts-list" }, insightCandidates.map((item) => {
-        const content = [
-          el("span", { class: `material-symbols-rounded text-${item.color}`, "aria-hidden": "true" }, item.icon),
-          el("span", { class: "md3-insight-text" }, item.text),
-        ];
-        const row = item.targetRoute
-          ? el("button", {
-              class: "md3-insight-row md3-insight-item--clickable",
-              type: "button",
-              onClick: () => navigateDeepLink(item.targetRoute, item.targetParams),
-            }, [...content, el("span", { class: "md3-insight-arrow", "aria-hidden": "true" }, "↗")])
-          : el("div", { class: "md3-insight-row" }, content);
-        return el("li", {}, row);
-      }));
-    } else {
-      insightsBody = el("div", { class: "card-empty-state" }, [
-        el("div", { class: "card-empty-state__halo card-empty-state__halo--blue" }, [
-          el("span", { class: "material-symbols-rounded" }, "insights")
-        ]),
-        el("p", { class: "card-empty-state__title" }, "No insights yet"),
-        el("p", { class: "card-empty-state__sub" }, "Updates appear as you record attendance, fees, and marks."),
-        el("button", {
-          class: "btn btn--outline btn--xs card-empty-state__btn",
-          onClick: () => navigate("/school-analytics")
-        }, [
-          el("span", { class: "material-symbols-rounded" }, "query_stats"), "School Analytics"
-        ]),
-      ]);
-    }
-
-    const alertsCard = el("div", { class: "md3-card md3-alerts-card" }, [
-      el("div", { class: "md3-card__header" }, [
-        el("h3", { class: "md3-card__title" }, "Quick Insights"),
-      ]),
-      el("div", { class: "md3-card__body", style: "flex: 1;" }, insightsBody),
-    ]);
-    leftCol.append(alertsCard);
-
-    // --- Center Column ---
-    const centerCol = el("div", { class: "md3-col" });
+    const quickInsights = buildQuickInsights({
+      canOpen, assessments, attendance: attendanceStat, activeStudents, settings, today,
+      feeCount: studentsWithBalancesResult.stale ? null : studentsWithBalancesCount,
+      termOpen: term.phase === "in-session",
+    });
 
     // "Students by Grade" — clean actionable empty state when no students admitted yet
     const hasGradeData = chartDataCache.gradeLabels.length > 0;
@@ -740,22 +476,22 @@ export async function render({ profile }) {
 
     if (hasGradeData) {
       // Sort grades by headcount descending for clean hierarchy
-      const sortedGrades = chartDataCache.gradeLabels.map((grade, idx) => ({
+      const sortedGrades = chartDataCache.gradeLabels.map((grade, index) => ({
         grade,
-        count: chartDataCache.gradeCounts[idx] || 0,
-        color: chartDataCache.gradeColors[idx] || "#14538A"
+        index,
+        count: chartDataCache.gradeCounts[index] || 0,
       })).sort((a, b) => b.count - a.count);
 
-      const breakdownRows = sortedGrades.map(({ grade, count, color }) => {
+      const breakdownRows = sortedGrades.map(({ grade, count, index }) => {
         const pct = studentsCount > 0 ? Math.round((count / studentsCount) * 100) : 0;
         return el("div", { class: "md3-grade-row" }, [
           el("div", { class: "md3-grade-row__label" }, [
-            el("span", { class: "md3-grade-row__dot", style: `background: ${color};` }),
+            el("span", { class: "md3-grade-row__dot", "data-grade-series": index }),
             el("span", {}, grade)
           ]),
           el("div", { class: "md3-grade-row__bar-wrap" }, [
             el("div", { class: "md3-grade-row__track" }, [
-              el("div", { class: "md3-grade-row__bar", style: `width: ${pct}%; background: ${color};` })
+              el("div", { class: "md3-grade-row__bar", "data-grade-series": index, style: `width: ${pct}%;` })
             ]),
             el("span", { class: "md3-grade-row__count" }, `${count} (${pct}%)`)
           ])
@@ -793,7 +529,7 @@ export async function render({ profile }) {
           el("h3", { class: "md3-card__title" }, "Students by Grade")
         ]),
         el("div", { class: "card-empty-state", style: "flex: 1;" }, [
-          el("div", { class: "card-empty-state__halo card-empty-state__halo--green" }, [
+          el("div", { class: "card-empty-state__halo card-empty-state__halo--primary" }, [
             el("span", { class: "material-symbols-rounded" }, "group_add")
           ]),
           el("p", { class: "card-empty-state__title" }, "Awaiting Student Enrollment"),
@@ -809,10 +545,6 @@ export async function render({ profile }) {
     }
 
     const demoCard = el("div", { class: "md3-card" }, demoCardContent);
-    centerCol.append(demoCard);
-
-    // --- Right Column ---
-    const rightCol = el("div", { class: "md3-col" });
 
     // "Revenue Trend" — clean actionable empty state when no fee payments recorded yet
     let chartCardContent;
@@ -836,7 +568,7 @@ export async function render({ profile }) {
           el("div", { class: "md3-revenue-kpi-grid" }, [
             el("div", { class: "md3-revenue-kpi-box" }, [
               el("span", { class: "md3-revenue-kpi-box__label" }, "Collections"),
-              el("span", { class: "md3-revenue-kpi-box__val", style: "color: var(--color-green);" }, formattedTotal),
+              el("span", { class: "md3-revenue-kpi-box__val text-primary" }, formattedTotal),
               el("span", { class: "md3-revenue-kpi-box__sub" }, `${clearedCount} student(s) cleared`),
             ]),
             el("div", {
@@ -872,7 +604,7 @@ export async function render({ profile }) {
           el("h3", { class: "md3-card__title" }, "Revenue Trend")
         ]),
         el("div", { class: "card-empty-state", style: "flex: 1;" }, [
-          el("div", { class: "card-empty-state__halo card-empty-state__halo--gold" }, [
+          el("div", { class: "card-empty-state__halo card-empty-state__halo--accent" }, [
             el("span", { class: "material-symbols-rounded" }, "account_balance_wallet")
           ]),
           el("p", { class: "card-empty-state__title" }, "Ready for Fee Collections"),
@@ -887,11 +619,13 @@ export async function render({ profile }) {
       ];
     }
 
-    const chartCard = el("div", { class: "md3-card" }, chartCardContent);
-    if (showRevenue) rightCol.append(chartCard);
-
-    mainGrid.append(leftCol, centerCol, rightCol);
-    wrap.append(mainGrid);
+    const charts = el("div", { class: "dashboard-charts" }, [
+      demoCard, showRevenue ? el("div", { class: "md3-card" }, chartCardContent) : null,
+    ]);
+    wrap.append(
+      el("div", { class: "dashboard-overview" }, [recentActivity, charts]),
+      el("div", { class: "dashboard-follow-up" }, [quickInsights, calendar]),
+    );
   }
 
   return wrap;
@@ -1086,34 +820,19 @@ export function init({ profile } = {}) {
     }
   }
 
-  const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
-  const { primary, accent } = getBrandColors();
-  const lineStroke = isDark ? "#38BDF8" : primary;
-  const lineFill = isDark ? "rgba(56, 189, 248, 0.18)" : hexToRgba(primary, 0.15);
-  const pointBg = isDark ? "#FBBF24" : accent;
-  const gridLineColor = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
-  const tickColor = isDark ? "#94A3B8" : undefined;
-
   // 1. Initialize Real Revenue Line Chart
   const revCtx = document.getElementById('revenueChart');
   if (revCtx && chartDataCache.hasRevenueData) {
-    const existingRev = Chart.getChart(revCtx);
-    if (existingRev) existingRev.destroy();
-
-    new Chart(revCtx, {
+    createSchoolChart(revCtx, {
       type: 'line',
       data: {
         labels: chartDataCache.revenueLabels,
         datasets: [{
           label: 'Fees (KES)',
-          data: chartDataCache.revenueData, 
-          borderColor: lineStroke,
-          backgroundColor: lineFill,
+          data: chartDataCache.revenueData,
           borderWidth: 2.5,
           fill: true,
           tension: 0.4,
-          pointBackgroundColor: pointBg,
-          pointBorderColor: isDark ? "#111827" : "#FFFFFF",
           pointBorderWidth: 1.5,
           pointRadius: 4,
           pointHoverRadius: 6
@@ -1133,9 +852,7 @@ export function init({ profile } = {}) {
         scales: {
           y: {
             beginAtZero: true,
-            grid: { color: gridLineColor },
             ticks: {
-              color: tickColor,
               maxTicksLimit: 5,
               callback: (val) => {
                 if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
@@ -1146,30 +863,29 @@ export function init({ profile } = {}) {
           },
           x: {
             grid: { display: false },
-            ticks: { color: tickColor }
           }
         }
       }
-    });
+    }, ({ primary, accent, surface }) => ({
+      borderColor: primary,
+      backgroundColor: hexToRgba(primary, 0.15),
+      pointBackgroundColor: accent,
+      pointBorderColor: surface,
+    }));
   }
 
   // 2. Initialize Real Demographics Doughnut Chart
   const demoCtx = document.getElementById('demographicsChart');
   if (demoCtx && chartDataCache.gradeLabels.length > 0) {
-    const existingDemo = Chart.getChart(demoCtx);
-    if (existingDemo) existingDemo.destroy();
-
-    const palette = getGradePalette();
-
-    new Chart(demoCtx, {
+    const labels = chartDataCache.gradeLabels;
+    const swatches = demoCtx.closest(".md3-card").querySelectorAll("[data-grade-series]");
+    createSchoolChart(demoCtx, {
       type: 'doughnut',
       data: {
-        labels: chartDataCache.gradeLabels,
+        labels,
         datasets: [{
           data: chartDataCache.gradeCounts,
-          backgroundColor: chartDataCache.gradeLabels.map((_, i) => palette[i % palette.length]),
-          borderWidth: isDark ? 2 : 0,
-          borderColor: isDark ? "#111827" : "transparent",
+          borderWidth: 2,
           hoverOffset: 4
         }]
       },
@@ -1181,6 +897,15 @@ export function init({ profile } = {}) {
           legend: { display: false }
         }
       }
+    }, ({ primary, accent, surface, ink }) => {
+      const second = primary === accent ? ink : accent;
+      const pairs = Math.ceil(labels.length / 2);
+      const colors = labels.map((_, index) => {
+        const tone = index % 2 === 0 ? primary : second;
+        return mixHex(tone, surface, 0.5 * Math.floor(index / 2) / pairs);
+      });
+      for (const swatch of swatches) swatch.style.backgroundColor = colors[swatch.dataset.gradeSeries];
+      return { backgroundColor: colors, borderColor: surface };
     });
   }
 }

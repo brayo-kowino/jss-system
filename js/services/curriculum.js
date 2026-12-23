@@ -82,29 +82,25 @@ const presets = [
   //["PP-ENV", "Environmental Activities", "Sciences", ["prePrimary"]],
   //["PP-CREATIVE", "Creative Activities", "Creative Arts", ["prePrimary"]],
   //["PP-REL", "Religious Activities", "Humanities", ["prePrimary"]],
-  ["ENG", "English", "Languages", core],
-  ["KIS", "Kiswahili", "Languages", core],
+  ["ENG", "English", "Languages", core, "Social Sciences"],
+  ["KIS", "Kiswahili", "Languages", core, "Social Sciences"],
   ["MATH-ACT", "Mathematical Activities", "Sciences", ["lowerPrimary"]],
   ["ENV-ACT", "Environmental Activities", "Sciences", ["lowerPrimary"]],
   ["CREATIVE-ACT", "Creative Activities", "Creative Arts", ["lowerPrimary"]],
-  ["CRE", "CRE", "Humanities", core],
-  ["MATH", "Mathematics", "Sciences", upperAndJunior],
+  ["CRE", "CRE", "Humanities", core, "Social Sciences"],
+  ["MATH", "Mathematics", "Sciences", upperAndJunior, "STEM"],
   ["SCI-TECH", "Science and Technology", "Sciences", ["upperPrimary"]],
-  ["AGR", "Agriculture", "Sciences", upperAndJunior],
-  ["SST", "Social Studies", "Humanities", upperAndJunior],
+  ["AGR", "Agriculture and Nutrition", "Sciences", upperAndJunior, "STEM"],
+  ["SST", "Social Studies", "Humanities", upperAndJunior, "Social Sciences"],
   ["UP-CRA", "Creative Arts", "Creative Arts", ["upperPrimary"]],
-  ["SCI", "Integrated Science", "Sciences", ["junior"]],
-  ["CRA", "Creative Arts and Sports", "Creative Arts", ["junior"]],
-  ["PTS", "Pre-Technical Studies", "Technical & Applied", ["junior"]],
+  ["SCI", "Integrated Science", "Sciences", ["junior"], "STEM"],
+  ["CRA", "Creative Arts and Sports", "Creative Arts", ["junior"], "Arts & Sports Science"],
+  ["PTS", "Pre-Technical Studies", "Technical & Applied", ["junior"], "STEM"],
 ];
-
-const legacySeedPathways = {
-  MATH: "STEM", ENG: "Social Sciences", KIS: "Social Sciences", SCI: "STEM",
-  AGR: "STEM", SST: "Social Sciences", CRA: "Arts & Sports Science", CRE: "Social Sciences", PTS: "STEM",
-};
-
-const catalog = presets.map(([code, name, department, curriculumStages]) => ({
+  
+const catalog = presets.map(([code, name, department, curriculumStages, juniorPathway]) => ({
   code, name, department, curriculumStages,
+  pathwaysByStage: juniorPathway ? { junior: juniorPathway } : {},
 }));
 
 export function starterLearningAreas(mode) {
@@ -116,12 +112,12 @@ export function starterLearningAreas(mode) {
 }
 
 function legacySeedSubject(subject) {
-  if (!subject || typeof subject !== "object") return undefined;
-  if (!Object.hasOwn(legacySeedPathways, subject.code) || legacySeedPathways[subject.code] !== subject.pathway) {
-    return undefined;
-  }
-  return catalog.find(({ code, name }) => code === subject.code &&
-    (name === subject.name || (code === "CRA" && subject.name === "Creative Arts")));
+  if (!subject || typeof subject !== "object" || !subject.pathway) return undefined;
+  return catalog.find(({ code, name, pathwaysByStage }) =>
+    code === subject.code && pathwaysByStage.junior === subject.pathway && (
+      name === subject.name || (code === "AGR" && subject.name === "Agriculture") ||
+      (code === "CRA" && subject.name === "Creative Arts")
+    ));
 }
 
 export function subjectStages(subject) {

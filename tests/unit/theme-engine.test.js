@@ -118,6 +118,18 @@ describe("Theme Engine", () => {
   });
 
   describe("applyThemeVariables", () => {
+    it("derives readable foregrounds from pale school colors in light mode", () => {
+      applyThemeVariables("#E0F2FE", "#FDE68A", "light");
+      const style = document.documentElement.style;
+      expect(style.getPropertyValue("--color-primary-700")).toBe("#E0F2FE");
+      expect(style.getPropertyValue("--color-gold")).toBe("#FDE68A");
+      const foreground = style.getPropertyValue("--color-brand-ink");
+      const accent = style.getPropertyValue("--color-accent-ink");
+      expect(Math.max(...Object.values(hexToRgb(foreground)))).toBeLessThan(135);
+      expect(Math.max(...Object.values(hexToRgb(accent)))).toBeLessThan(150);
+      expect(foreground).not.toBe(accent);
+    });
+
     it("applies light theme tokens to documentElement", () => {
       applyThemeVariables("#14538A", "#C9A227", "light");
       const style = document.documentElement.style;

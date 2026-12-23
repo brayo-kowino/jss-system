@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   profile: vi.fn(), gate: vi.fn(), approval: vi.fn(), schools: vi.fn(), tickets: vi.fn(),
   support: vi.fn(), stopTickets: vi.fn(), stopApprovals: vi.fn(), fatal: vi.fn(),
   logs: vi.fn(), maintenance: vi.fn(), confirmOnline: vi.fn(),
+  assetSession: vi.fn(), inlineError: vi.fn(),
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -24,7 +25,8 @@ vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionSta
   active: school.subscriptionStatus === "active", suspended: school.status === "suspended",
 }) }));
 vi.mock("../../views/platform-tickets.js", () => ({ render: state.support, init: vi.fn() }));
-vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatal, renderInlineError: vi.fn() }));
+vi.mock("../../js/services/workspace-asset-session.js", () => ({ ensureWorkspaceAssetSession: state.assetSession }));
+vi.mock("../../js/error-handler.js", () => ({ showFatalError: state.fatal, renderInlineError: state.inlineError, reportError: vi.fn() }));
 
 import { renderAdminRoute } from "../../js/admin/router.js";
 import { closeAdminShell } from "../../js/admin/shell.js";
@@ -38,6 +40,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';
   state.profile.mockReturnValue(admin);
   state.gate.mockResolvedValue(null);
+  state.assetSession.mockResolvedValue(undefined);
   state.schools.mockResolvedValue([{ status: "active", subscriptionStatus: "active" }, { status: "suspended" }]);
   state.tickets.mockResolvedValue([{ id: "support-42", status: "open", subject: "School access" }]);
   state.logs.mockResolvedValue([{ severity: "critical", createdAt: new Date() }, { severity: "warning", createdAt: new Date(0) }]);
@@ -99,6 +102,24 @@ it("mounts an admin overview and reuses its shell on a support ticket deep link"
   expect(shell.querySelector('[aria-current="page"]').textContent).toContain("Support tickets");
   expect(state.support).toHaveBeenCalledWith(expect.objectContaining({ params: { ticket: "support-42" } }));
   expect(state.fatal).not.toHaveBeenCalled();
+});
+
+it("keeps admin navigation when asset verification is temporarily unavailable", async () => {
+  await renderAdminRoute();
+  const mount = root().querySelector("#admin-view");
+  const error = Object.assign(new Error("Temporary verification failure"), { code: "unavailable" });
+  state.assetSession.mockRejectedValueOnce(error);
+  history.replaceState(null, "", "/admin/#/platform-tickets");
+
+  await renderAdminRoute();
+
+  expect(mount.isConnected).toBe(true);
+  expect(state.inlineError).toHaveBeenCalledWith(mount, error, expect.objectContaining({ onRetry: renderAdminRoute }));
+  expect(state.support).not.toHaveBeenCalled();
+  expect(state.fatal).not.toHaveBeenCalled();
+
+  await state.inlineError.mock.calls[0][2].onRetry();
+  expect(state.support).toHaveBeenCalledOnce();
 });
 
 it("shows unavailable operations signals without losing school and ticket data", async () => {

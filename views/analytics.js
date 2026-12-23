@@ -15,12 +15,9 @@ import {
   escapeHtml,
   mobileOnlyNotice,
   busyButton,
-  getBrandColors,
   hexToRgba,
 } from "../js/utils.js";
-import { Chart, registerables } from "chart.js";
-
-Chart.register(...registerables);
+import { createSchoolChart } from "../js/components/school-chart.js";
 
 let classes = [];
 let subjects = [];
@@ -93,10 +90,8 @@ async function fetchTargetedResults() {
 }
 
 function resetChart() {
-  if (activeChart) {
-    activeChart.destroy();
-    activeChart = null;
-  }
+  if (activeChart?.canvas) activeChart.destroy();
+  activeChart = null;
 }
 
 export async function render({ profile }) {
@@ -121,28 +116,28 @@ export async function render({ profile }) {
 
   // School totals
   const kpiRow = el("div", { class: "md3-kpi-grid module-metrics", style: "margin-bottom:var(--sp-4);" }, [
-    el("div", { class: "md3-kpi-chip md3-kpi-chip--blue" }, [
+    el("div", { class: "md3-kpi-chip md3-kpi-chip--primary" }, [
       el("div", { class: "md3-kpi-chip__icon" }, [icon("school")]),
       el("div", { class: "md3-kpi-chip__content" }, [
         el("div", { class: "md3-kpi-chip__value" }, String(students.length)),
         el("div", { class: "md3-kpi-chip__label" }, "Enrolled Students"),
       ]),
     ]),
-    el("div", { class: "md3-kpi-chip md3-kpi-chip--blue" }, [
+    el("div", { class: "md3-kpi-chip md3-kpi-chip--primary" }, [
       el("div", { class: "md3-kpi-chip__icon" }, [icon("badge")]),
       el("div", { class: "md3-kpi-chip__content" }, [
         el("div", { class: "md3-kpi-chip__value" }, String(teachers.length)),
         el("div", { class: "md3-kpi-chip__label" }, "Teaching Faculty"),
       ]),
     ]),
-    el("div", { class: "md3-kpi-chip md3-kpi-chip--green" }, [
+    el("div", { class: "md3-kpi-chip md3-kpi-chip--primary" }, [
       el("div", { class: "md3-kpi-chip__icon" }, [icon("menu_book")]),
       el("div", { class: "md3-kpi-chip__content" }, [
         el("div", { class: "md3-kpi-chip__value" }, String(learningAreaCount)),
         el("div", { class: "md3-kpi-chip__label" }, "Curriculum Subjects"),
       ]),
     ]),
-    el("div", { class: "md3-kpi-chip md3-kpi-chip--gold" }, [
+    el("div", { class: "md3-kpi-chip md3-kpi-chip--accent" }, [
       el("div", { class: "md3-kpi-chip__icon" }, [icon("groups")]),
       el("div", { class: "md3-kpi-chip__content" }, [
         el("div", { class: "md3-kpi-chip__value" }, String(classes.length)),
@@ -448,9 +443,8 @@ async function renderTopStudents(container) {
   container.append(chartCard, tableCard);
 
   // Render Chart
-  const { primary, accent } = getBrandColors();
   const ctx = document.getElementById("analyticsChart");
-  activeChart = new Chart(ctx, {
+  activeChart = createSchoolChart(ctx, {
     type: "bar",
     data: {
       labels: Object.keys(gradeCounts),
@@ -458,9 +452,7 @@ async function renderTopStudents(container) {
         {
           label: "Assessed Students",
           data: Object.values(gradeCounts),
-          backgroundColor: primary,
           borderRadius: 4,
-          hoverBackgroundColor: accent,
         },
       ],
     },
@@ -474,14 +466,13 @@ async function renderTopStudents(container) {
         y: {
           beginAtZero: true,
           ticks: { stepSize: 1 },
-          grid: { color: "rgba(0,0,0,0.05)" },
         },
         x: {
           grid: { display: false },
         },
       },
     },
-  });
+  }, ({ primary, accent }) => ({ backgroundColor: primary, hoverBackgroundColor: accent }));
 }
 
 // --- 2. Fee Report ---
@@ -517,7 +508,7 @@ async function renderFeeReport(container) {
   const summaryGrid = el("div", { class: "md3-main-grid", style: "margin-bottom:var(--sp-4);" }, [
     // Left: Financial Stats Column
     el("div", { class: "md3-col", style: "display:flex; flex-direction:column; gap:12px;" }, [
-      el("div", { class: "md3-kpi-chip md3-kpi-chip--blue" }, [
+      el("div", { class: "md3-kpi-chip md3-kpi-chip--primary" }, [
         el("div", { class: "md3-kpi-chip__icon" }, [icon("account_balance")]),
         el("div", { class: "md3-kpi-chip__data" }, [
           el("div", { class: "md3-kpi-chip__label" }, "Expected Revenue"),
@@ -527,7 +518,7 @@ async function renderFeeReport(container) {
           ]),
         ]),
       ]),
-      el("div", { class: "md3-kpi-chip md3-kpi-chip--green" }, [
+      el("div", { class: "md3-kpi-chip md3-kpi-chip--primary" }, [
         el("div", { class: "md3-kpi-chip__icon" }, [icon("payments")]),
         el("div", { class: "md3-kpi-chip__data" }, [
           el("div", { class: "md3-kpi-chip__label" }, "Total Tuition Collected"),
@@ -537,7 +528,7 @@ async function renderFeeReport(container) {
           ]),
         ]),
       ]),
-      el("div", { class: "md3-kpi-chip md3-kpi-chip--red" }, [
+      el("div", { class: "md3-kpi-chip md3-kpi-chip--danger" }, [
         el("div", { class: "md3-kpi-chip__icon" }, [icon("money_off")]),
         el("div", { class: "md3-kpi-chip__data" }, [
           el("div", { class: "md3-kpi-chip__label" }, "Outstanding Balances"),
@@ -635,7 +626,7 @@ async function renderFeeReport(container) {
                   ]),
                   el("td", { "data-label": "Class" }, `${row.student.grade} ${row.student.stream || ""}`),
                   el("td", { class: "col-right", "data-label": "Expected" }, formatKES(row.expected)),
-                  el("td", { class: "col-right", "data-label": "Paid", style: "color:var(--color-emerald-700, #047857);" }, formatKES(row.paid)),
+                  el("td", { class: "col-right text-primary", "data-label": "Paid" }, formatKES(row.paid)),
                   el(
                     "td",
                     { class: "col-right", "data-label": "Balance" },
@@ -652,8 +643,7 @@ async function renderFeeReport(container) {
                               )}`,
                               target: "_blank",
                               rel: "noopener noreferrer",
-                              class: "btn btn--ghost btn--xs",
-                              style: "color:#16a34a;",
+                              class: "btn btn--ghost btn--xs text-primary",
                               title: `Send WhatsApp fee reminder to ${primaryParent.fullName || "guardian"}`,
                             },
                             [icon("chat"), "WhatsApp"]
@@ -676,7 +666,7 @@ async function renderFeeReport(container) {
           ]),
         ])
       : el("div", { style: "padding:32px; text-align:center; color:var(--color-ink-soft);" }, [
-          icon("check_circle", "style=font-size:36px; color:#16a34a;"),
+          icon("check_circle", "text-primary", { style: "font-size:36px;" }),
           el("p", { style: "margin-top:8px;" }, "All active learners have cleared their fee balances for this cycle!"),
         ]),
   ]);
@@ -685,15 +675,14 @@ async function renderFeeReport(container) {
   container.append(summaryGrid, tableCard);
 
   const ctx = document.getElementById("analyticsChart");
-  activeChart = new Chart(ctx, {
+  activeChart = createSchoolChart(ctx, {
     type: "doughnut",
     data: {
       labels: ["Collected Tuition", "Outstanding Deficit"],
       datasets: [
         {
           data: [totalPaid, totalDeficit],
-          backgroundColor: ["#16A34A", "#DC2626"],
-          borderWidth: 0,
+          borderWidth: 2,
         },
       ],
     },
@@ -705,7 +694,7 @@ async function renderFeeReport(container) {
         legend: { position: "bottom" },
       },
     },
-  });
+  }, ({ primary, danger, surface }) => ({ backgroundColor: [primary, danger], borderColor: surface }));
 }
 
 // --- 3. Class / Subject Analysis ---
@@ -829,9 +818,8 @@ async function renderClassAnalysis(container) {
   container.innerHTML = "";
   container.append(chartCard, tableCard);
 
-  const { primary: linePrimary, accent: lineAccent } = getBrandColors();
   const ctx = document.getElementById("analyticsChart");
-  activeChart = new Chart(ctx, {
+  activeChart = createSchoolChart(ctx, {
     type: "line",
     data: {
       labels: chartLabels,
@@ -839,12 +827,9 @@ async function renderClassAnalysis(container) {
         {
           label: "Average Mean %",
           data: chartData,
-          borderColor: linePrimary,
-          backgroundColor: hexToRgba(linePrimary, 0.15),
           borderWidth: 3,
           fill: true,
           tension: 0.3,
-          pointBackgroundColor: lineAccent,
           pointRadius: 5,
         },
       ],
@@ -857,12 +842,16 @@ async function renderClassAnalysis(container) {
           min: 0,
           max: 100,
           ticks: { stepSize: 20 },
-          grid: { color: "rgba(0,0,0,0.05)" },
         },
         x: { grid: { display: false } },
       },
     },
-  });
+  }, ({ primary, accent, surface }) => ({
+    borderColor: primary,
+    backgroundColor: hexToRgba(primary, 0.15),
+    pointBackgroundColor: accent,
+    pointBorderColor: surface,
+  }));
 }
 
 // --- 4. Teacher Workload ---
@@ -953,9 +942,8 @@ async function renderTeacherWorkload(container) {
   container.innerHTML = "";
   container.append(chartCard, tableCard);
 
-  const { accent } = getBrandColors();
   const ctx = document.getElementById("analyticsChart");
-  activeChart = new Chart(ctx, {
+  activeChart = createSchoolChart(ctx, {
     type: "bar",
     data: {
       labels: workloadLabels,
@@ -963,7 +951,6 @@ async function renderTeacherWorkload(container) {
         {
           label: "Classes Assigned",
           data: workloadData,
-          backgroundColor: accent,
           borderRadius: 4,
         },
       ],
@@ -976,12 +963,11 @@ async function renderTeacherWorkload(container) {
         y: {
           beginAtZero: true,
           ticks: { stepSize: 1 },
-          grid: { color: "rgba(0,0,0,0.05)" },
         },
         x: { grid: { display: false } },
       },
     },
-  });
+  }, ({ accent }) => ({ backgroundColor: accent }));
 }
 
 export function init() {}

@@ -140,7 +140,7 @@ function getQuickActions(profile) {
   const actions = [
     {
       id: "act-theme",
-      title: isDark ? "Switch to Light Theme" : "Switch to Dark Theme",
+      title: isDark ? "Switch to light theme" : "Switch to dark theme",
       subtitle: `Currently using ${isDark ? "Dark" : "Light"} mode`,
       icon: isDark ? "light_mode" : "dark_mode",
       category: "System Actions",
@@ -151,7 +151,7 @@ function getQuickActions(profile) {
       id: "act-tour",
       title: "Start System Tour",
       subtitle: "Guided walkthrough of modules and shortcuts",
-      icon: "smart_toy",
+      icon: "explore",
       category: "System Actions",
       badge: "Help",
       action: () => startTour(TOUR_STEPS),
@@ -1226,7 +1226,8 @@ export function initCommandPalette(profile) {
   window.addEventListener("offline", closeCommandPalette);
 
   window.addEventListener("keydown", (e) => {
-    if (!currentProfile || offlineMode()) return;
+    if (e.defaultPrevented || !currentProfile || offlineMode() ||
+        (!paletteBackdrop && document.querySelector(".modal-backdrop:not([inert])"))) return;
     const isCmdOrCtrl = e.metaKey || e.ctrlKey;
     const isAlt = e.altKey;
     const isK = e.key === "k" || e.key === "K";
@@ -1250,7 +1251,7 @@ export function initCommandPalette(profile) {
     const isInsidePalette = paletteBackdrop && paletteBackdrop.contains(activeEl);
     const isTextInput =
       activeEl &&
-      (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable);
+      (activeEl.matches("input, textarea, select") || activeEl.isContentEditable);
 
     if (!isTextInput && (e.key === "?" || (isCmdOrCtrl && e.key === "/"))) {
       e.preventDefault();

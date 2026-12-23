@@ -56,25 +56,41 @@ describe("School curriculum", () => {
     expect(curriculumModeFor({ curriculumMode: "both" }, [])).toBe("both");
   });
 
-  it("offers different learning areas for Lower Primary, Upper Primary, and Junior School", () => {
+  it("provides the starter subjects and pathways for each curriculum level", () => {
     const subjects = starterLearningAreas("both");
-    const codesFor = (grade) => subjectsForGrade(subjects, grade).map(({ code }) => code);
-    expect(subjects.some(({ code }) => code.startsWith("PP-"))).toBe(false);
-    expect(codesFor("Grade 1")).toContain("MATH-ACT");
-    expect(codesFor("Grade 4")).toContain("SCI-TECH");
-    expect(codesFor("Grade 7")).toContain("SCI");
-    expect(codesFor("Grade 4")).not.toContain("SCI");
+    const codesFor = (grade) => subjectsForGrade(subjects, grade).map(({ code }) => code).sort();
+    expect(subjects).toHaveLength(14);
+    expect(codesFor("Grade 1")).toEqual(["CRE", "CREATIVE-ACT", "ENG", "ENV-ACT", "KIS", "MATH-ACT"]);
+    expect(codesFor("Grade 4")).toEqual(["AGR", "CRE", "ENG", "KIS", "MATH", "SCI-TECH", "SST", "UP-CRA"]);
+    expect(codesFor("Grade 7")).toEqual(["AGR", "CRA", "CRE", "ENG", "KIS", "MATH", "PTS", "SCI", "SST"]);
+    expect(subjects.find(({ code }) => code === "AGR")).toMatchObject({
+      name: "Agriculture and Nutrition", department: "Sciences", pathwaysByStage: { junior: "STEM" },
+    });
+    const pathwaysFor = (stage) => Object.fromEntries(subjects.flatMap((subject) => {
+      const pathway = subjectPathwayForStage(subject, stage);
+      return pathway ? [[subject.code, pathway]] : [];
+    }));
+    expect(pathwaysFor("junior")).toEqual({
+      AGR: "STEM", CRA: "Arts & Sports Science", CRE: "Social Sciences", ENG: "Social Sciences",
+      KIS: "Social Sciences", MATH: "STEM", PTS: "STEM", SCI: "STEM", SST: "Social Sciences",
+    });
+    expect(pathwaysFor("lowerPrimary")).toEqual({});
+    expect(pathwaysFor("upperPrimary")).toEqual({});
     expect(starterLearningAreas("junior").map(({ code }) => code)).not.toContain("ENV-ACT");
     expect(starterLearningAreas("primary").map(({ code }) => code)).not.toContain("PTS");
   });
 
   it("preserves legacy Junior pathways and uncategorized custom subjects", () => {
     const sci = fixtures.subjects[1];
+    const agriculture = { code: "AGR", name: "Agriculture", department: "Sciences", pathway: "STEM" };
     const custom = { code: "CUS", name: "Custom Subject" };
     expect(subjectPathwayForStage(sci, "junior")).toBe("STEM");
     expect(subjectPathwayForStage(sci, "lowerPrimary")).toBe("");
     expect(subjectsForGrade([sci, custom], "Grade 2")).toEqual([custom]);
     expect(subjectsForGrade([sci, custom], "Form 2")).toEqual([sci, custom]);
+    expect(subjectsForGrade([agriculture], "Grade 2")).toEqual([]);
+    expect(subjectsForGrade([agriculture], "Grade 4")).toEqual([agriculture]);
+    expect(subjectPathwayForStage(agriculture, "junior")).toBe("STEM");
   });
 
   it("processes a mixed-school assessment using each grade's subjects and pathway groups", async () => {

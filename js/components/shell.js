@@ -1,10 +1,8 @@
 import { offlineMode } from "./offline-workspace.js";
-import { offlineState, disconnected } from "../services/offline-store.js";
-import { refreshSession } from "../services/auth.service.js";
+import { disconnected } from "../services/offline-store.js";
 import { navigate } from "../router.js";
 import { el, icon, toast } from "../utils.js";
 import { ROLES } from "../services/auth.service.js";
-import { getSchoolSettings } from "../services/settings.service.js";
 import { startTour } from "./tour.js";
 import { TOUR_STEPS } from "../tour-steps.js";
 import { isInstallable, isRunningInstalled, installMethod, promptInstall, onInstallabilityChange } from "../services/install-prompt.js";
@@ -17,8 +15,8 @@ import { subscribeToNotifications, getNotificationsLastSeen, countUnreadNotifica
 import { subscribeToActiveAnnouncements, dismissKey } from "../services/platform-announcement.service.js";
 import { registerFCMToken } from "../services/fcm.service.js";
 import { mountTrialBanner } from "./trial-banner.js";
-import { getEffectiveTheme, getTheme, toggleTheme, setTheme } from "../theme.js";
-import { applyThemeVariables, updateThemeColor, shade, tint } from "../theme-engine.js";
+import { getTheme, setTheme } from "../theme.js";
+import { updateThemeColor, shade, tint } from "../theme-engine.js";
 
 let commandPaletteModulePromise = null;
 function getCommandPalette() {
@@ -27,11 +25,7 @@ function getCommandPalette() {
   }
   return commandPaletteModulePromise;
 }
-import {
-  subscribeNetworkHealth,
-  triggerSyncCheck,
-  getOfflineDurationInfo,
-} from "../services/network-health.service.js";
+import { mountNetworkStatus } from "./network-status.js";
 
 // First-time visitors get the tour started for them automatically, once
 // per account (per browser). Keyed by uid so switching accounts on a
@@ -134,137 +128,13 @@ async function handleNativeInstall() {
 
 function showIosInstallHint() {
   import("./modal.js").then(({ openModal }) => {
-    const body = el("div", { style: "display:flex;flex-direction:column;gap:var(--sp-3);" }, [
-      el("p", {}, "Safari doesn't allow installing apps automatically - a couple of taps does it:"),
-      el("ol", { style: "margin:0;padding-left:20px;line-height:1.7;" }, [
-        el("li", {}, ['Tap the Share icon ', icon("ios_share"), ' in Safari\'s toolbar']),
-        el("li", {}, 'Scroll down and tap "Add to Home Screen"'),
-        el("li", {}, 'Tap "Add" - Eeskia will open from your Home Screen from then on, just like a normal app'),
-      ]),
+    const steps = el("ol", { style: "margin:0;padding-inline-start:1.25em;line-height:1.7;" }, [
+      el("li", {}, ["Open the Share menu ", icon("ios_share"), " in Safari."]),
+      el("li", {}, "Tap Add to Home Screen."),
+      el("li", {}, "Tap Add, then launch Eeskia from your Home Screen."),
     ]);
-    openModal("Install Eeskia on iPhone/iPad", body);
+    openModal({ title: "Install on iPhone or iPad", body: el("div", {}, steps), symbol: "install_mobile" });
   });
-}
-
-// ---------------------------------------------------------------------------
-// Network Status Pill (Cloud Sync indicator)
-//
-// Displays a sleek, non-intrusive compact icon indicator in the topbar:
-//   - "online":  Compact cloud icon with tooltip ("Connected")
-//                without expanding text or dropdown popovers.
-//   - "syncing": Primary blue badge + spinning sync icon + "Syncing…"
-//   - "offline": Amber badge + "Offline" (with duration tooltip)
-// ---------------------------------------------------------------------------
-let offlinePillCleanup = null;
-
-function networkHealthPill() {
-  const iconSlot = el("span", { class: "network-pill__icon-slot" });
-  const textLabel = el("span", { class: "network-pill-text", style: "display: none;" }, "");
-
-  const pillEl = el(
-    "div",
-    {
-      class: "badge topbar__network-pill topbar__network-pill--online",
-      "aria-label": "Network & Cloud Sync Status",
-      title: "Connected",
-    },
-    [iconSlot, textLabel]
-  );
-
-  const wrap = el("div", { class: "topbar__network-pill-wrap", "data-tour": "topbar-sync" }, [pillEl]);
-
-  let durationTimer = null;
-
-  function applyState(state) {
-    if (durationTimer) {
-      clearInterval(durationTimer);
-      durationTimer = null;
-    }
-
-    iconSlot.replaceChildren();
-
-    if (state.status === "slow" || state.status === "reconnecting") {
-      const slow = state.status === "slow";
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
-      iconSlot.append(icon(slow ? "wifi" : "sync", slow ? "" : "icon-spin"));
-      textLabel.textContent = slow ? "Slow connection" : "Reconnecting…";
-      textLabel.style.display = "inline-block";
-      pillEl.title = slow ? "Loading may take longer than usual." : "Checking your connection…";
-      return;
-    }
-
-    if (state.status === "offline") {
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill topbar__network-pill--offline";
-      iconSlot.append(icon("wifi_off"));
-      textLabel.textContent = state.pending ? "Offline - " + state.pending + " pending" : "Offline";
-      textLabel.style.display = "inline-block";
-
-      const updateOfflineLabel = () => {
-        const info = getOfflineDurationInfo(state.lastOnlineAt);
-        pillEl.title = "Offline " + info.readableDuration + (state.trusted
-          ? ". Only marks and attendance labelled On device are queued."
-          : ". Reconnect to save changes.");
-      };
-
-      updateOfflineLabel();
-      durationTimer = setInterval(updateOfflineLabel, 60 * 1000);
-      return;
-    }
-
-    if (state.status === "pending" || state.problem) {
-      pillEl.className = "badge badge--warning topbar__network-pill topbar__offline-pill";
-      iconSlot.append(icon("cloud_off"));
-      textLabel.textContent = state.problem ? "Sync failed - retry" : state.pending ? state.pending + " pending" : "Check sync";
-      textLabel.style.display = "inline-block";
-      pillEl.title = state.problem || "Click to retry synchronization.";
-      return;
-    }
-    if (state.status === "syncing") {
-      pillEl.className = "badge badge--primary topbar__network-pill topbar__offline-pill topbar__network-pill--syncing";
-      const syncIcon = icon("sync", "icon-spin");
-      iconSlot.append(syncIcon);
-      textLabel.textContent = "Syncing…";
-      textLabel.style.display = "inline-block";
-      pillEl.title = "Uploading pending edits to the cloud server…";
-      return;
-    }
-
-    // "online" -> Sleek compact cloud icon, zero text expansion, zero layout shift
-    pillEl.className = "badge topbar__network-pill topbar__network-pill--online";
-    iconSlot.append(icon("cloud_done"));
-    textLabel.textContent = "";
-    textLabel.style.display = "none";
-    pillEl.title = "Connected";
-  }
-
-  pillEl.tabIndex = 0;
-  pillEl.setAttribute("role", "button");
-  pillEl.addEventListener("click", async () => {
-    const { problem, pending } = offlineState();
-    if (pending) {
-      const { reviewDrafts } = await import("./sync-review.js");
-      return reviewDrafts(problem);
-    }
-    if (disconnected()) return toast(pillEl.title, "info");
-    if (offlineState().suspended) await refreshSession();
-    await triggerSyncCheck();
-  });
-  pillEl.addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === " ") pillEl.click();
-  });
-  const unsub = subscribeNetworkHealth(applyState);
-
-  if (offlinePillCleanup) offlinePillCleanup();
-  offlinePillCleanup = () => {
-    unsub();
-    if (durationTimer) clearInterval(durationTimer);
-  };
-
-  return wrap;
-}
-
-function offlineStatusPill() {
-  return networkHealthPill();
 }
 
 // ---------------------------------------------------------------------------
@@ -276,8 +146,7 @@ function offlineStatusPill() {
 // Web Notifications API) for items that arrive after the session starts —
 // exactly like WhatsApp Web on Windows.
 //
-// Both listeners are torn down and replaced on every renderShell() call (same
-// pattern as offlinePillCleanup) so navigating doesn't pile up stale listeners.
+// Both listeners are torn down when the active shell closes.
 // ---------------------------------------------------------------------------
 let unsubNotifications = null;
 let unsubAnnouncements = null;
@@ -354,16 +223,16 @@ function teardownNotifListeners() {
 }
 
 let shellOwner = null;
-let stopModeWatch;
+let stopShellEvents;
 let stopApprovalWatch;
 let banner;
 export function stopShellListeners() {
   shellOwner = null;
-  stopModeWatch?.();
+  stopShellEvents?.();
+  stopShellEvents = null;
   banner = null;
   invalidateSchoolSettingsCache();
   window.dispatchEvent(new Event("shell-closed"));
-  offlinePillCleanup?.();
   teardownNotifListeners();
   stopApprovalWatch?.();
   stopApprovalWatch = null;
@@ -464,6 +333,8 @@ let settingsUntil = 0;
 async function loadSchoolSettingsOnce() {
   if (cachedSettings && settingsUntil > Date.now()) return cachedSettings;
   const token = settingsGeneration;
+  const { getSchoolSettings } = await import("../services/settings.service.js");
+  if (token !== settingsGeneration) throw new Error("School changed.");
   const settings = await getSchoolSettings();
   if (token !== settingsGeneration) throw new Error("School changed.");
   cachedSettings = settings;
@@ -519,7 +390,7 @@ export async function refreshSchoolChrome() {
   return settings;
 }
 
-export function renderShell(app, profile, activePath, initialContent, pages = null, loadOfflinePages) {
+export function renderShell(app, profile, activePath, initialContent) {
   const offline = offlineMode();
   const owner = JSON.stringify([profile.uid, profile.schoolId, profile.role, profile.securityGeneration, offline]);
   const reuse = shellOwner === owner;
@@ -536,9 +407,10 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const savedScrollTop = previousSidebar ? previousSidebar.scrollTop : 0;
 
   const shell = el("div", { class: "shell" });
+  const shellEvents = new AbortController();
 
   // Sidebar
-  const sidebar = el("aside", { class: "sidebar" });
+  const sidebar = el("nav", { class: "sidebar", id: "school-navigation", "aria-label": "School navigation" });
 
   // Logo only in the sidebar, centered above the nav.
   const logoMount = el("div", { class: "sidebar__seal-mount", "data-tour": "sidebar-logo" }, [
@@ -585,26 +457,31 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const collapsedGroups = getCollapsedGroups();
   let mainNavBadge = null;
 
-  for (const group of NAV) {
+  for (const [index, group] of NAV.entries()) {
     const visibleLinks = group.links.filter(link => link.allRoles || link.roles?.includes(profile.role));
     if (!visibleLinks.length) continue;
 
     const hasActiveLink = visibleLinks.some((l) => l.path === activePath);
     const groupEl = el("div", { class: "nav-group" });
-    const chevron = el("span", { class: "material-symbols-rounded icon nav-group__chevron" }, "expand_more");
+    const isCollapsed = collapsedGroups.has(group.label) && !hasActiveLink;
+    const linksId = `school-nav-group-${index}`;
+    const chevron = icon("expand_more", "nav-group__chevron");
     const labelRow = el(
-      "div",
-      { class: "nav-group__label", onClick: () => toggleGroupCollapsed(group.label, groupEl, chevron) },
+      "button",
+      {
+        type: "button", class: "nav-group__label", "aria-controls": linksId, "aria-expanded": String(!isCollapsed),
+        onClick: () => toggleGroupCollapsed(group.label, groupEl, labelRow, chevron),
+      },
       [el("span", {}, group.label), chevron]
     );
     groupEl.append(labelRow);
 
-    const linksWrap = el("div", { class: "nav-group__links" });
+    const linksWrap = el("div", { class: "nav-group__links", id: linksId });
     for (const link of visibleLinks) {
       const isActive = activePath === link.path;
       
       const iconWrap = el("span", { class: "nav-link__icon-wrap" }, [
-        el("span", { class: "material-symbols-rounded icon" }, link.icon)
+        icon(link.icon)
       ]);
       
       if (link.path === "/notifications") {
@@ -613,13 +490,19 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       }
 
       const linkEl = el(
-        "div",
+        "a",
         {
           class: `nav-link${isActive ? " active" : ""}`,
+          href: `#${link.path}`,
+          "aria-current": isActive ? "page" : null,
+          "aria-label": link.text,
           "data-tour": `nav-${link.path.slice(1)}`,
-          "data-route": link.path,
           title: link.text,
-          onClick: () => navigate(link.path),
+          onClick: (event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(link.path);
+          },
         },
         [iconWrap, el("span", {}, link.text)]
       );
@@ -629,7 +512,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
 
     // Respect the saved collapse state, but never collapse the group the
     // user is currently on.
-    if (collapsedGroups.has(group.label) && !hasActiveLink) {
+    if (isCollapsed) {
       groupEl.classList.add("nav-group--collapsed");
       chevron.classList.add("nav-group__chevron--collapsed");
     }
@@ -649,7 +532,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       title: "Collapse sidebar",
       "aria-label": "Collapse sidebar",
     },
-    [el("span", { class: "material-symbols-rounded icon" }, "left_panel_close")]
+    [icon("left_panel_close")]
   );
   const applyCollapsedState = (collapsed) => {
     shell.classList.toggle("shell--collapsed", collapsed);
@@ -668,19 +551,28 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   // off-canvas panel (see layout.css), so it needs its own open/close
   // control plus a backdrop - `collapseBtn` above only handles the
   // desktop icon-only mode and is hidden on mobile via CSS.
-  const backdrop = el("div", { class: "sidebar-backdrop", onClick: () => closeMobileNav() });
+  const backdrop = el("div", { class: "sidebar-backdrop", onClick: () => closeMobileNav(true) });
   const mobileMenuBtn = el(
     "button",
-    { type: "button", class: "topbar__mobile-menu-btn topbar__icon-btn", "aria-label": "Open menu", title: "Open menu" },
-    [el("span", { class: "material-symbols-rounded icon" }, "menu")]
+    {
+      type: "button", class: "topbar__mobile-menu-btn topbar__icon-btn", "aria-label": "Open navigation",
+      "aria-controls": sidebar.id, "aria-expanded": "false",
+    },
+    [icon("menu")]
   );
   function openMobileNav() {
     sidebar.classList.add("open");
     backdrop.classList.add("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "true");
+    mobileMenuBtn.setAttribute("aria-label", "Close navigation");
+    (sidebar.querySelector('[aria-current="page"]') || sidebar.querySelector(".nav-group__label"))?.focus();
   }
-  function closeMobileNav() {
+  function closeMobileNav(restoreFocus = false) {
     sidebar.classList.remove("open");
     backdrop.classList.remove("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "false");
+    mobileMenuBtn.setAttribute("aria-label", "Open navigation");
+    if (restoreFocus) mobileMenuBtn.focus();
   }
   mobileMenuBtn.addEventListener("click", () => {
     sidebar.classList.contains("open") ? closeMobileNav() : openMobileNav();
@@ -689,7 +581,13 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   // behind it - relevant when a route re-renders content in place rather
   // than rebuilding the whole shell.
   sidebar.addEventListener("click", (ev) => {
-    if (ev.target.closest(".nav-link")) closeMobileNav();
+    if (sidebar.classList.contains("open") && ev.target.closest(".nav-link")) closeMobileNav(true);
+  });
+  sidebar.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && sidebar.classList.contains("open")) {
+      ev.preventDefault();
+      closeMobileNav(true);
+    }
   });
 
   sidebar.append(
@@ -736,6 +634,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   const tourButton = el(
     "button",
     {
+      type: "button",
       class: "topbar__icon-btn hide-on-mobile",
       "data-tour": "tour-trigger",
       title: "Guided system tour",
@@ -750,7 +649,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
         }
       },
     },
-    [icon("smart_toy")]
+    [icon("explore")]
   );
   function getInitials(nameOrEmail) {
     if (!nameOrEmail) return "U";
@@ -770,36 +669,31 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
       {
         type: "button",
         class: "topbar__profile-btn",
-        "aria-label": "User profile menu",
+        "aria-label": "Profile menu",
+        "aria-expanded": "false",
+        "aria-controls": "school-profile-menu",
         title: `${profile.fullName || profile.email} (${roleLabel(profile.role)})`,
       },
       [
         el("span", { class: "topbar__avatar" }, initials),
-        el("span", { class: "material-symbols-rounded topbar__profile-chevron" }, "expand_more"),
+        icon("expand_more", "topbar__profile-chevron"),
       ]
     );
 
-    const themeIcon = icon(getEffectiveTheme() === "dark" ? "light_mode" : "dark_mode");
-    const themeLabel = el("span", {}, getEffectiveTheme() === "dark" ? "Light theme" : "Dark theme");
-    const themeBtn = el(
-      "button",
-      {
-        type: "button",
-        class: "topbar__profile-item",
-        onClick: () => {
-          dropdown.classList.remove("open");
-          toggleTheme();
-        },
-      },
-      [themeIcon, themeLabel]
-    );
+    const appearance = el("select", {
+      class: "topbar__appearance-select",
+      onChange: (event) => setTheme(event.currentTarget.value),
+    }, [
+      el("option", { value: "system" }, "System"),
+      el("option", { value: "light" }, "Light"),
+      el("option", { value: "dark" }, "Dark"),
+    ]);
+    appearance.value = getTheme();
+    window.addEventListener("themechange", (event) => {
+      appearance.value = event.detail.theme;
+    }, { signal: shellEvents.signal });
 
-    window.addEventListener("themechange", () => {
-      themeIcon.textContent = getEffectiveTheme() === "dark" ? "light_mode" : "dark_mode";
-      themeLabel.textContent = getEffectiveTheme() === "dark" ? "Light theme" : "Dark theme";
-    });
-
-    const dropdown = el("div", { class: "topbar__profile-dropdown" }, [
+    const dropdown = el("div", { class: "topbar__profile-dropdown", id: "school-profile-menu" }, [
       el("div", { class: "topbar__profile-header" }, [
         el("div", { class: "topbar__avatar topbar__avatar--lg" }, initials),
         el("div", { class: "topbar__profile-meta" }, [
@@ -817,7 +711,8 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
                 type: "button",
                 class: "topbar__profile-item",
                 onClick: () => {
-                  dropdown.classList.remove("open");
+                  setMenuOpen(false);
+                  trigger.focus();
                   const method = installMethod();
                   method === "prompt" ? handleNativeInstall() : showIosInstallHint();
                 },
@@ -826,41 +721,23 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
             ),
           ]
         : []),
-      themeBtn,
-     // el(
-     //   "button",
-     //   {
-     //     type: "button",
-     //     class: "topbar__profile-item hide-on-mobile",
-     //     title: "Guided system tour",
-     //     onClick: () => {
-     //       dropdown.classList.remove("open");
-     //       if (sidebar.classList.contains("sidebar--collapsed")) {
-     //         saveSidebarCollapsed(false);
-      //        applyCollapsedState(false);
-      //        setTimeout(() => startTour(TOUR_STEPS), 200);
-      //      } else {
-      //        startTour(TOUR_STEPS);
-      //      }
-      //    },
-     //   },
-      //  [icon("smart_toy"), "Guided Tour"]
-      //),
+      el("label", { class: "topbar__appearance" }, [icon("palette"), "Appearance", appearance]),
       el(
         "button",
         {
           type: "button",
           class: "topbar__profile-item",
           "data-online-only": "",
-          title: "View all keyboard shortcuts and letter jump instructions (Ctrl+K or ?)",
+          title: "Show commands and keyboard shortcuts",
           onClick: () => {
-            dropdown.classList.remove("open");
+            setMenuOpen(false);
+            trigger.focus();
             getCommandPalette().then((m) => m.openCommandPalette({ profile, defaultTab: "hints" })).catch(() => {});
           },
         },
         [
           icon("keyboard"),
-          "Commands & Shortcuts",
+          "Keyboard shortcuts",
           el("kbd", { class: "topbar__search-kbd", style: "margin-left:auto; font-size:10px;" }, "Ctrl K / ?"),
         ]
       ),
@@ -871,8 +748,9 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
           class: "topbar__profile-item",
           "data-online-only": "",
           onClick: () => {
-            dropdown.classList.remove("open");
-            location.hash = "/change-password";
+            setMenuOpen(false);
+            trigger.focus();
+            navigate("/change-password");
           },
         },
         [icon("lock_reset"), "Change password"]
@@ -882,21 +760,34 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
         {
           type: "button",
           class: "topbar__profile-item topbar__profile-item--danger",
-          onClick: handleLogout,
+          onClick: () => {
+            setMenuOpen(false);
+            trigger.focus();
+            handleLogout();
+          },
         },
         [icon("logout"), "Sign out"]
       ),
     ]);
 
-    trigger.addEventListener("click", (e) => {
-      e.stopPropagation();
-      dropdown.classList.toggle("open");
+    function setMenuOpen(open) {
+      dropdown.classList.toggle("open", open);
+      trigger.setAttribute("aria-expanded", String(open));
+    }
+    trigger.addEventListener("click", () => {
+      setMenuOpen(!dropdown.classList.contains("open"));
     });
-
     document.addEventListener("click", (e) => {
-      if (!wrap.contains(e.target)) {
-        dropdown.classList.remove("open");
-      }
+      if (!wrap.contains(e.target)) setMenuOpen(false);
+    }, { signal: shellEvents.signal });
+    wrap.addEventListener("focusout", (e) => {
+      if (e.relatedTarget && !wrap.contains(e.relatedTarget)) setMenuOpen(false);
+    });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !dropdown.classList.contains("open")) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      trigger.focus();
     });
 
     wrap.append(trigger, dropdown);
@@ -904,7 +795,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   }
 
   const userBox = el("div", { class: "topbar__user", "data-tour": "topbar-user" }, [
-    offlineStatusPill(),
+    mountNetworkStatus(shellEvents.signal),
     tourButton,
     renderUserProfileMenu(),
   ]);
@@ -928,41 +819,17 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   ]);
   shell.append(content);
 
-  // Keep an open marks or attendance form intact across network changes.
-  // Its sidebar must still switch modes even when the router skips remounting.
-  stopModeWatch?.();
-  const syncNavigation = () => {
+  // Update the topbar in place so network changes leave the mounted view and its inputs intact.
+  stopShellEvents?.();
+  const syncShellMode = () => {
     const local = offlineMode();
     shell.classList.toggle("shell--offline", local);
-    for (const group of sidebar.querySelectorAll(".nav-group")) {
-      let visible = false;
-      for (const link of group.querySelectorAll("[data-route]")) {
-        const path = link.dataset.route;
-        const supported = pages ? pages.has(path) : ["/dashboard", "/attendance", "/marks", "/timetable", "/students"].includes(path);
-        link.hidden = local && !supported;
-        if (!link.hidden) visible = true;
-      }
-      group.hidden = !visible;
-    }
     if (!local && offline) enablePalette();
   };
-  const switchOffline = async () => {
-    syncNavigation();
-    if (!loadOfflinePages) return;
-    const saved = await loadOfflinePages().catch(() => new Set());
-    if (shell.isConnected && offlineMode()) {
-      pages = saved;
-      syncNavigation();
-    }
-  };
-  syncNavigation();
-  window.addEventListener("workspace-change", syncNavigation);
-  window.addEventListener("offline", switchOffline);
-  stopModeWatch = () => {
-    window.removeEventListener("workspace-change", syncNavigation);
-    window.removeEventListener("offline", switchOffline);
-    window.removeEventListener("workspace-verified", resumeEditorShell);
-  };
+  syncShellMode();
+  window.addEventListener("workspace-change", syncShellMode, { signal: shellEvents.signal });
+  window.addEventListener("offline", syncShellMode, { signal: shellEvents.signal });
+  stopShellEvents = () => shellEvents.abort();
   app.replaceChildren(shell);
   sidebar.scrollTop = savedScrollTop;
 
@@ -998,7 +865,7 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   }
   if (!offline && !reuse) listenForApprovals();
   if (offline && ["/marks", "/attendance"].includes(activePath)) {
-    window.addEventListener("workspace-verified", resumeEditorShell, { once: true });
+    window.addEventListener("workspace-verified", resumeEditorShell, { once: true, signal: shellEvents.signal });
   }
 
   // -------------------------------------------------------------------------
@@ -1016,11 +883,12 @@ export function renderShell(app, profile, activePath, initialContent, pages = nu
   return main;
 }
 
-function toggleGroupCollapsed(label, groupEl, chevron) {
+function toggleGroupCollapsed(label, groupEl, labelRow, chevron) {
   const collapsed = getCollapsedGroups();
   const willCollapse = !groupEl.classList.contains("nav-group--collapsed");
   groupEl.classList.toggle("nav-group--collapsed", willCollapse);
   chevron.classList.toggle("nav-group__chevron--collapsed", willCollapse);
+  labelRow.setAttribute("aria-expanded", String(!willCollapse));
   if (willCollapse) collapsed.add(label);
   else collapsed.delete(label);
   saveCollapsedGroups(collapsed);

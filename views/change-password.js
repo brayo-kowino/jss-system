@@ -104,13 +104,7 @@ function renderInShellScreen(profile, onBack) {
     el("div", { style: "display:inline-flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:50%; background:color-mix(in srgb, var(--color-primary-700) 8%, white); color:var(--color-primary-700); margin-bottom:16px;" }, [
       icon("lock_person", "", { style: "font-size: 32px;" })
     ]),
-    el("h1", { style: "font-size: var(--fs-xl); margin: 0 0 8px; color: var(--color-primary-900);" }, "Change Password"),
-    el("p", { class: "text-muted", style: "margin: 0; font-size: var(--fs-md);" }, ""),
-  ]);
-
-  const notice = el("div", { class: "notice-banner" }, [
-    icon("verified_user"),
-    el("div", {}, "Updating your password will secure your account and automatically register this device as a trusted device."),
+    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: var(--sm-md); font-style: italic;" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? You can change your password here or reach out to support if you need assistance.` : "You can change your password here."),
   ]);
 
   const card = el("div", { class: "card settings-card" });
@@ -128,7 +122,6 @@ function renderInShellScreen(profile, onBack) {
   const pw1Field = el("div", { class: "field", style: "margin-top: 24px;" }, [
     el("label", { for: "cp-password" }, "New Password"),
     el("div", { class: "field--password" }, [pw1Input, pw1Toggle]),
-    el("span", { class: "field-hint" }, `Must be at least ${MIN_LENGTH} characters long`),
   ]);
 
   const pw2Input = el("input", { id: "cp-password-confirm", type: "password", placeholder: "Confirm your new password", required: "true", autocomplete: "new-password" });
@@ -146,7 +139,7 @@ function renderInShellScreen(profile, onBack) {
 
   form.append(curPwField, pw1Field, pw2Field, actions);
   card.append(form);
-  focusCol.append(header, notice, card);
+  focusCol.append(header, card);
 
   setupPasswordToggles([
     [curPwToggle, curPwInput],
@@ -240,6 +233,7 @@ function friendlyError(err) {
   if (code.includes("requires-recent-login") || code.includes("invalid-user-token") || code.includes("user-token-expired")) {
     return "Please enter your current password to confirm this change.";
   }
+  
   if (code.includes("weak-password")) {
     return "Please choose a stronger password (at least 8 characters).";
   }
@@ -248,3 +242,4 @@ function friendlyError(err) {
   }
   return err.message || "Couldn't update your password. Please check your details and try again.";
 }
+

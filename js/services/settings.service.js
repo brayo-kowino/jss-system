@@ -17,6 +17,9 @@ import { disconnected, offlineState } from "./offline-store.js";
 import { cached, invalidate } from "./query-cache.js";
 import { clearOwnershipRequest } from "./ownership-invitation.service.js";
 import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "./public-office-contact.js";
+import { slugify } from "./public-school.service.js";
+
+export { slugify, SLUG_PREFIX } from "./public-school.service.js";
 
 export const DEFAULT_GRADING_SCALE = [
   { min: 63, max: 72, grade: "EE1", points: 8, remark: "Excellent" },
@@ -199,26 +202,6 @@ export async function uploadSchoolLogo(file) {
 // contact for the sign-in page before the visitor authenticates.
 // ===========================================================================
 
-// Every school's login code is prefixed with this so links are
-// recognizable as belonging to our system at a glance (e.g.
-// "ees-greenhill-jss"). Single source of truth - both the School Settings
-// slug editor and the login screen's manual code entry need to agree on
-// it, since a code typed without the prefix will never match a stored
-// school_public/{slug} doc.
-export const SLUG_PREFIX = "ees";
-
-// Normalizes any input into a URL/doc-ID-safe code: lowercase letters,
-// digits and single hyphens only, capped at 40 chars.
-export function slugify(str = "") {
-  return String(str)
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-$/, "");
-}
-
 // A slug is available if no school_public doc uses it yet, or if the only
 // doc using it already belongs to excludeSchoolId (so a school checking
 // its own current code doesn't get told it's taken).
@@ -228,32 +211,6 @@ export async function isSlugAvailable(slug, excludeSchoolId) {
   const snap = await getDoc(doc(db, "school_public", clean));
   if (!snap.exists()) return true;
   return excludeSchoolId ? snap.data().schoolId === excludeSchoolId : false;
-}
-
-// Public, unauthenticated lookup used by the login screen. Returns null for
-// an unknown code or a school that isn't currently active, so a suspended
-// school's page doesn't reveal itself to anonymous visitors.
-export async function getSchoolBySlug(slug) {
-  const clean = slugify(slug);
-  if (!clean) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
-  try {
-    return await fetchSchoolBranding(clean, controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function fetchSchoolBranding(clean, signal) {
-  const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, { cache: "no-store", signal });
-  if (!response.ok) {
-    throw Object.assign(new Error("School code lookup failed."), {
-      status: response.status,
-      retryAfterSeconds: Number(response.headers.get("Retry-After")),
-    });
-  }
-  return (await response.json()).school;
 }
 
 function publicBranding(schoolId, settings) {

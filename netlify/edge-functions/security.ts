@@ -31,7 +31,7 @@
 // HOW TO GET IN WHILE IT'S ON (e.g. to QA the live site before reopening)
 //   1. Set MAINTENANCE_BYPASS_TOKEN to some long random secret (env var,
 //      same place as above). Treat it like a password.
-//   2. Visit https://yoursite.netlify.app/?bypass=<that token>
+//   2. Visit https:/site.netlify.app/?bypass=<that token>
 //   3. That sets a short-lived cookie and redirects you into the real
 //      site; reloading keeps working until the cookie expires (12h) or
 //      you clear cookies.
@@ -42,64 +42,68 @@
 // ==========================================================================
 
 import type { Context } from "https://edge.netlify.com";
+import publicBuildAssets from "../../dist/workspace-asset-access.json" with { type: "json" };
+import { verifyFirebaseIdToken } from "./lib/firestore-rest.ts";
 
 const BYPASS_COOKIE = "jss_maint_bypass";
 const BYPASS_MAX_AGE_SECONDS = 60 * 60 * 12; // 12 hours
+const WORKSPACE_COOKIE = "__Host-eeskia_workspace";
+const WORKSPACE_SESSION_PATH = "/_workspace-session";
+const PUBLIC_BUILD_ASSETS = new Set(publicBuildAssets);
+const pendingWorkspaceChecks = new Map<string, Promise<string | null>>();
+
+function verifyWorkspaceSession(token: string | null) {
+  if (!token || token.length > 3800 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
+  let check = pendingWorkspaceChecks.get(token);
+  if (!check) {
+    check = verifyFirebaseIdToken(token, { workspace: true }).finally(() => pendingWorkspaceChecks.delete(token));
+    pendingWorkspaceChecks.set(token, check);
+  }
+  return check;
+}
+
+function workspaceResponse(status: number, cookie?: string) {
+  const headers = new Headers({ "Cache-Control": "private, no-store", "Netlify-CDN-Cache-Control": "no-store" });
+  if (cookie !== undefined) {
+    headers.set("Set-Cookie", `${WORKSPACE_COOKIE}=${cookie}; Path=/; HttpOnly; Secure; SameSite=Strict${cookie ? "" : "; Max-Age=0"}`);
+  }
+  return new Response(null, { status, headers });
+}
 
 const STYLE = `
-    :root { color-scheme: light; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 32px;
-      font-family: Georgia, 'Times New Roman', serif;
-      background: #FAF6F0;
-      color: #21262B;
-    }
-    .card {
-      max-width: 460px;
-      width: 100%;
-      background: #FFFFFF;
-      border: 1px solid #DCE3E8;
-      border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(11, 37, 69, 0.16);
-      padding: 44px 36px;
-      text-align: center;
-    }
-    .icon {
-      width: 64px;
-      height: 64px;
-      margin: 0 auto 18px;
-      border-radius: 50%;
-      background: #E4EDF7;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 30px;
-    }
-    h1 {
-      color: #0B2545;
-      margin: 0 0 10px;
-      font-size: 22px;
-    }
-    p {
-      color: #5C6A73;
-      margin: 0 0 6px;
-      line-height: 1.6;
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 15px;
-    }
-    .fine {
-      margin-top: 18px;
-      font-size: 12px;
-      color: #8A97A0;
-      font-family: Arial, Helvetica, sans-serif;
-    }
-  `;
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 150px 24px;
+    background: #ffffff;
+    color: #333333;
+    font: 20px Helvetica, Arial, sans-serif;
+  }
+  article {
+    display: block;
+    text-align: left;
+    max-width: 650px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 50px;
+    margin: 0 0 24px;
+    color: #333333;
+  }
+  p {
+    line-height: 1.5;
+    margin: 0 0 20px;
+  }
+  a {
+    color: #dc8100;
+    text-decoration: none;
+  }
+  a:hover {
+    color: #333333;
+    text-decoration: none;
+  }
+`;
 
 async function sha256Base64(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
@@ -171,12 +175,21 @@ function isAllowedOriginOrReferer(rawHost: string, currentHost: string): boolean
 
 export default async (request: Request, context: Context) => {
   const url = new URL(request.url);
+  // Classify the decoded path so URL encoding cannot change the access check.
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return workspaceResponse(400);
+  }
+  const isWorkspaceAsset = /^\/assets\/(?:build\/|.*\.(?:js|mjs|css|map)$)/i.test(pathname)
+    && !PUBLIC_BUILD_ASSETS.has(pathname);
 
   // --------------------------------------------------------------------------
-  // Asset Protection: reject hotlinking, cross-site embedding, or outside scraping
-  // of internal JS and application assets.
+  // Browser hotlink protection. Workspace authentication runs before the
+  // static response is served, independently of these request headers.
   // --------------------------------------------------------------------------
-  if (url.pathname.startsWith("/assets/")) {
+  if (pathname.startsWith("/assets/")) {
     const secFetchSite = (request.headers.get("sec-fetch-site") || "").toLowerCase();
     const origin = request.headers.get("origin");
     const referer = request.headers.get("referer");
@@ -237,7 +250,7 @@ export default async (request: Request, context: Context) => {
     // 4. Block direct address-bar navigation to JavaScript chunk bundles
     const secFetchDest = (request.headers.get("sec-fetch-dest") || "").toLowerCase();
     const secFetchMode = (request.headers.get("sec-fetch-mode") || "").toLowerCase();
-    if (url.pathname.endsWith(".js") && (secFetchDest === "document" || secFetchMode === "navigate")) {
+    if (/\.(?:js|mjs)$/i.test(pathname) && (secFetchDest === "document" || secFetchMode === "navigate")) {
       return new Response("Forbidden: Direct browser navigation to code assets is disabled.", {
         status: 403,
         headers: {
@@ -279,29 +292,28 @@ export default async (request: Request, context: Context) => {
     // internal edge functions. The public marketing site, /results/ lookup, 
     // and all their static assets remain accessible.
     const isApp = ["/app", "/admin"].some(path => url.pathname === path || url.pathname.startsWith(path + "/"));
-    const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status");
+    const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status")
+      || pathname === WORKSPACE_SESSION_PATH || isWorkspaceAsset;
 
     if (!isBypassed && (isApp || isApi)) {
       const styleHash = await sha256Base64(STYLE);
 
-      const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Eeskia - Scheduled Maintenance</title>
-<style>${STYLE}</style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon">&#128736;&#65039;</div>
-    <h1>We'll be right back</h1>
-    <p>Eeskia is offline for scheduled maintenance.</p>
-    <p>Your data is safe and nothing has been lost or changed.</p>
-    <div class="fine">Please check back shortly. If this persists, contact us at iskify360.tech@gmail.com.</div>
-  </div>
-</body>
-</html>`;
+const html = `<!DOCTYPE html>
+      <html lang="en">
+      <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>Eeskia - Site Maintenance</title>
+      <style>${STYLE}</style>
+      </head>
+      <body>
+        <article>
+          <h1>We&rsquo;ll be back soon!</h1>
+          <p>Sorry for the inconvenience but we&rsquo;re performing some maintenance at the moment. If you need to you can always <a href="mailto:iskify360.tech@gmail.com">contact us</a>, otherwise we&rsquo;ll be back online shortly!</p>
+          <p>&mdash; Eeskia</p>
+        </article>
+      </body>
+      </html>`;
 
       return new Response(html, {
         status: 503,
@@ -318,6 +330,28 @@ export default async (request: Request, context: Context) => {
     }
   }
 
+  if (pathname === WORKSPACE_SESSION_PATH || isWorkspaceAsset) {
+    try {
+      if (pathname === WORKSPACE_SESSION_PATH) {
+        if (request.method !== "POST" && request.method !== "DELETE") return workspaceResponse(405);
+        if (request.headers.get("Origin") !== url.origin) return workspaceResponse(403);
+        if (request.method === "DELETE") return workspaceResponse(204, "");
+        const bearer = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "")?.[1];
+        if (!bearer || !await verifyWorkspaceSession(bearer)) return workspaceResponse(401);
+        return workspaceResponse(204, bearer);
+      }
+
+      if (!await verifyWorkspaceSession(getCookie(request, WORKSPACE_COOKIE))) return workspaceResponse(401);
+      const response = await context.next();
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "private, no-store");
+      headers.set("CDN-Cache-Control", "no-store");
+      headers.set("Netlify-CDN-Cache-Control", "no-store");
+      return new Response(response.body, { status: response.status, headers });
+    } catch {
+      return workspaceResponse(503);
+    }
+  }
   const response = await context.next();
   return applyNonceCsp(response);
 };

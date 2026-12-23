@@ -53,7 +53,7 @@ export async function render({ profile, params = {} }) {
   wrap.append(bodyMount);
 
   renderPicker(pickerCard, bodyMount, profile, terms);
-  loadModes(bodyMount, profile);
+  loadModes(bodyMount, profile, params.reportMode);
   return wrap;
 }
 
@@ -94,7 +94,7 @@ function renderPicker(container, bodyMount, profile, terms) {
   );
 }
 
-async function loadModes(bodyMount, profile) {
+async function loadModes(bodyMount, profile, preferredMode) {
   const request = ++releaseRequest;
   const context = { ...selection };
   if (!context.grade || !context.academicYear || !context.term) {
@@ -115,7 +115,9 @@ async function loadModes(bodyMount, profile) {
         { symbol: "visibility_off", action: el("a", { class: "btn btn--outline btn--sm", href: `#/grading?${params}` }, "Open Grading") }));
       return;
     }
-    const cards = await Promise.all(savedModes.map(async (mode) => {
+    const preferred = savedModes.find(mode => mode.reportMode === preferredMode);
+    const ordered = preferred ? [preferred, ...savedModes.filter(mode => mode !== preferred)] : savedModes;
+    const cards = await Promise.all(ordered.map(async (mode) => {
       const key = { ...context, reportMode: mode.reportMode };
       return renderModeCard(profile, key, mode, await getRelease(key));
     }));

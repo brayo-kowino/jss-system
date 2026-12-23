@@ -65,7 +65,7 @@ describe("Guided System Tour", () => {
 
     const title = card.querySelector(".tour-card__title");
     expect(title).not.toBeNull();
-    expect(title.textContent).toBe("Welcome to Eeskia ERP");
+    expect(title.textContent).toBe("Welcome to Eeskia");
 
     const category = card.querySelector(".tour-card__category");
     expect(category).not.toBeNull();

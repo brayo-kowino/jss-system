@@ -174,7 +174,7 @@ function decodeJwtJson(b64url: string): any {
 // expired, wrong-project, or fails signature verification - the subscription
 // endpoints need the caller's uid to look up their role/schoolId from their
 // own users/{uid} doc, not just proof that *someone* is signed in.
-export async function verifyFirebaseIdToken(idToken: string): Promise<string | null> {
+export async function verifyFirebaseIdToken(idToken: string, { workspace = false } = {}): Promise<string | null> {
   if (!idToken) return null;
   const parts = idToken.split(".");
   if (parts.length !== 3) return null;
@@ -193,14 +193,18 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<string | n
   const CLOCK_SKEW_SECS = 300; // tolerate a few minutes of drift, same as Admin SDK
   if (payload.iss !== `https://securetoken.google.com/${PROJECT_ID}`) return null;
   if (payload.aud !== PROJECT_ID) return null;
-  if (typeof payload.exp !== "number" || payload.exp <= now - CLOCK_SKEW_SECS) return null;
+  if (typeof payload.exp !== "number" || payload.exp <= now - (workspace ? 0 : CLOCK_SKEW_SECS)) return null;
   if (typeof payload.iat !== "number" || payload.iat > now + CLOCK_SKEW_SECS) return null;
   if (typeof payload.auth_time !== "number" || payload.auth_time > now + CLOCK_SKEW_SECS) return null;
   if (typeof payload.sub !== "string" || !payload.sub) return null;
 
+  const key = await getGoogleSigningKey(header.kid).catch(error => {
+    // Let the workspace endpoint return 503 when the key service is unavailable.
+    if (workspace) throw error;
+    return null;
+  });
+  if (!key) return null;
   try {
-    const key = await getGoogleSigningKey(header.kid);
-    if (!key) return null;
     const valid = await crypto.subtle.verify(
       { name: "RSASSA-PKCS1-v1_5" },
       key,
@@ -212,7 +216,16 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<string | n
     return null;
   }
 
-  const profile = await getFsDoc(await getAccessToken(), "users/" + encodeURIComponent(payload.sub));
+  const accessToken = await getAccessToken();
+  const profileRequest = getFsDoc(accessToken, "users/" + encodeURIComponent(payload.sub));
+  const [profile, account] = await Promise.all([
+    profileRequest,
+    workspace ? getFirebaseAccount(accessToken, payload.sub) : null,
+  ]);
+  if (workspace && (
+    profile?.mustChangePassword || !account || account.disabled ||
+    !(Number(account.validSince || 0) <= payload.auth_time) || payload.exp <= Date.now() / 1000
+  )) return null;
   return verifiedSession(profile, payload) ? payload.sub : null;
 }
 
@@ -221,7 +234,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<string | n
 // customAttributes blob, so callers must read-modify-write, not just set
 // the one key they care about, or they'll silently wipe the other claim.
 // --------------------------------------------------------------------------
-export async function getCustomClaims(accessToken: string, uid: string): Promise<Record<string, any>> {
+async function getFirebaseAccount(accessToken: string, uid: string) {
   const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
@@ -229,7 +242,11 @@ export async function getCustomClaims(accessToken: string, uid: string): Promise
   });
   if (!res.ok) throw new Error(`accounts:lookup failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  const user = data.users && data.users[0];
+  return data.users?.[0] ?? null;
+}
+
+export async function getCustomClaims(accessToken: string, uid: string): Promise<Record<string, any>> {
+  const user = await getFirebaseAccount(accessToken, uid);
   if (!user) throw new Error(`accounts:lookup: no such user ${uid}`);
   return user.customAttributes ? JSON.parse(user.customAttributes) : {};
 }
