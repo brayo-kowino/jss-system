@@ -96,7 +96,7 @@ const STYLE = `
     margin: 0 0 20px;
   }
   a {
-    color: #dc8100;
+    color: #164191;
     text-decoration: none;
   }
   a:hover {
@@ -298,7 +298,7 @@ export default async (request: Request, context: Context) => {
     if (!isBypassed && (isApp || isApi)) {
       const styleHash = await sha256Base64(STYLE);
 
-const html = `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
       <html lang="en">
       <head>
       <meta charset="UTF-8" />
