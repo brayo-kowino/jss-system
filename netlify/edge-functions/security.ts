@@ -95,6 +95,10 @@ const STYLE = `
     line-height: 1.5;
     margin: 0 0 20px;
   }
+  #footer {
+    color: #b8bb29;
+    font-size: 14px;
+  }
   a {
     color: #164191;
     text-decoration: none;
@@ -310,7 +314,7 @@ export default async (request: Request, context: Context) => {
         <article>
           <h1>We&rsquo;ll be back soon!</h1>
           <p>Sorry for the inconvenience but we&rsquo;re performing some maintenance at the moment. If you need to you can always <a href="mailto:iskify360.tech@gmail.com">contact us</a>, otherwise we&rsquo;ll be back online shortly!</p>
-          <p>&mdash; Eeskia</p>
+          <p id="footer">&mdash; Eeskia</p>
         </article>
       </body>
       </html>`;
