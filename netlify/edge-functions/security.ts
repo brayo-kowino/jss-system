@@ -329,10 +329,9 @@ export default async (request: Request, context: Context) => {
 <body>
   <div class="card">
     <div class="icon">&#128736;&#65039;</div>
-    <h1>We'll be right back</h1>
-    <p>Eeskia is offline for scheduled maintenance.</p>
-    <p>Your data is safe and nothing has been lost or changed.</p>
-    <div class="fine">Please check back shortly. If this persists, contact us at iskify360.tech@gmail.com.</div>
+    <h1>We'll be back soon!</h1>
+    <p>Sorry for the inconvenience but we are performing some scheduled maintenance at the moment. Please check back shortly. If this persists, contact us at <a style="color: #007bff; text-decoration: none;" href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a>, otherwise we'll be back up and running shortly.</p>
+    <div class="fine">- Eeskia</div>
   </div>
 </body>
 </html>`;
