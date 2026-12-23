@@ -71,59 +71,39 @@ function workspaceResponse(status: number, cookie?: string) {
 }
 
 const STYLE = `
-    :root { color-scheme: light; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 32px;
-      font-family: Georgia, 'Times New Roman', serif;
-      background: #FAF6F0;
-      color: #21262B;
-    }
-    .card {
-      max-width: 460px;
-      width: 100%;
-      background: #FFFFFF;
-      border: 1px solid #DCE3E8;
-      border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(11, 37, 69, 0.16);
-      padding: 44px 36px;
-      text-align: center;
-    }
-    .icon {
-      width: 64px;
-      height: 64px;
-      margin: 0 auto 18px;
-      border-radius: 50%;
-      background: #E4EDF7;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 30px;
-    }
-    h1 {
-      color: #0B2545;
-      margin: 0 0 10px;
-      font-size: 22px;
-    }
-    p {
-      color: #5C6A73;
-      margin: 0 0 6px;
-      line-height: 1.6;
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 15px;
-    }
-    .fine {
-      margin-top: 18px;
-      font-size: 12px;
-      color: #8A97A0;
-      font-family: Arial, Helvetica, sans-serif;
-    }
-  `;
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 150px 24px;
+    background: #ffffff;
+    color: #333333;
+    font: 20px Helvetica, Arial, sans-serif;
+  }
+  article {
+    display: block;
+    text-align: left;
+    max-width: 650px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 50px;
+    margin: 0 0 24px;
+    color: #333333;
+  }
+  p {
+    line-height: 1.5;
+    margin: 0 0 20px;
+  }
+  a {
+    color: #dc8100;
+    text-decoration: none;
+  }
+  a:hover {
+    color: #333333;
+    text-decoration: none;
+  }
+`;
 
 async function sha256Base64(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
@@ -318,23 +298,22 @@ export default async (request: Request, context: Context) => {
     if (!isBypassed && (isApp || isApi)) {
       const styleHash = await sha256Base64(STYLE);
 
-      const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Eeskia - Scheduled Maintenance</title>
-<style>${STYLE}</style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon">&#128736;&#65039;</div>
-    <h1>We'll be back soon!</h1>
-    <p>Sorry for the inconvenience but we are performing some scheduled maintenance at the moment. Please check back shortly. If this persists, contact us at <a style="color: #007bff; text-decoration: none;" href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a>, otherwise we'll be back up and running shortly.</p>
-    <div class="fine">- Eeskia</div>
-  </div>
-</body>
-</html>`;
+const html = `<!DOCTYPE html>
+      <html lang="en">
+      <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>Eeskia - Site Maintenance</title>
+      <style>${STYLE}</style>
+      </head>
+      <body>
+        <article>
+          <h1>We&rsquo;ll be back soon!</h1>
+          <p>Sorry for the inconvenience but we&rsquo;re performing some maintenance at the moment. If you need to you can always <a href="mailto:iskify360.tech@gmail.com">contact us</a>, otherwise we&rsquo;ll be back online shortly!</p>
+          <p>&mdash; Eeskia</p>
+        </article>
+      </body>
+      </html>`;
 
       return new Response(html, {
         status: 503,
