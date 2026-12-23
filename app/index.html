@@ -56,6 +56,51 @@
 <link rel="stylesheet" href="../css/fonts.css" />
 <link rel="icon" type="image/png" href="/assets/logo.png" />
 <link rel="apple-touch-icon" href="/assets/learning-journey.png" />
+<style>
+  .boot-recovery[hidden] { display: none; }
+  .boot-recovery {
+    box-sizing: border-box;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    color: #10273e;
+    background: #f6f4ed;
+    font: 1rem/1.55 Manrope, system-ui, sans-serif;
+  }
+  .boot-recovery__panel {
+    box-sizing: border-box;
+    width: min(100%, 410px);
+    padding: clamp(24px, 6vw, 40px);
+    border: 1px solid #d8e0e7;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 16px 44px #10273e0d;
+  }
+  .boot-recovery__logo { display: block; width: 44px; height: 44px; margin-bottom: 24px; }
+  .boot-recovery h2 { margin: 0; color: inherit; font: 750 1.65rem/1.2 Manrope, system-ui, sans-serif; }
+  .boot-recovery p { min-height: 3.1em; margin: 10px 0 18px; color: #4a5c6f; }
+  .boot-recovery__progress { display: flex; gap: 6px; margin-bottom: 24px; }
+  .boot-recovery__progress span { width: 24px; height: 4px; border-radius: 4px; background: #dce5ed; }
+  .boot-recovery__progress span.active { background: #236ca9; }
+  .boot-recovery button {
+    min-height: 44px;
+    padding: 8px 18px;
+    border: 0;
+    border-radius: 8px;
+    background: #14538a;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .boot-recovery button:focus-visible { outline: 3px solid #438ccd; outline-offset: 3px; }
+  [data-theme="dark"] .boot-recovery { color: #eff5fb; background: #0b0f19; }
+  [data-theme="dark"] .boot-recovery__panel { background: #152233; border-color: #35475b; }
+  [data-theme="dark"] .boot-recovery p { color: #bdcbda; }
+  [data-theme="dark"] .boot-recovery__progress span { background: #35475b; }
+  [data-theme="dark"] .boot-recovery__progress span.active { background: #67b4ef; }
+</style>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -71,6 +116,17 @@
 </head>
 <body>
 <div id="app"></div>
+<section class="boot-recovery" id="boot-recovery" hidden aria-labelledby="boot-recovery-title">
+  <div class="boot-recovery__panel">
+    <img class="boot-recovery__logo" src="/assets/logo.png" width="44" height="44" alt="Eeskia" />
+    <div role="status" aria-atomic="true">
+      <h2 id="boot-recovery-title"></h2>
+      <p id="boot-recovery-message"></p>
+    </div>
+    <div class="boot-recovery__progress" aria-hidden="true"><span></span><span></span><span></span></div>
+    <button type="button">Try again</button>
+  </div>
+</section>
 
 <div class="splash-screen" id="splash-screen">
   <div class="splash-content">
@@ -122,107 +178,99 @@
 
 <script>
 (function () {
-  var retryKey = "eeskia_boot_retry";
+  var retryKey = "_boot_retry";
+  var delays = [1000, 3000, 7000];
+  var url = new URL(location.href);
+  var rawAttempt = Number(url.searchParams.get(retryKey));
+  var attempts = Number.isInteger(rawAttempt) ? Math.max(0, Math.min(delays.length, rawAttempt)) : 0;
   var settled = false;
   var reloading = false;
-  var timer = null;
-  function settle() {
-    settled = true;
-    if (timer) clearTimeout(timer);
-    window.removeEventListener("online", recoverAfterTimeout);
+  var timer;
+  var screen = document.getElementById("boot-recovery");
+  var app = document.getElementById("app");
+  var title = document.getElementById("boot-recovery-title");
+  var message = document.getElementById("boot-recovery-message");
+  var progress = screen.querySelectorAll(".boot-recovery__progress span");
+
+  function render(heading, detail, steps) {
+    window.__jssHideSplash?.();
+    app.hidden = true;
+    screen.hidden = false;
+    title.textContent = heading;
+    message.textContent = detail;
+    progress.forEach(function (segment, index) {
+      segment.classList.toggle("active", index < steps);
+    });
   }
-  function bootReady() {
-    settle();
-    if (!reloading) {
-      try { sessionStorage.removeItem(retryKey); } catch (e) {}
+
+  function navigate(attempt) {
+    if (reloading || settled) return;
+    clearTimeout(timer);
+    reloading = true;
+    url.searchParams.set(retryKey, String(attempt));
+    url.searchParams.set("_v", Date.now().toString(36));
+    location.replace(url.toString());
+  }
+
+  function recover() {
+    if (settled || reloading) return;
+    clearTimeout(timer);
+    if (attempts >= delays.length) {
+      render("Eeskia couldn’t load", "Check your connection, then try opening Eeskia again.", attempts);
+      return;
     }
-  }
-  function recoverAfterTimeout() {
-    if (settled) return;
-    try {
-      // Keep the retry limit across reloads, including when the new page stalls too.
-      if (!sessionStorage.getItem(retryKey)) {
-        if (navigator.onLine === false) {
-          showBootFallback("Eeskia will try again when your connection returns.", "Waiting for a connection");
-          window.addEventListener("online", recoverAfterTimeout, { once: true });
-          return;
-        }
-        sessionStorage.setItem(retryKey, "1");
-        reloading = true;
-        var status = document.getElementById("splash-status");
-        if (status) status.textContent = "Slow connection. Retrying…";
-        location.reload();
-        settle();
-        return;
-      }
-    } catch (e) {
-      // If the retry cannot be recorded or started, leave recovery to the user.
+    if (navigator.onLine === false) {
+      render("Waiting for a connection", "Eeskia will try again when you’re back online.", attempts);
+      window.addEventListener("online", recover, { once: true });
+      return;
     }
-    showBootFallback("The workspace still hasn’t opened after the startup check.");
+    var delay = delays[attempts];
+    var seconds = delay / 1000;
+    render("Reconnecting to Eeskia", "Trying again in " + seconds + (seconds === 1 ? " second." : " seconds."), attempts + 1);
+    timer = setTimeout(function () {
+      if (navigator.onLine === false) recover();
+      else navigate(attempts + 1);
+    }, delay);
   }
-  function armTimer(customMs) {
-    if (settled) return;
-    if (timer) clearTimeout(timer);
-    var timeoutMs = typeof customMs === "number" ? customMs : 90000;
-    timer = setTimeout(recoverAfterTimeout, timeoutMs);
+
+  function bootFailed() {
+    if (settled) return false;
+    if (screen.hidden) recover();
+    return true;
+  }
+
+  function armTimer() {
+    if (settled || reloading || !screen.hidden) return;
+    clearTimeout(timer);
+    timer = setTimeout(recover, 90000);
   }
 
   window.__jssBootPing = armTimer;
-  window.__jssBootOk = bootReady;
-  window.__jssIconFailure = function () {
-    showBootFallback("Check your connection before reloading the app.", "Icons couldn’t load");
-    settle();
+  window.__jssBootFailed = bootFailed;
+  window.__jssBootOk = function () {
+    if (reloading || settled) return;
+    settled = true;
+    clearTimeout(timer);
+    window.removeEventListener("online", recover);
+    screen.hidden = true;
+    app.hidden = false;
+    if (url.searchParams.has(retryKey)) {
+      var current = new URL(location.href);
+      current.searchParams.delete(retryKey);
+      current.searchParams.delete("_v");
+      history.replaceState(history.state, "", current);
+    }
   };
-  armTimer(90000);
 
-  window.addEventListener("error", function (e) {
-    var t = e.target;
-    if (settled || !t || t === window) return;
-    if (t.tagName === "SCRIPT" || (t.tagName === "LINK" && t.rel === "stylesheet")) {
-      var src = t.src || t.href || "";
-      if (src.indexOf("recaptcha") !== -1 || src.indexOf("google.com") !== -1 || src.indexOf("googleapis.com") !== -1) {
-        return;
-      }
-      clearTimeout(timer);
-      window.removeEventListener("online", recoverAfterTimeout);
-      showBootFallback(
-        "A required app file didn’t load. Reload to request a fresh copy.",
-        "Eeskia couldn't start",
-        reloadLatestBuild
-      );
-    }
+  screen.querySelector("button").addEventListener("click", function () { navigate(0); });
+  window.addEventListener("error", function (event) {
+    var target = event.target;
+    if (!target || (target.tagName !== "SCRIPT" && !(target.tagName === "LINK" && target.rel === "stylesheet"))) return;
+    var src = target.src || target.href || "";
+    if (/recaptcha|google\.com|googleapis\.com/.test(src)) return;
+    bootFailed();
   }, true);
-
-  function reloadLatestBuild() {
-    try {
-      var url = new URL(location.href);
-      url.searchParams.set("_v", Date.now().toString(36));
-      location.replace(url.toString());
-    } catch (e) {
-      location.reload();
-    }
-  }
-  function showBootFallback(reason, title, retry) {
-    if (settled) return;
-    window.__jssHideSplash && window.__jssHideSplash();
-    var app = document.getElementById("app");
-    if (!app) return;
-    app.innerHTML =
-      '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px;font-family:Arial,Helvetica,sans-serif;background:#FAF6F0;">' +
-        '<div style="max-width:420px;width:100%;background:#FFFFFF;border:1px solid #DCE3E8;border-radius:8px;box-shadow:0 12px 32px rgba(11,37,69,0.16);padding:40px 32px;text-align:center;">' +
-          '<div style="width:64px;height:64px;margin:0 auto 16px;border-radius:50%;background:#E4EDF7;display:flex;align-items:center;justify-content:center;font-size:30px;">&#9888;&#65039;</div>' +
-          '<h2 style="color:#0B2545;margin:0 0 8px;font-family:Georgia,serif;">' + (title || "Eeskia couldn't start") + '</h2>' +
-          '<p style="color:#5C6A73;margin:0 0 12px;line-height:1.5;">' +
-            reason +
-          '</p>' +
-          '<button type="button" style="background:#14538A;color:#fff;border:none;border-radius:6px;padding:10px 20px;font-size:14px;cursor:pointer;">Reload page</button>' +
-        '</div>' +
-      '</div>';
-    app.querySelector("button").addEventListener("click", function () {
-      if (retry) retry();
-      else location.reload();
-    });
-  }
+  armTimer();
 })();
 </script>
 

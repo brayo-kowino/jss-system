@@ -29,6 +29,16 @@ it("keeps the sign-in gate mounted when reCAPTCHA times out and still reports re
     expect(document.querySelector(".error-screen")).toBeNull();
     expect(getStoredErrors().at(-1)).toMatchObject({ kind: "timeout", severity: "warning" });
 
+    document.getElementById("app").innerHTML = '<div class="admin-console"></div>';
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    document.head.append(stylesheet);
+    stylesheet.dispatchEvent(new Event("error"));
+    stylesheet.remove();
+    expect(document.querySelector(".admin-console")).toBeTruthy();
+    expect(getStoredErrors().at(-1)).toMatchObject({ context: { where: "resource-load" }, severity: "warning" });
+
+    document.getElementById("app").replaceChildren();
     window.dispatchEvent(rejection("Router startup failed"));
     expect(document.querySelector(".error-card--fatal")).toBeTruthy();
     expect(getStoredErrors().at(-1)).toMatchObject({ severity: "critical" });

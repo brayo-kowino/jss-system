@@ -84,6 +84,10 @@ function authMessage(code) {
 }
 
 function screenCopy(info, { where, pageTitle, inline = false } = {}) {
+  if (["router.workspaceAssetSession", "admin.workspaceAssetSession"].includes(where)
+      && ["offline", "network", "timeout"].includes(info.kind)) {
+    return { ...info, title: "Couldn’t verify your workspace", message: "Check your connection and try again." };
+  }
   if (info.kind === "offline") return {
     ...info,
     title: inline ? `${pageTitle || "This page"} needs a connection` : "Waiting for a connection",
@@ -346,9 +350,8 @@ function errorCard(info, { actions, code, inline = false }) {
  * can't be trusted (failed boot, router/shell crash). Replaces #app.
  */
 export function showFatalError(err, context = {}) {
-  // A fatal error means boot is never going to complete normally, so
-  // __jssBootOk will never fire to hide the splash on its own - do it
-  // here, or this card renders invisibly underneath the splash overlay.
+  // Settle the startup watchdog so it can't replace this recovery screen.
+  window.__jssBootOk?.();
   window.__jssHideSplash?.();
 
   const info = screenCopy(classifyError(err), context);
@@ -389,7 +392,7 @@ export function renderInlineError(container, err, options = {}) {
       catch (retryErr) { if (container.isConnected) renderInlineError(container, retryErr, options); }
     } }, [icon("refresh"), "Try again"]));
   }
-  if (location.hash.split("?")[0] !== `#${homePath}`) {
+  if (homePath && location.hash.split("?")[0] !== `#${homePath}`) {
     actions.push(el("a", { class: `btn ${actions.length ? "btn--ghost" : "btn--primary"} btn--sm`, href: `#${homePath}` }, [icon("home"), homeLabel]));
   }
   if (!needsConnection) actions.push(reportButton(code, "btn--sm"));
@@ -429,6 +432,7 @@ export function errorToast(err, context = {}) {
 // Global listeners - install once, as early as possible (see app.js).
 // ---------------------------------------------------------------------------
 let installed = false;
+const hasMountedScreen = () => Boolean(document.querySelector("#app :is(.shell, .admin-console, .auth-screen, .admin-login)"));
 
 export function initErrorHandling() {
   if (installed) return;
@@ -457,12 +461,14 @@ export function initErrorHandling() {
       if (target.tagName === "IMG") return; // a missing photo isn't app-breaking; let it show a broken-image icon quietly
       const src = target.src || target.href || "";
       const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-      // Third-party scripts (reCAPTCHA, CDNs) or non-essential assets failing offline must not crash the app
-      if (src.includes("recaptcha") || src.includes("google.com") || isOffline) {
-        reportError(new Error(`Failed to load ${target.tagName.toLowerCase()}: ${src || "unknown resource"}`), { where: "resource-load", severity: "suppressed-resource-load" });
+      const error = new Error(`Failed to load ${target.tagName.toLowerCase()}: ${src || "unknown resource"}`);
+      // A lazy stylesheet failure also rejects the route import. Its
+      // route-level handler owns recovery once a screen is mounted.
+      if (hasMountedScreen() || src.includes("recaptcha") || src.includes("google.com") || isOffline) {
+        reportError(error, { where: "resource-load", severity: "warning" });
         return;
       }
-      showFatalError(new Error(`Failed to load ${target.tagName.toLowerCase()}: ${src || "unknown resource"}`), { where: "resource-load" });
+      showFatalError(error, { where: "resource-load" });
       return;
     }
     if (event.error || event.message) {
@@ -515,8 +521,6 @@ function handleUncaught(err, context) {
   // If the app shell has mounted successfully, prefer a toast so a stray
   // error in a background task doesn't nuke the whole screen. Only take
   // over the full page if the shell itself never rendered.
-  const appEl = document.getElementById("app");
-  const shellMounted = !!appEl?.querySelector(".shell, .auth-screen");
-  if (shellMounted) errorToast(err, context);
+  if (hasMountedScreen()) errorToast(err, context);
   else showFatalError(err, context);
 }

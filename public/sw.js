@@ -53,12 +53,12 @@ const CACHEABLE_CROSS_ORIGIN_HOSTS = new Set([
 async function cacheAssets(cache, files, { bestEffort = false, credentials = "omit" } = {}) {
   const urls = [...new Set(files)];
   // Bound concurrent downloads on mobile connections.
-  await Promise.all(Array.from({ length: 6 }, async () => {
+  await Promise.all(Array.from({ length: bestEffort ? 2 : 6 }, async () => {
     while (urls.length) {
       const url = urls.pop();
       try {
         if (await cache.match(url, { ignoreVary: true, ignoreSearch: true })) continue;
-        const response = await fetch(url, { cache: "no-cache", credentials });
+        const response = await fetch(url, { cache: "no-cache", credentials, priority: bestEffort ? "low" : "auto" });
         const mime = response.headers.get("content-type") || "";
         if (!response.ok || mime.includes("text/html") || (/\.js$/.test(url) && !mime.includes("javascript"))) {
           throw new Error("Missing offline asset " + url);
@@ -194,7 +194,8 @@ async function cacheFirst(request, cacheName) {
   }
 }
 
-async function workspaceAsset(request) {
+async function workspaceAsset(event) {
+  const { request } = event;
   // A server denial must take precedence over a cached offline copy.
   let response;
   try {
@@ -203,8 +204,13 @@ async function workspaceAsset(request) {
     const cache = await caches.open(STATIC_CACHE);
     return (await cache.match(request)) || Response.error();
   }
+  if ([502, 503, 504].includes(response.status)) {
+    // Retry transient edge failures before the browser records a failed module import.
+    response = await fetch(request, { cache: "no-store" }).catch(() => response);
+  }
   if (response.status === 200) {
-    await caches.open(STATIC_CACHE).then(cache => cache.put(request, response.clone())).catch(() => {});
+    const copy = response.clone();
+    event.waitUntil(caches.open(STATIC_CACHE).then(cache => cache.put(request, copy)).catch(() => {}));
   }
   return response;
 }
@@ -307,7 +313,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/app/")) return;
   if (/^\/assets\/(?:build\/|.*\.(?:js|mjs|css|map)$)/i.test(url.pathname) && !PUBLIC_BUILD_ASSETS.includes(url.pathname)) {
-    event.respondWith(workspaceAsset(request));
+    event.respondWith(workspaceAsset(event));
     return;
   }
   // Content-hashed build output and local fonts - immutable, served cache-first forever.

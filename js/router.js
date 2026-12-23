@@ -15,10 +15,11 @@
 import { disconnected, offlineState } from "./services/offline-store.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
 import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
+import { connectivityFailure } from "./services/query-cache.js";
 import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
-import { renderInlineError, showFatalError } from "./error-handler.js";
+import { renderInlineError, reportError, showFatalError } from "./error-handler.js";
 import { ADMIN_HOME, PLATFORM_PATHS } from "./services/portal-location.js";
 import {
   parseDeepLink,
@@ -221,7 +222,11 @@ function renderNotFound(app, { authed, badRoute, profile }) {
 }
 
 let workspaceShell;
-const stopShellListeners = () => workspaceShell?.stopShellListeners();
+let shellProfile;
+const stopShellListeners = () => {
+  shellProfile = null;
+  workspaceShell?.stopShellListeners();
+};
 
 // Bumped on every renderRoute() call. Each call captures its own token and
 // checks it against this counter before it touches the DOM after an
@@ -386,7 +391,39 @@ export async function renderRoute() {
       return;
     }
 
-    await ensureWorkspaceAssetSession();
+    try {
+      await ensureWorkspaceAssetSession();
+    } catch (error) {
+      if (isStale()) return;
+      const where = "router.workspaceAssetSession";
+      if (error?.code === "auth/requires-recent-login") {
+        stopShellListeners();
+        reportError(error, { where });
+        renderRegistrationErrorGate({ uid: profile.uid, needsSignIn: true });
+      } else if (connectivityFailure(error)) {
+        const sameWorkspace = shellProfile?.uid === profile.uid && shellProfile.schoolId === profile.schoolId
+          && shellProfile.role === profile.role && shellProfile.securityGeneration === profile.securityGeneration;
+        const main = sameWorkspace && app.querySelector(".shell main");
+        if (main) {
+          const loading = app.querySelector(".workspace-loading");
+          if (loading) {
+            main.closest(".shell").inert = false;
+            loading.remove();
+          }
+        } else {
+          stopShellListeners();
+        }
+        renderInlineError(main || app, error, {
+          context: { where }, homePath: main ? "/dashboard" : null, onRetry: renderRoute,
+        });
+      } else {
+        stopShellListeners();
+        showFatalError(error, { where });
+        return;
+      }
+      window.__jssBootOk?.();
+      return;
+    }
     if (isStale()) return;
 
     // Hard lock, layer two (layer one is firestore.rules' isSubscriptionActive()
@@ -445,8 +482,9 @@ export async function renderRoute() {
       workspaceShell ??= await import("./components/shell.js");
       if (isStale()) return;
       main = workspaceShell.renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
+      shellProfile = profile;
     } catch (err) {
-      showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
+      if (!isStale()) showFatalError(err, { where: "router.renderShell", pageTitle: route.title });
       return;
     }
     if (isStale()) return;

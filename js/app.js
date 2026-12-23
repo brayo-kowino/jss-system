@@ -72,7 +72,7 @@ async function bootApp() {
     ]);
 
     if (!iconsReady) {
-      window.__jssIconFailure();
+      window.__jssBootFailed?.();
       return;
     }
     startRouter();
@@ -146,7 +146,7 @@ async function bootApp() {
           }).catch(() => {});
         }
       } catch (err) {
-        showFatalError(err, { where: "app.onAuthChange" });
+        if (!window.__jssBootFailed?.()) showFatalError(err, { where: "app.onAuthChange" });
       }
     });
 
@@ -155,7 +155,7 @@ async function bootApp() {
     // offline on first visit, syntax error in a module...). This is the one
     // place a hard failure is expected to be possible, so it gets its own
     // catch rather than relying on the global listeners.
-    showFatalError(err, { where: "app.boot" });
+    if (!window.__jssBootFailed?.()) showFatalError(err, { where: "app.boot" });
   }
 }
 

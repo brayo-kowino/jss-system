@@ -198,9 +198,13 @@ export async function verifyFirebaseIdToken(idToken: string, { workspace = false
   if (typeof payload.auth_time !== "number" || payload.auth_time > now + CLOCK_SKEW_SECS) return null;
   if (typeof payload.sub !== "string" || !payload.sub) return null;
 
+  const key = await getGoogleSigningKey(header.kid).catch(error => {
+    // Let the workspace endpoint return 503 when the key service is unavailable.
+    if (workspace) throw error;
+    return null;
+  });
+  if (!key) return null;
   try {
-    const key = await getGoogleSigningKey(header.kid);
-    if (!key) return null;
     const valid = await crypto.subtle.verify(
       { name: "RSASSA-PKCS1-v1_5" },
       key,

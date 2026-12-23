@@ -5,80 +5,83 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const html = readFileSync("app/index.html", "utf8");
 const watchdogScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .find(([, script]) => script.includes("window.__jssBootPing = armTimer"))[1];
-const TIMEOUT_MS = 90_000;
+const recoveryMarkup = html.match(/<section class="boot-recovery"[\s\S]*?<\/section>/)[0];
 
-function startWatchdog({ online = true, storage = sessionStorage } = {}) {
-  document.body.innerHTML = '<main id="app"></main><p id="splash-status"></p>';
+function startWatchdog({ online = true, href = "https://example.test/app/?school=test#/login" } = {}) {
+  document.body.innerHTML = '<main id="app"></main>' + recoveryMarkup;
   const browser = new EventTarget();
-  browser.caches = { keys: vi.fn().mockResolvedValue([]) };
-  const location = { reload: vi.fn() };
+  const location = { href, replace: vi.fn() };
+  const history = { state: null, replaceState: vi.fn() };
   const navigator = { onLine: online };
   runInNewContext(watchdogScript, {
-    window: browser, document, location, navigator, sessionStorage: storage, setTimeout, clearTimeout,
+    window: browser, document, location, history, navigator, URL, setTimeout, clearTimeout,
   });
-  return { browser, location, navigator };
+  return { browser, location, history, navigator, screen: document.getElementById("boot-recovery") };
 }
 
-beforeEach(() => {
-  sessionStorage.clear();
-  vi.useFakeTimers();
-});
-
+beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.useRealTimers();
   document.body.replaceChildren();
 });
 
 describe("Startup watchdog", () => {
-  it("reloads once per failed startup and shows a working manual retry after a second timeout", () => {
-    const first = startWatchdog();
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(first.location.reload).toHaveBeenCalledOnce();
-    expect(first.browser.caches.keys).not.toHaveBeenCalled();
-    // A late completion from the abandoned page must not reset the retry limit.
-    first.browser.__jssBootOk();
+  it("retries after increasing delays and preserves the school and route between loads", () => {
+    let href;
+    for (const [index, delay] of [1000, 3000, 7000].entries()) {
+      const page = startWatchdog({ href });
+      page.browser.__jssBootFailed();
+      expect(page.screen.textContent).toContain("Reconnecting to Eeskia");
+      vi.advanceTimersByTime(delay - 1);
+      expect(page.location.replace).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(page.location.replace).toHaveBeenCalledOnce();
+      [href] = page.location.replace.mock.calls[0];
+      const next = new URL(href);
+      expect(next.searchParams.get("_boot_retry")).toBe(String(index + 1));
+      expect(next.searchParams.get("school")).toBe("test");
+      expect(next.hash).toBe("#/login");
+    }
 
-    const second = startWatchdog();
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(second.location.reload).not.toHaveBeenCalled();
-    expect(document.querySelector("#app h2").textContent).toBe("Eeskia couldn't start");
-    expect(document.querySelector("#app").textContent).not.toContain("Your data is safe");
-    document.querySelector("#app button").click();
-    expect(second.location.reload).toHaveBeenCalledOnce();
+    const exhausted = startWatchdog({ href });
+    exhausted.browser.__jssBootFailed();
+    vi.advanceTimersByTime(90_000);
+    expect(exhausted.screen.querySelector("h2").textContent).toBe("Eeskia couldn’t load");
+    expect(exhausted.location.replace).not.toHaveBeenCalled();
+    exhausted.screen.querySelector("button").click();
+    expect(new URL(exhausted.location.replace.mock.calls[0][0]).searchParams.get("_boot_retry")).toBe("0");
   });
 
-  it("allows another automatic retry after a later page starts successfully", () => {
-    const first = startWatchdog();
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(first.location.reload).toHaveBeenCalledOnce();
-
-    const recovered = startWatchdog();
-    recovered.browser.__jssBootOk();
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(recovered.location.reload).not.toHaveBeenCalled();
-
-    const next = startWatchdog();
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(next.location.reload).toHaveBeenCalledOnce();
+  it("starts recovery when the boot watchdog expires", () => {
+    const page = startWatchdog();
+    vi.advanceTimersByTime(90_000);
+    expect(page.screen.hidden).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect(page.location.replace).toHaveBeenCalledOnce();
   });
 
-  it("waits for connectivity before spending the automatic retry", () => {
-    const { browser, location, navigator } = startWatchdog({ online: false });
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(location.reload).not.toHaveBeenCalled();
-    expect(document.querySelector("#app h2").textContent).toBe("Waiting for a connection");
+  it("waits for connectivity before spending a retry", () => {
+    const { browser, location, navigator, screen } = startWatchdog({ online: false });
+    browser.__jssBootFailed();
+    vi.advanceTimersByTime(90_000);
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(screen.querySelector("h2").textContent).toBe("Waiting for a connection");
 
     navigator.onLine = true;
     browser.dispatchEvent(new Event("online"));
-    browser.dispatchEvent(new Event("online"));
-    expect(location.reload).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1000);
+    expect(location.replace).toHaveBeenCalledOnce();
   });
 
-  it("uses manual recovery when retry storage is blocked", () => {
-    const storage = { setItem: vi.fn(() => { throw new Error("Storage blocked"); }), getItem: () => null };
-    const { location } = startWatchdog({ storage });
-    vi.advanceTimersByTime(TIMEOUT_MS);
-    expect(location.reload).not.toHaveBeenCalled();
-    expect(document.querySelector("#app button").textContent).toBe("Reload page");
+  it("cancels recovery and cleans the URL when boot finishes", () => {
+    const page = startWatchdog({ href: "https://example.test/app/?school=test&_boot_retry=1&_v=new#/login" });
+    page.browser.__jssBootFailed();
+    page.browser.__jssBootOk();
+    vi.advanceTimersByTime(90_000);
+    expect(page.location.replace).not.toHaveBeenCalled();
+    expect(page.screen.hidden).toBe(true);
+    expect(document.getElementById("app").hidden).toBe(false);
+    expect(String(page.history.replaceState.mock.calls[0][2])).toBe("https://example.test/app/?school=test#/login");
+    expect(page.browser.__jssBootFailed()).toBe(false);
   });
 });

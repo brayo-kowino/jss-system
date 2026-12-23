@@ -1,10 +1,10 @@
 import { getAuthGateStatus, getCurrentProfile } from "../services/auth.service.js";
 import { SCHOOL_HOME } from "../services/portal-location.js";
 import { parseDeepLink } from "../services/deep-link.service.js";
-import { bounded } from "../services/query-cache.js";
+import { bounded, connectivityFailure } from "../services/query-cache.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "../components/auth-gate.js";
 import { el, skeletonPage } from "../utils.js";
-import { renderInlineError, showFatalError } from "../error-handler.js";
+import { renderInlineError, reportError, showFatalError } from "../error-handler.js";
 import { mountAdminLogin } from "./login.js";
 import { ensureWorkspaceAssetSession } from "../services/workspace-asset-session.js";
 import { ADMIN_DEFAULT_PATH, adminRoutes } from "./routes.js";
@@ -73,7 +73,27 @@ export async function renderAdminRoute() {
       return;
     }
 
-    await ensureWorkspaceAssetSession();
+    try {
+      await ensureWorkspaceAssetSession();
+    } catch (error) {
+      if (!current()) return;
+      const where = "admin.workspaceAssetSession";
+      if (error?.code === "auth/requires-recent-login") {
+        closeAdminShell();
+        reportError(error, { where });
+        renderRegistrationErrorGate({ uid: profile.uid, needsSignIn: true });
+      } else if (connectivityFailure(error)) {
+        const mount = app.querySelector("#admin-view");
+        renderInlineError(mount || app, error, {
+          context: { where }, onRetry: renderAdminRoute,
+          homePath: mount ? ADMIN_DEFAULT_PATH : null, homeLabel: "Go to overview",
+        });
+      } else {
+        closeAdminShell();
+        showFatalError(error, { where });
+      }
+      return;
+    }
     if (!current()) return;
     adminShell ??= await import("./shell.js");
     if (!current()) return;

@@ -31,7 +31,7 @@
 // HOW TO GET IN WHILE IT'S ON (e.g. to QA the live site before reopening)
 //   1. Set MAINTENANCE_BYPASS_TOKEN to some long random secret (env var,
 //      same place as above). Treat it like a password.
-//   2. Visit https://yoursite.netlify.app/?bypass=<that token>
+//   2. Visit https:/site.netlify.app/?bypass=<that token>
 //   3. That sets a short-lived cookie and redirects you into the real
 //      site; reloading keeps working until the cookie expires (12h) or
 //      you clear cookies.
