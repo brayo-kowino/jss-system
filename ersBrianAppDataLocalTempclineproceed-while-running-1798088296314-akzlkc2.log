@@ -1,0 +1,544 @@
+[33mcommit 67d40bb27736ec7389cd2990575cd030cd158476[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mbeta[m[33m, [m[1;31morigin/beta[m[33m)[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 10:38:31 2026 +0300
+
+    redone color coding
+
+[33mcommit 4a0ad2cbce99b0fd6eb1784cc4cd59aa216db887[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 10:26:29 2026 +0300
+
+    ui updates
+
+[33mcommit 3b4b0f100f4e853627079322c1c644b26c5335c5[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 10:17:56 2026 +0300
+
+    updates
+
+[33mcommit 4b82629add518128c465bbe8fdc8488958358184[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 09:30:19 2026 +0300
+
+    updated maintenance page
+
+[33mcommit 7bc7fa1c6654d4594906ae24395fa0bfa27db8ac[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 09:25:48 2026 +0300
+
+    scheduled updates
+
+[33mcommit b1a3df724bd3fdb933ee74df56c69c723f84226a[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 23 07:30:08 2026 +0300
+
+    updated eeskia
+
+[33mcommit 267211e74923cb47e09a6166c52ff380aac56fda[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Tue Dec 22 18:04:00 2026 +0300
+
+    updated eeskia architecture
+
+[33mcommit fb9afee66ca48665737b55add359226cea59e751[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Tue Dec 22 17:39:09 2026 +0300
+
+    updated eeskia
+
+[33mcommit 48cd6b241e3d38599d69e4869fe690f1852aadfb[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Tue Dec 22 17:22:13 2026 +0300
+
+    updated application architecture
+
+[33mcommit 3d33a9b8cdaa8181a39b9afed2aaf6fd6815d9b3[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Tue Dec 22 12:29:44 2026 +0300
+
+    updated timetable algorithm
+
+[33mcommit 8c1ba582e73e1ee19b5ce7e2c412233fc5f68eda[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Tue Dec 22 12:05:57 2026 +0300
+
+    updated timetable
+
+[33mcommit da4cdc646b7013334b2c5e43e33ae66fd4b85f89[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 20:29:21 2026 +0300
+
+    fixed table clipping issue
+
+[33mcommit 4dfd45e1e952745981e8ce44b86d4cac1e5fef05[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 20:20:41 2026 +0300
+
+    updated lesson plan algorithm
+
+[33mcommit 8629681a28fe33ee27d8638f12120e5b21e19fbe[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 20:08:54 2026 +0300
+
+    updated timetable algorithm
+
+[33mcommit 19bfebaf3b6a2c6531f21649ad4776e95c81b555[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 15:21:05 2026 +0300
+
+    updates
+
+[33mcommit a59e93f1cfc8f7c04ea831d7ad249fd5aec738cb[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 15:01:28 2026 +0300
+
+    updates
+
+[33mcommit 11eb17d7040e8676598c922f9129733a0fd6f56b[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 14:50:42 2026 +0300
+
+    regular platform updates
+
+[33mcommit 86c53a808227ac85a5637d2f52b7963b9efe84dc[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 13:11:47 2026 +0300
+
+    updated boot sequence
+
+[33mcommit 70900f87945498c4ebbc37016a004625d0e6ab32[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 10:23:58 2026 +0300
+
+    update---
+
+[33mcommit 2edd41ffabbd807ac142e9b0a4fe42f038139f66[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 10:20:13 2026 +0300
+
+    update
+
+[33mcommit 45d1fdd9254286ec63e31ec0958e21972baeade0[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 10:13:34 2026 +0300
+
+    update
+
+[33mcommit 734f1aeea33f2073e1c5ad5b823d940abb3990ff[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 10:07:34 2026 +0300
+
+    update
+
+[33mcommit abbc972ba664363d827db228007709ecdb935365[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 10:03:39 2026 +0300
+
+    update
+
+[33mcommit dd90f1753181c41acea5c618b38385d30614c490[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 09:58:49 2026 +0300
+
+    update
+
+[33mcommit 1900531263cd3f5972502ea0f48d20d7abe15950[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 09:52:32 2026 +0300
+
+    update
+
+[33mcommit a8dac7cf1b869a762b356c369c83b8eebeb22d7a[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 21 09:37:39 2026 +0300
+
+    updated dashboard
+
+[33mcommit 43b7d8a6633eae9aa204a7a94f2748605b100dec[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sun Dec 20 15:15:46 2026 +0300
+
+    sidebar ink update
+
+[33mcommit 0c3ef631774e0f2afef5e3a5507a2d277c3194cb[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sun Dec 20 14:39:43 2026 +0300
+
+    updated eeskia spacing
+
+[33mcommit 9079a07f834f8cf35e304bd3934d4a4aced40f8f[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sun Dec 20 14:18:11 2026 +0300
+
+    updated eeskia
+
+[33mcommit b056bc7dd13ae14fcd1bf6f05885dd66c64c340b[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sun Dec 20 13:44:18 2026 +0300
+
+    polishing pass ----
+
+[33mcommit 44528aaa185d906c1e08fecaf90576a5637b11f3[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 13:43:35 2026 +0300
+
+    updated eeskia hero image file
+
+[33mcommit a6a8a3f19e23a2e9f4fbcdaa99469b3a27ecaded[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 13:39:52 2026 +0300
+
+    updated variables
+
+[33mcommit 6c327073106ff7263342926aaa3f3f9044a2cf52[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 13:26:46 2026 +0300
+
+    update
+
+[33mcommit e738270b2e9d5717a401d6e3525dd6a8c502e00b[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 13:17:07 2026 +0300
+
+    updated here image
+
+[33mcommit c1a5e63915df0695ada80a89950cf5b8b2c21603[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 12:43:14 2026 +0300
+
+    update
+
+[33mcommit e8b15ab34b76d3f514b5e9be203855122eff3fa6[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 12:41:57 2026 +0300
+
+    regular updates
+
+[33mcommit 60db4a6b6cd094ba088685c9d6262b38fc15293d[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 12:35:57 2026 +0300
+
+    update
+
+[33mcommit 83a90978c4589c8a427b50188814013dbd589b2b[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 12:35:14 2026 +0300
+
+    resized sidebar
+
+[33mcommit 3556b3302aea93dbb48e2fd7532a04398b116fce[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 12:32:35 2026 +0300
+
+    resized sidebar
+
+[33mcommit b7fb288b821cb0ca0884d99065e7f2312e2eef86[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 11:29:21 2026 +0300
+
+    updated wording
+
+[33mcommit e115d6109aa8d88a49bdd8641f207a9d8139406b[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 11:09:54 2026 +0300
+
+    updated-----
+
+[33mcommit 22c9b4b5e873d36d9d7989bd0d453fbbef0438ed[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 10:59:10 2026 +0300
+
+    trying to fix session security crash
+
+[33mcommit dcd9733c75d0f91bbc050bcc291b40d9c22ea53c[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 19 10:28:18 2026 +0300
+
+    updated admin UI
+
+[33mcommit 9d91cee5ca9556174186c5df15e4df7478f065e4[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 18:54:10 2026 +0300
+
+    updates on admin shell
+
+[33mcommit 80f36280fb12538c22fb9c58e0950fcb0c3a8ae6[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 18:50:56 2026 +0300
+
+    admin console update====
+
+[33mcommit 5cc951859a79ba813bec71264c4aabeefb81815f[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 18:06:10 2026 +0300
+
+    updated platform admin
+
+[33mcommit ccd40312528c04314db56c13c7a1a6bf41844121[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 18:01:16 2026 +0300
+
+    updates
+
+[33mcommit 38280aee4bd4e57ea3c8cfbd72af3d5d62b2aa17[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 17:53:20 2026 +0300
+
+    updates
+
+[33mcommit de2256dffdd8120cb9fd1d2bc07b2709c66a18ca[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 17:38:13 2026 +0300
+
+    update
+
+[33mcommit b539c9893a913e92aa0f52800db933ca45bd9e8c[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 17:35:49 2026 +0300
+
+    update----
+
+[33mcommit 4645ec339a5905074fb5876e2b20a50132017da4[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 17:34:02 2026 +0300
+
+    regular platform updates
+
+[33mcommit d6852e10fbd49fd73366d7c27d40fe024b5ef114[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 17:28:19 2026 +0300
+
+    redone platform architecture moving admin entry point to /admin
+
+[33mcommit 9d7f369e5cc4de75242025c0bb3ef1e91f08e9e5[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 16:59:38 2026 +0300
+
+    Align login tests with the portal design
+
+[33mcommit 0613df0abbda7150f09d093006cbb0ec910bb5f6[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 13:48:18 2026 +0300
+
+    updatesss
+
+[33mcommit a2e388aea9be5800c1534123cacf6e02bd83f692[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 13:04:58 2026 +0300
+
+    update
+
+[33mcommit d9c5f0952bc2f7e8dd985572917c8c671bec522e[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:58:04 2026 +0300
+
+    updates---
+
+[33mcommit 361791878af9a58a6b12209aef9a40285628f85a[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:54:00 2026 +0300
+
+    update
+
+[33mcommit 39208e9d5788a7a0a6356b5481f72c6c6d7d0cc0[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:47:38 2026 +0300
+
+    update---
+
+[33mcommit 82efaea4cfa51a483d65a67208b28637500af03d[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:25:06 2026 +0300
+
+    regular updates
+
+[33mcommit 1aa6dda0b0baf309873a1a1e967461b53136d962[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:18:38 2026 +0300
+
+    redone preparing workpsace
+
+[33mcommit 86083867ebf32822314ff05183be8e692c009019[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:12:03 2026 +0300
+
+    update---
+
+[33mcommit b36501da633d9218a282eac7ea715f5a8a2a77d6[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 12:07:44 2026 +0300
+
+    update----
+
+[33mcommit 544353f725aef9390f23e955f544e614ef5d2e7f[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Fri Dec 18 11:49:50 2026 +0300
+
+    redone offline capabilities
+
+[33mcommit 49bb471fac996d2c6091ea1c4b9447de4675e568[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Thu Dec 17 22:00:02 2026 +0300
+
+    update
+
+[33mcommit 86a92f05025106354058959074ddeac34962b422[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Thu Dec 17 21:26:52 2026 +0300
+
+    Reduce repeat Firestore reads and support trusted offline school workspaces
+
+[33mcommit caabcebcbd0ee3b217d1600c42299f2e0c0eefe9[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 16 17:32:32 2026 +0300
+
+    uupdated app
+
+[33mcommit 807889fa87ffaaa0061dd95481c3c756bc27702e[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 16 15:18:37 2026 +0300
+
+    update----
+
+[33mcommit 265c642cca8b21503ab59e3da7ad6d435eb8b515[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 16 15:12:53 2026 +0300
+
+    update---
+
+[33mcommit 79776f25b7be6f4f1cb83ee70161723e7f94aaa1[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Wed Dec 16 11:56:31 2026 +0300
+
+    polished system UI
+
+[33mcommit e436676bf20c65b333e4d87e275d99bfbab280bc[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 16:38:14 2026 +0300
+
+    updated timetable
+
+[33mcommit 12455c39fb37255a5473e7c974b795683de11a94[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 16:06:25 2026 +0300
+
+    removed preprimary references and improved UX on timetable module
+
+[33mcommit f173f8b81a800b6548cade2e650316c3859a3a9f[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 12:25:28 2026 +0300
+
+    removed PPI and PP2 from curriculum entries
+
+[33mcommit 8addcabe4785f6fa52bbd67040bf402db0f1ee93[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 11:55:40 2026 +0300
+
+    modal updates
+
+[33mcommit a43ba3a7815247d0998a164de0b1c1717a59b815[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 11:27:43 2026 +0300
+
+    polished UI
+
+[33mcommit 200e11f0fcfc8332a87076a003db8cfcc7fafc46[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 11:04:47 2026 +0300
+
+    optimizing startup sequence
+
+[33mcommit ae694b81dcd4eb09976c27b1afe5da3acc01a02d[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 10:51:25 2026 +0300
+
+    polishing Eeskia UI and UX
+
+[33mcommit 00c573ac0a181ea07c67a41ff720dbdc87f5981a[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 10:41:11 2026 +0300
+
+    redone workspace preparation scene
+
+[33mcommit 359f966db6bb6a04720e912978ab525fd4a03372[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 10:38:48 2026 +0300
+
+    redone startup sequence
+
+[33mcommit 1d32be970c4988c074bb196b24b26cc2a1d9e4e8[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 10:25:19 2026 +0300
+
+    updated log in transition
+
+[33mcommit b6e0cd6800fce206e8c4779dfb141d4ff40a7b5b[m
+Merge: a242df6 7740caa
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 10:05:37 2026 +0300
+
+    Merge branch 'main' into beta
+
+[33mcommit a242df6f4123245984c0ac294ee01995aa7ba9ce[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Mon Dec 14 09:57:48 2026 +0300
+
+    update----
+
+[33mcommit 4a8d36bbf96ac3cf2ea01f4e474d9cdd50915059[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sun Dec 13 16:13:38 2026 +0300
+
+    updated timetable module
+
+[33mcommit 7740caab9183460c1e6da7513fc2172f02e8212a[m
+Merge: 9bfdb3e 48733ee
+Author: OWINO BRIAN ODHIAMBO <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:57:00 2026 +0300
+
+    Merge pull request #3 from brayo-kowino/beta
+    
+    Release beta to main
+
+[33mcommit 48733ee6fb9426f1b87f2f7a892c5a2fdda213e4[m[33m ([m[1;31morigin/codex/harden-login-branding[m[33m, [m[1;32mcodex/harden-login-branding[m[33m)[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:44:08 2026 +0300
+
+    Throttle failed school code guesses after six misses
+
+[33mcommit 855d88afbd871f372eb6ed3be97144574d530ba6[m
+Merge: c958714 9bfdb3e
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:38:11 2026 +0300
+
+    Merge remote-tracking branch 'origin/main' into codex/harden-login-branding
+
+[33mcommit c958714da176b83990928ba7c30d6d427183a72e[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:38:06 2026 +0300
+
+    Throttle public school code lookups at the edge
+
+[33mcommit 9bfdb3ef88612ec699170ecf9ea5ca2dc892fc23[m
+Merge: 67fea17 537c6d6
+Author: OWINO BRIAN ODHIAMBO <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:32:37 2026 +0300
+
+    Merge pull request #2 from brayo-kowino/beta
+    
+    Release beta to main
+
+[33mcommit 537c6d629072e7d20c3b808cf5c76883a44f8eb0[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:27:21 2026 +0300
+
+    small one line update---
+
+[33mcommit dc238a13d80f511c5a534a96b5faf906b31a4074[m
+Author: Engineer Brian Odhiambo <odhisbrayo80@gmail.com>
+Date:   Sat Dec 12 09:27:21 2026 +0300
+
+    small one line update---
+
+[33mcommit 719ee9e6b64485d3be26b3835e1ed7f06c261881[m
+A

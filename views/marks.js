@@ -888,7 +888,7 @@ function renderRoster(container, profile) {
         style: "display:inline-flex; align-items:center; gap:4px; font-size:11px; color:#059669; font-weight:600; margin-right:4px;",
       }, [
         el("span", { style: "width:8px; height:8px; border-radius:50%; background:#10b981; display:inline-block;" }),
-        "Auto-Save Protected",
+        "Auto-Saves every 7 seconds",
       ]),
       ...(canManage ? [
         el("button", {

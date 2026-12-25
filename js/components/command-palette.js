@@ -664,7 +664,7 @@ export function openCommandPalette({ profile, defaultTab = "search" } = {}) {
     },
     [
       icon("search", "cmd-palette-tab-icon"),
-      el("span", {}, "Spotlight Search"),
+      el("span", {}, "Search"),
       el("kbd", { class: "cmd-palette-tab-kbd" }, `${MODIFIER_LABEL} K`),
     ]
   );
@@ -734,7 +734,7 @@ export function openCommandPalette({ profile, defaultTab = "search" } = {}) {
       footerHintsLink,
       el("span", {}, [el("kbd", {}, "ESC"), " Close"]),
     ]),
-    el("span", { class: "cmd-palette-brand" }, "Eeskia Spotlight"),
+    //el("span", { class: "cmd-palette-brand" }, ""),
   ]);
 
   searchView.append(searchHeader, searchBody, searchFooter);
@@ -766,9 +766,9 @@ export function openCommandPalette({ profile, defaultTab = "search" } = {}) {
 
   const instructionBanner = el("div", { class: "cmd-palette-instruction-banner" }, [
     el("div", { class: "cmd-palette-instruction-lead" }, [
-      icon("bolt", "cmd-palette-banner-icon"),
+      // icon("bolt", "cmd-palette-banner-icon"),
       el("div", {}, [
-        el("strong", {}, "Predefined Jump Letters: "),
+        el("strong", {}, "Quick Actions: "),
         "Press ",
         el("kbd", {}, MODIFIER_LABEL),
         " + ",
@@ -781,9 +781,9 @@ export function openCommandPalette({ profile, defaultTab = "search" } = {}) {
       ]),
     ]),
     el("div", { class: "cmd-palette-instruction-safe" }, [
-      icon("verified_user", "cmd-palette-banner-icon-safe"),
+      // icon("verified_user", "cmd-palette-banner-icon-safe"),
       el("div", {}, [
-        el("strong", {}, "Input Protection: "),
+        el("strong", {}, "Reserved Keys: "),
         "Native text editing (",
         el("kbd", {}, "Ctrl+A"),
         " select-all, ",
@@ -812,7 +812,7 @@ export function openCommandPalette({ profile, defaultTab = "search" } = {}) {
         class: "cmd-palette-switch-search-btn",
         onClick: () => switchTab("search"),
       },
-      [icon("search", "btn-icon-xs"), "Switch to Spotlight Search"]
+      [icon("search", "btn-icon-xs"), "Switch to Search"]
     ),
   ]);
 

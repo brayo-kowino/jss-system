@@ -319,7 +319,7 @@ export async function render({ profile, offlinePages }) {
     },
     {
       label: "Attendance Today",
-      displayValue: attendancePct === null ? "—" : `${attendancePct}%`,
+      displayValue: attendancePct === null ? "" : `${attendancePct}%`,
       note: attendanceCoverage,
       icon: "how_to_reg",
       color: "primary",
@@ -353,7 +353,7 @@ export async function render({ profile, offlinePages }) {
       el("div", { class: `md3-kpi-chip md3-kpi-chip--${kpi.color}` }, [
         el("div", { class: "md3-kpi-chip__icon" }, [
           el("span", { class: "material-symbols-rounded" }, kpi.icon)
-        ]),
+        ]),  
         el("div", { class: "md3-kpi-chip__data" }, [
           el("div", { class: "md3-kpi-chip__label" }, kpi.label),
           valContent,
