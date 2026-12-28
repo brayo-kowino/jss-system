@@ -16,7 +16,31 @@ vi.mock("../../js/components/shell.js", () => ({ renderShell: state.mountShell, 
 vi.mock("../../js/components/auth-gate.js", () => ({
   renderApprovalGate: vi.fn(), renderTwoFactorGate: vi.fn(), renderDeviceLimitGate: vi.fn(), renderRegistrationErrorGate: vi.fn(),
 }));
-vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: () => ({ active: true }) }));
+vi.mock("../../js/services/subscription.service.js", () => ({
+  getSubscriptionState: () => ({ active: true }),
+  isStarterPlan: () => true,
+}));
+vi.mock("../../js/services/student-photo.js", () => ({ loadStudentPhoto: vi.fn() }));
+vi.mock("../../js/services/academic.service.js", () => ({
+  listClasses: async () => [{ grade: "Grade 7", streams: [] }],
+}));
+vi.mock("../../js/services/settings.service.js", () => ({
+  getSchoolSettings: async () => ({ schoolName: "Example Academy", currentAcademicYear: "2027", currentTerm: "Term 1" }),
+}));
+vi.mock("../../js/services/teacher.service.js", () => ({ listTeachers: async () => [] }));
+vi.mock("../../js/services/grading.service.js", () => ({
+  REPORT_MODES: ["midterm", "endterm", "average"],
+  listResultsByPeriod: async () => [{
+    fullName: "Sample Learner", studentId: "learner", admissionNumber: "008", grade: "Grade 7",
+    term: "Term 1", academicYear: "2027", reportMode: "midterm", overallPosition: 1, classSize: 1,
+    meanMarks: 74, meanGrade: "ME1", totalMarks: 74, totalOutOf: 100, totalPoints: 6,
+    subjects: [{ code: "MATH", name: "Mathematics", average: 74, grade: "ME1", points: 6, position: 1 }],
+  }],
+  listResultsForStudent: async () => [],
+  summarizeSavedModes: () => [{ reportMode: "midterm", count: 1, latestComputedAt: 0 }],
+  reportModeLabel: mode => mode.toUpperCase(),
+  positionScopeLabel: () => "Overall Position",
+}));
 vi.mock("../../js/services/workspace-asset-session.js", () => ({ ensureWorkspaceAssetSession: state.assetSession }));
 vi.mock("../../js/error-handler.js", () => ({
   showFatalError: state.fatalError, renderInlineError: state.inlineError, reportError: state.reportError,
@@ -58,6 +82,24 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
+  it("opens a saved report from the Reports route and downloads its PDF", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    await renderRoute();
+    expect(state.inlineError).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody")?.textContent).toContain("Sample Learner"));
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")?.textContent).toContain("Example Academy"));
+    [...document.querySelectorAll(".single-card-view button")]
+      .find(button => button.textContent.includes("Download PDF")).click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    const bytes = await createUrl.mock.calls[0][0].arrayBuffer();
+    expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
+
   it("forwards a legacy platform ticket link without mounting the school shell", async () => {
     const redirect = vi.spyOn(location, "replace").mockImplementation(() => {});
     history.replaceState(null, "", "/app/#/platform-tickets?ticket=case-42");

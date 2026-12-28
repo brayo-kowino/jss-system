@@ -1,7 +1,6 @@
 import { loadStudentPhoto } from "../js/services/student-photo.js";
-import { auth } from "../js/firebase-config.js";
 import { listClasses } from "../js/services/academic.service.js";
-import { getSchoolSettings, DEFAULT_GRADING_SCALE } from "../js/services/settings.service.js";
+import { getSchoolSettings } from "../js/services/settings.service.js";
 import {
   listResultsByPeriod,
   listResultsForStudent,
@@ -10,7 +9,6 @@ import {
   updateResultRemarks,
   reportModeLabel,
   positionScopeLabel,
-  positionScopeTag,
 } from "../js/services/grading.service.js";
 import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
 import { renderReportPreviewPdf } from "../js/services/report-card-pdf.js";
@@ -124,7 +122,6 @@ export { buildReportsMascotSvg } from "../js/components/mascot.js";
 
 export async function render({ profile, params = {} }) {
   reportsRequest++;
-  prewarmPdfLibs();
   if (profile.role === "subject_teacher" || NO_PORTAL_YET.includes(profile.role)) {
     return el("div", { class: "empty-state", style: "padding:var(--sp-8) var(--sp-4);" }, [
       icon("lock", "empty-state__icon", "style: font-size:48px; color:var(--color-ink-soft);"),
