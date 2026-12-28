@@ -1,5 +1,5 @@
 import { openModal } from "../js/components/modal.js";
-import { listAlumni, listAlumniCertificates, issueAlumniCertificate, CERTIFICATE_TYPES } from "../js/services/alumni.service.js";
+import { listAlumni, listAlumniCertificates, issueAlumniCertificate, learnerIdentifier, CERTIFICATE_TYPES } from "../js/services/alumni.service.js";
 import { downloadAlumniCertificate, downloadSavedAlumniReport, formatCertificateDate } from "../js/services/alumni-pdf.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
 import { listResultsForStudent, reportModeLabel } from "../js/services/grading.service.js";
@@ -86,7 +86,12 @@ function openDocuments(graduate, trigger) {
           const hasSavedBranding = Object.hasOwn(issued, "logoUrl");
           const school = hasSavedBranding ? undefined
             : await getSchoolSettings(undefined, true).catch(() => getSchoolSettings()).catch(() => undefined);
-          await downloadAlumniCertificate(issued, school);
+          // Older snapshots predate the learner identifier. Supplement their printout from the graduate record.
+          const printRecord = Object.hasOwn(issued, "learnerIdentifier") ? issued : {
+            ...issued, learnerIdentifier: learnerIdentifier(graduate),
+            admissionDate: issued.admissionDate ?? graduate.admissionDate,
+          };
+          await downloadAlumniCertificate(printRecord, school);
         }))
         : button("Review & Issue", () => reviewCertificate(type));
       action.setAttribute("aria-label", (issued ? "Reprint " : "Review and issue ") + label);
@@ -126,11 +131,15 @@ function openDocuments(graduate, trigger) {
   function reviewCertificate(type) {
     status.textContent = "";
     const reviewTitle = heading(CERTIFICATE_TYPES[type]);
+    const identifier = String(learnerIdentifier(graduate)).trim();
+    const leavingDate = graduate.graduatedAt ||
+      [...(graduate.statusHistory || [])].reverse().find(({ status }) => status === "graduated")?.at;
     const fields = [
       ["Learner", graduate.fullName],
-      ["Admission number", graduate.admissionNumber],
+      identifier ? ["Assessment number / UPI", identifier] : ["Admission number", graduate.admissionNumber],
+      ["Enrollment date", formatCertificateDate(graduate.admissionDate, "")],
       ["Class at graduation", [graduate.grade, graduate.stream].filter(Boolean).join(" · ")],
-      ["Graduation year", graduate.graduationYear],
+      ["Date left", formatCertificateDate(leavingDate, "")],
     ];
     const conduct = el("select", { id: "certificate-conduct" }, [
       el("option", { value: "" }, "Leave out"),

@@ -8,6 +8,7 @@ const data = vi.hoisted(() => ({
 vi.mock("../../js/services/alumni.service.js", () => ({
   ALUMNI_ROLES: ["admin", "principal", "deputy_principal", "registrar"],
   CERTIFICATE_TYPES: { leaving: "School Leaving Certificate", graduation: "Graduation Certificate" },
+  learnerIdentifier: (learner) => learner.kcpeNumber || learner.upi || "",
   listAlumni: data.listAlumni, listAlumniCertificates: data.listCertificates, issueAlumniCertificate: data.issueCertificate,
 }));
 vi.mock("../../js/services/grading.service.js", () => ({
@@ -27,9 +28,9 @@ import { renderAlumni } from "../../views/students-alumni.js";
 
 const graduate = {
   studentId: "graduate", alumniId: "archive", fullName: "Sample Graduate", admissionNumber: "016/25",
-  grade: "Grade 9", stream: "Blue", graduationYear: "2026",
+  grade: "Grade 9", stream: "Blue", graduationYear: "2026", kcpeNumber: "001234567", admissionDate: "2023-01-09",
 };
-const certificate = { type: "leaving", number: "LC-EXAMPLE", logoUrl: "", ...graduate };
+const certificate = { type: "leaving", number: "LC-EXAMPLE", logoUrl: "", ...graduate, learnerIdentifier: "001234567" };
 const savedReport = { studentId: "graduate", academicYear: "2025", term: "Term 2", grade: "Grade 8", reportMode: "endterm" };
 const button = (label, mount = document) => [...mount.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
 const modal = () => document.querySelector('[role="dialog"]');
@@ -75,7 +76,10 @@ describe("Students Alumni", () => {
     await vi.waitFor(() => expect(data.downloadReport).toHaveBeenCalledExactlyOnceWith(savedReport, { schoolName: "Example Academy" }));
 
     modal().querySelector('[aria-label="Review and issue School Leaving Certificate"]').click();
-    expect(modal().textContent).toContain("016/25");
+    expect(modal().textContent).toContain("001234567");
+    expect(modal().textContent).toContain("Enrollment date");
+    expect(modal().textContent).toContain("Date left");
+    expect(modal().textContent).not.toMatch(/016\/25|Graduation year/);
     expect(data.issueCertificate).not.toHaveBeenCalled();
     button("Issue Certificate", modal()).click();
     await vi.waitFor(() => expect(modal().textContent).toContain("LC-EXAMPLE"));
@@ -84,6 +88,18 @@ describe("Students Alumni", () => {
     await vi.waitFor(() => expect(data.downloadCertificate).toHaveBeenCalledExactlyOnceWith(certificate, undefined));
     button("Done", modal()).click();
     expect(document.activeElement).toBe(documents);
+  });
+
+  it("supplements older reprints with learner details from the graduate record", async () => {
+    const issued = { type: "leaving", number: "LC-OLDER", logoUrl: "" };
+    data.listCertificates.mockResolvedValue([issued]);
+    document.body.append(await renderAlumni());
+    button("Documents").click();
+    await vi.waitFor(() => expect(button("Reprint PDF", modal())).toBeDefined());
+    button("Reprint PDF", modal()).click();
+    await vi.waitFor(() => expect(data.downloadCertificate).toHaveBeenCalledExactlyOnceWith({
+      ...issued, learnerIdentifier: "001234567", admissionDate: "2023-01-09",
+    }, undefined));
   });
 
   it("keeps the certificate draft when Firestore rejects the save and submits it on retry", async () => {

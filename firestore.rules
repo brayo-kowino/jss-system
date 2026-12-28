@@ -387,9 +387,15 @@ service cloud.firestore {
         }
 
         function matchesGraduate(certificate, source) {
+          let assessment = optionalField(source, 'kcpeNumber');
+          let identifier = assessment != '' ? assessment : optionalField(source, 'upi');
+          let enrollment = optionalField(source, 'admissionDate');
+          let enrolledAt = enrollment == '' ? null : enrollment;
           return source.schoolId == schoolId && source.status == 'graduated'
             && certificate.fullName == source.fullName
             && certificate.admissionNumber == optionalField(source, 'admissionNumber')
+            && certificate.get('learnerIdentifier', identifier) == identifier
+            && certificate.get('admissionDate', enrolledAt) == enrolledAt
             && certificate.grade == optionalField(source, 'grade')
             && certificate.stream == optionalField(source, 'stream')
             && certificate.graduationYear == optionalField(source, 'graduationYear');
@@ -439,7 +445,7 @@ service cloud.firestore {
             'studentId', 'alumniId', 'type', 'schoolName', 'fullName', 'admissionNumber',
             'grade', 'stream', 'graduationYear', 'number', 'issuedBy', 'issuedAt',
             'logoUrl', 'address', 'motto', 'principalName', 'principalTitle',
-            'admissionDate', 'leavingDate', 'conduct', 'remarks'
+            'admissionDate', 'learnerIdentifier', 'leavingDate', 'conduct', 'remarks'
           ])
             && certificate.studentId is string && certificate.studentId.matches('[^/]+')
             && certificate.alumniId is string && certificate.alumniId.matches('[^/]*')

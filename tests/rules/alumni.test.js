@@ -37,10 +37,11 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
         seedDoc(db, "users", "admin-b", userFactory("admin", SCHOOL_B_ID)),
         seedDoc(db, "schools", SCHOOL_A_ID, schoolFactory(branding)),
         seedDoc(db, "students", "graduate", graduate),
-        seedDoc(db, "students", "older", { ...graduate, fullName: "Legacy Graduate", admissionNumber: "008" }),
+        seedDoc(db, "students", "older", { ...graduate, fullName: "Legacy Graduate", admissionNumber: "008", upi: "UPI-008" }),
         seedDoc(db, "students", "active", { ...graduate, status: "active" }),
         seedDoc(db, "alumni", "legacy-alumni-id", {
-          ...graduate, originalStudentId: "graduate", graduationYear: "2026", admissionDate: "2023-01-09", graduatedAt,
+          ...graduate, originalStudentId: "graduate", graduationYear: "2026",
+          kcpeNumber: "001234567", admissionDate: "2023-01-09", graduatedAt,
         }),
         seedDoc(db, "alumni", "foreign", { ...graduate, schoolId: SCHOOL_B_ID, originalStudentId: "foreign" }),
       ]);
@@ -63,7 +64,7 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
     ]);
     expect(first).toMatchObject({
       ...branding, ...notes, admissionDate: "2023-01-09", leavingDate: graduatedAt,
-      fullName: "Demo Graduate", issuedBy: "registrar-a", admissionNumber: "016/25",
+      fullName: "Demo Graduate", issuedBy: "registrar-a", admissionNumber: "016/25", learnerIdentifier: "001234567",
       graduationYear: "2026", number: expect.stringMatching(/^LC-[A-Z0-9]{20}$/),
     });
     expect(retry).toEqual(first);
@@ -73,7 +74,7 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
     await updateDoc(doc(admin, "schools", SCHOOL_A_ID), { schoolName: "Renamed School" });
     expect(await listAlumniCertificates("graduate")).toEqual([first]);
     const legacyCertificate = await issueAlumniCertificate(records[1], "graduation");
-    expect(legacyCertificate).toMatchObject({ graduationYear: "", number: expect.stringMatching(/^GC-/) });
+    expect(legacyCertificate).toMatchObject({ graduationYear: "", learnerIdentifier: "UPI-008", number: expect.stringMatching(/^GC-/) });
     await assertFails(updateDoc(savedCertificate(admin), { fullName: "Changed Name" }));
   });
 
@@ -85,6 +86,8 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
     await assertFails(setDoc(target, { ...valid, extraField: true }));
     await assertFails(setDoc(target, { ...valid, remarks: "a".repeat(181) }));
     await assertFails(setDoc(target, { ...valid, principalName: "Another person" }));
+    await assertFails(setDoc(target, { ...valid, learnerIdentifier: "987654321" }));
+    await assertFails(setDoc(target, { ...valid, admissionDate: "2024-02-01" }));
   });
 
   it("denies cross-school reads, teachers and certificates forged for active learners", async () => {

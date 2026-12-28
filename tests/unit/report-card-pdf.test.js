@@ -1,4 +1,5 @@
 import { inflateSync } from "node:zlib";
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import { renderAlumniCertificatePdf } from "../../js/services/alumni-pdf.js";
@@ -25,20 +26,40 @@ async function readPdf(blob) {
 }
 
 it("produces a landscape alumni certificate without mounting a preview", async () => {
+  const font = readFileSync("assets/certificate-font/GreatVibes-Regular.ttf");
+  const fetchFont = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    ok: true, blob: async () => new Blob([font], { type: "font/ttf" }),
+  });
   const blob = await renderAlumniCertificatePdf({
     schoolName: "Example Academy", fullName: "Sample Graduate", type: "leaving", number: "LC-EXAMPLE",
     grade: "Grade 9", stream: "Long Stream Name That Must Fit", admissionNumber: "012", graduationYear: "2026",
-    admissionDate: "2023-01-09", leavingDate: "2026-11-15", issuedAt: new Date("2026-11-30"),
+    learnerIdentifier: "001234567", admissionDate: "2023-01-09", leavingDate: "2026-11-15", issuedAt: new Date("2026-11-30"),
     conduct: "Very Good", remarks: `${"WWWWWWWWWWWWWWWWWWWWWWWWWWWW ".repeat(6)}End.`,
-  });
+  }).finally(() => fetchFont.mockRestore());
   const { raw, content } = await readPdf(blob);
   const [, width, height] = raw.match(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
   expect(Number(width)).toBeCloseTo(841.89);
   expect(Number(height)).toBeCloseTo(595.28);
-  for (const value of ["SCHOOL LEAVING CERTIFICATE", "Sample Graduate", "Grade 9", "Long Stream Name That Must Fit",
+  expect(raw).toContain("/BaseFont /GreatVibes");
+  expect(raw).toContain("/FontFile2");
+  for (const value of ["Sample Graduate", "Grade 9", "Long Stream Name That Must Fit",
+    "ASSESSMENT NO. / UPI", "001234567", "ENROLLMENT DATE", "09 January 2023", "DATE LEFT", "15 November 2026",
     "Head Teacher / Principal", "SCHOOL STAMP", "Very Good", "End.", "Certificate No. LC-EXAMPLE", "30 November 2026"]) {
     expect(content).toContain(value);
   }
+  expect(content).not.toMatch(/ADMISSION NUMBER|GRADUATION YEAR/);
+});
+
+it("uses an italic title when the font cannot load and the admission number when the assessment number is absent", async () => {
+  const fetchFont = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false });
+  const blob = await renderAlumniCertificatePdf({
+    schoolName: "Example Academy", fullName: "Sample Graduate", type: "leaving", admissionNumber: "ADM-012",
+  }).finally(() => fetchFont.mockRestore());
+  const { content } = await readPdf(blob);
+  expect(content).toContain("School Leaving Certificate");
+  expect(content).toContain("ADMISSION NUMBER");
+  expect(content).toContain("ADM-012");
+  expect(content).not.toMatch(/ASSESSMENT NO\.|ENROLLMENT DATE/);
 });
 
 it("packs the original report PDFs into the class ZIP", async () => {

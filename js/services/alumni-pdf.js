@@ -3,36 +3,55 @@ import { CERTIFICATE_TYPES } from "./alumni.service.js";
 import { positionScopeLabel, reportModeLabel } from "./grading.service.js";
 import { renderReportVectorPdfBlob, triggerBlobDownload } from "./pdf.util.js";
 import { loadJsPDF } from "./pdf-vector.util.js";
+import greatVibesUrl from "../../assets/certificate-font/GreatVibes-Regular.ttf?url";
 
 const issueDate = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit", month: "long", year: "numeric", timeZone: "Africa/Nairobi",
 });
 
-export function formatCertificateDate(timestamp) {
+export function formatCertificateDate(timestamp, fallback = "Date unavailable") {
   const date = toDate(timestamp);
-  return date ? issueDate.format(date) : "Date unavailable";
+  return date ? issueDate.format(date) : fallback;
 }
 
 const NAVY = "#19374f";
 const GOLD = "#b5985d";
 const GREY = "#5f6b76";
+const SCRIPT_FONT = "GreatVibes";
+const SCRIPT_FILE = "GreatVibes-Regular.ttf";
+
+function readDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function loadLeavingTitleFont(pdf) {
+  try {
+    const response = await fetch(greatVibesUrl);
+    if (!response.ok) return false;
+    const data = await readDataUrl(await response.blob());
+    pdf.addFileToVFS(SCRIPT_FILE, data.split(",")[1]);
+    pdf.addFont(SCRIPT_FILE, SCRIPT_FONT, "normal");
+    return typeof pdf.getFont(SCRIPT_FONT, "normal").metadata.characterToGlyph === "function";
+  } catch {
+    return false;
+  }
+}
 
 // Turns an image link into a data URL. Returns "" if it cannot load, so the certificate still downloads.
 async function loadLogo(source) {
   if (!source || String(source).startsWith("data:")) return source || "";
   try {
-    const response = await fetch(source); 
+    const response = await fetch(source);
     if (!response.ok) {
       console.warn("Certificate badge did not load. Status:", response.status);
       return "";
     }
-    const blob = await response.blob();
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => resolve("");
-      reader.readAsDataURL(blob);
-    });
+    return await readDataUrl(await response.blob());
   } catch (error) {
     console.warn("Certificate badge did not load:", error);
     return "";
@@ -45,6 +64,11 @@ export async function renderAlumniCertificatePdf(certificate) {
   const width = pdf.internal.pageSize.getWidth();
   const height = pdf.internal.pageSize.getHeight();
   const center = width / 2;
+  const leaving = certificate.type === "leaving";
+  const [logo, scriptTitle] = await Promise.all([
+    loadLogo(certificate.logoDataUrl || certificate.logoUrl),
+    leaving ? loadLeavingTitleFont(pdf) : false,
+  ]);
 
   function setFont(size, style = "normal", family = "helvetica", color = NAVY) {
     pdf.setFont(family, style);
@@ -89,7 +113,6 @@ export async function renderAlumniCertificatePdf(certificate) {
   }
 
   // School logo (optional)
-  const logo = await loadLogo(certificate.logoDataUrl || certificate.logoUrl);
   let hasLogo = false;
   if (logo) {
     try {
@@ -107,11 +130,17 @@ export async function renderAlumniCertificatePdf(certificate) {
   const top = hasLogo ? 122 : 108;
 
   // Heading
-  fitted(certificate.schoolName, top, 26, "bold", "times", NAVY);
+  fitted(certificate.schoolName, top, leaving ? 15 : 26, "bold", leaving ? "helvetica" : "times", NAVY);
   const contact = [certificate.address, certificate.motto && `"${certificate.motto}"`].filter(Boolean).join("   |   ");
-  if (contact) fitted(contact, top + 17, 10, "italic", "helvetica", GREY);
-  rule(top + 31, 170);
-  fitted(String(CERTIFICATE_TYPES[certificate.type] || "").toUpperCase(), top + 68, 28, "bold", "times", NAVY);
+  if (contact) fitted(contact, top + (leaving ? 15 : 17), 10, "italic", "helvetica", GREY);
+  if (leaving) {
+    rule(top + 29, 118);
+    fitted(CERTIFICATE_TYPES.leaving, top + 74, scriptTitle ? 43 : 33,
+      scriptTitle ? "normal" : "italic", scriptTitle ? SCRIPT_FONT : "times", NAVY);
+  } else {
+    rule(top + 31, 170);
+    fitted(String(CERTIFICATE_TYPES[certificate.type] || "").toUpperCase(), top + 68, 28, "bold", "times", NAVY);
+  }
 
   // Learner
   fitted("This is to certify that", top + 99, 13, "italic", "times", GREY);
@@ -119,37 +148,50 @@ export async function renderAlumniCertificatePdf(certificate) {
   pdf.setDrawColor(GOLD);
   pdf.setLineWidth(0.8);
   pdf.line(center - 190, top + 153, center + 190, top + 153);
-  if (certificate.admissionNumber) {
-    fitted(`Admission Number: ${certificate.admissionNumber}`, top + 170, 11, "normal", "helvetica", GREY);
-  }
-  fitted(certificate.type === "leaving"
+  fitted(leaving
     ? "was a learner at this school and has left as a graduate."
-    : "is recorded as having graduated from this school.", top + 197, 14, "normal", "times", NAVY);
+    : "is recorded as having graduated from this school.", top + 184, 14, "normal", "times", NAVY);
 
-  // Details row: only fields that have a value are shown
-  const dateText = (value) => (value ? formatCertificateDate(value) : "");
-  const details = [
-    ["DATE ADMITTED", dateText(certificate.admissionDate)],
-    ["CLASS AT GRADUATION", [certificate.grade, certificate.stream].filter(Boolean).join(" · ")],
-    ["GRADUATION YEAR", certificate.graduationYear],
-    ["DATE LEFT", dateText(certificate.leavingDate)],
-    ["CONDUCT", certificate.conduct],
-  ].filter(([, value]) => value !== "" && value != null);
-  const column = Math.min(190, (width - 160) / Math.max(1, details.length));
-  const start = center - column * details.length / 2;
-  details.forEach(([label, value], index) => {
-    const x = start + column * (index + 0.5);
-    setFont(8.5, "normal", "helvetica", GREY);
-    pdf.text(label, x, top + 231, { align: "center" });
-    setFont(13, "bold");
-    pdf.text(pdf.splitTextToSize(String(value), column - 10)[0], x, top + 248, { align: "center" });
+  // Keep identification and enrollment together, above the graduation details.
+  const identifier = String(certificate.learnerIdentifier ?? "").trim();
+  const detailRows = [
+    [
+      identifier ? ["ASSESSMENT NO. / UPI", identifier] : ["ADMISSION NUMBER", certificate.admissionNumber],
+      ["ENROLLMENT DATE", formatCertificateDate(certificate.admissionDate, "")],
+    ],
+    [
+      ["CLASS AT GRADUATION", [certificate.grade, certificate.stream].filter(Boolean).join(" · ")],
+      ["DATE LEFT", formatCertificateDate(certificate.leavingDate, "")],
+      ["CONDUCT", certificate.conduct],
+    ],
+  ].map((row) => row.filter(([, value]) => value != null && String(value).trim())).filter((row) => row.length);
+  detailRows.forEach((row, rowIndex) => {
+    const labelY = top + 218 + rowIndex * 37;
+    const column = Math.min(172, (width - 180) / row.length);
+    const start = center - column * row.length / 2;
+    row.forEach(([label, value], index) => {
+      const x = start + column * (index + 0.5);
+      setFont(8.5, "normal", "helvetica", GREY);
+      pdf.text(label, x, labelY, { align: "center" });
+      setFont(13, "bold");
+      const text = String(value);
+      const textWidth = pdf.getTextWidth(text);
+      if (textWidth > column - 12) pdf.setFontSize(13 * (column - 12) / textWidth);
+      pdf.text(text, x, labelY + 16, { align: "center" });
+    });
   });
 
-  // Head teacher's remarks (optional, two lines at most)
+  // Head teacher's remarks
   if (certificate.remarks) {
-    setFont(11, "italic", "times", NAVY);
-    const lines = pdf.splitTextToSize(`Remarks: ${certificate.remarks}`, 560).slice(0, 2);
-    pdf.text(lines, center, top + 279, { align: "center", lineHeightFactor: 1.25 });
+    const text = `Remarks: ${certificate.remarks}`;
+    let size = 11;
+    setFont(size, "italic", "times", NAVY);
+    let lines = pdf.splitTextToSize(text, 620);
+    while (lines.length > 3 && size > 8) {
+      pdf.setFontSize(--size);
+      lines = pdf.splitTextToSize(text, 620);
+    }
+    pdf.text(lines, center, top + 222 + detailRows.length * 37, { align: "center", lineHeightFactor: 1.25 });
   }
 
   // Signature, stamp and date

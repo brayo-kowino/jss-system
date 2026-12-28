@@ -12,6 +12,11 @@ export const CERTIFICATE_TYPES = {
   graduation: "Graduation Certificate",
 };
 
+export function learnerIdentifier(learner) {
+  const assessment = learner.kcpeNumber ?? "";
+  return assessment === "" ? learner.upi ?? "" : assessment;
+}
+
 function officeSchool() {
   const schoolId = getCurrentSchoolId();
   if (!schoolId || !ALUMNI_ROLES.includes(getCurrentProfile()?.role)) {
@@ -101,7 +106,10 @@ export async function issueAlumniCertificate(graduate, type, { conduct = "", rem
       throw new Error("This graduate record is no longer available. Refresh Alumni and try again.");
     }
     if (!source.fullName) throw new Error("Add the learner’s full name before issuing a certificate.");
+    const identifier = learnerIdentifier(source);
     if (source.fullName !== graduate.fullName || (source.admissionNumber ?? "") !== (graduate.admissionNumber ?? "") ||
+        identifier !== learnerIdentifier(graduate) ||
+        toDate(source.admissionDate)?.valueOf() !== toDate(graduate.admissionDate)?.valueOf() ||
         (source.grade ?? "") !== (graduate.grade ?? "") || (source.stream ?? "") !== (graduate.stream ?? "") ||
         (source.graduationYear ?? "") !== (graduate.graduationYear ?? "")) {
       throw new Error("The learner’s details changed after you opened the certificate. Refresh Alumni and review them again.");
@@ -111,7 +119,7 @@ export async function issueAlumniCertificate(graduate, type, { conduct = "", rem
     const graduation = [...(source.statusHistory || [])].reverse().find(({ status }) => status === "graduated");
     transaction.set(reference, {
       studentId, alumniId: alumniId || "", type, schoolName,
-      fullName: source.fullName, admissionNumber: source.admissionNumber ?? "",
+      fullName: source.fullName, admissionNumber: source.admissionNumber ?? "", learnerIdentifier: identifier,
       grade: source.grade ?? "", stream: source.stream ?? "", graduationYear: source.graduationYear ?? "",
       logoUrl: school.logoUrl || school.logo || "",
       address: school.address || "",
