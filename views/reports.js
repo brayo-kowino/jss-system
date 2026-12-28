@@ -669,6 +669,7 @@ async function openCard(bodyMount, result, profile) {
 
 function buildActionBar(result, profile, card, onBack) {
   const bar = el("div", { class: "no-print", style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;" });
+  const downloadStatus = el("p", { class: "report-card-download-status text-sm", role: "status" });
   
   bar.append(
     el("button", { class: "btn btn--ghost btn--sm", onClick: onBack }, [icon("arrow_back", "text-xs"), "Back to list"])
@@ -695,20 +696,28 @@ function buildActionBar(result, profile, card, onBack) {
 
   actions.append(
     el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: () => window.print() }, [icon("print", "text-xs"), "Print"]),
-    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result, card) }, [icon("download", "text-xs"), "Download PDF"])
+    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result, card, downloadStatus) }, [icon("download", "text-xs"), "Download PDF"])
   );
 
-  bar.append(actions);
+  bar.append(actions, downloadStatus);
   return bar;
 }
 
-async function handleDownload(button, result, card) {
-  const restore = busyButton(button, "Building PDF…");
+async function handleDownload(button, result, card, status) {
+  if (button.disabled) return;
+  const restore = busyButton(button, "Preparing PDF…");
+  status.textContent = "";
   try {
     await downloadElementAsPdf(card, `${(result.fullName || "student").replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`);
   } catch (err) {
     console.error("Report card PDF generation failed:", err);
-    toast("Could not download the PDF. Use Print to save a copy.", "error");
+    if (err?.code === "pdf-build-changed") {
+      status.textContent = "Eeskia has been updated. Reload to use the new PDF tools, or use Print to save this report.";
+    } else if (err?.code === "pdf-engine-load") {
+      status.textContent = "Couldn’t load the PDF tools. Check your connection and click Download PDF again.";
+    } else {
+      status.textContent = "Couldn’t finish the PDF. Click Download PDF to retry, or use Print to save a copy.";
+    }
   } finally {
     restore();
   }

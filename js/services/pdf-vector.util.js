@@ -1,13 +1,7 @@
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "./smart-remarks.util.js";
 import { reportCalendar } from "./report-context.js";
-
-let jsPDFPromise = null;
-export function loadJsPDF() {
-  if (!jsPDFPromise) {
-    jsPDFPromise = import("jspdf").then(m => m.jsPDF || m.default);
-  }
-  return jsPDFPromise;
-}
+import { loadJsPDF } from "./pdf-engines.js";
+export { loadJsPDF } from "./pdf-engines.js";
 
 function hexToRgb(hex) {
   const h = hex.replace('#', '');

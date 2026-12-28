@@ -2,30 +2,11 @@ import { flattenFilename, triggerBlobDownload } from "./file-download.js";
 import { packZipWithWorker } from "./export-worker.client.js";
 import { applyReportPrintStyles, prepareReportPrintSource } from "./report-print-source.js";
 import { newsletterPrintBands, paginateNewsletterCanvas } from "./newsletter-pagination.js";
-
-let libsPromise = null;
-
-function loadLibs() {
-  if (!libsPromise) {
-    libsPromise = Promise.all([
-      import("html2canvas-pro"),
-      import("jspdf"),
-    ]);
-  }
-  return libsPromise;
-}
+import { loadJsPDF, loadPdfCanvas, withPdfDeadline } from "./pdf-engines.js";
 
 export function prewarmPdfLibs() {
   if (typeof window === "undefined") return;
-  loadLibs().catch(() => {});
-}
-
-let zipLibPromise = null;
-function loadZipLib() {
-  if (!zipLibPromise) {
-    zipLibPromise = import("jszip").then((m) => m.default || m);
-  }
-  return zipLibPromise;
+  Promise.all([loadPdfCanvas(), loadJsPDF()]).catch(() => {});
 }
 
 function yieldToMain(ms = 30) {
@@ -61,7 +42,7 @@ async function waitForPdfImages(images, timeout) {
 export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3000, orientation = "portrait", onStatus } = {}) {
   onStatus?.("loading_libs");
   await yieldToMain(20);
-  const [{ default: html2canvas }, { jsPDF }] = await loadLibs();
+  const [html2canvas, jsPDF] = await Promise.all([loadPdfCanvas(), loadJsPDF()]);
 
   onStatus?.("rendering_canvas");
   await yieldToMain(30);
@@ -78,9 +59,10 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     : isReceipt ? 440 : (isLandscape ? 1120 : 840);
 
   const { ownerDocument } = node;
+  const isReport = node.classList?.contains("report-card");
   const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
-  await waitForPdfImages(liveImgs, imageTimeout);
-  const report = node.classList?.contains("report-card") ? prepareReportPrintSource(node) : null;
+  if (!isReport) await waitForPdfImages(liveImgs, imageTimeout);
+  const report = isReport ? prepareReportPrintSource(node) : null;
   const source = report?.node || node;
 
   // Inline available images for the canvas renderer.
@@ -169,20 +151,15 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
           img.src = inlined;
         }
       });
-      if (report) await applyReportPrintStyles(clonedDoc, clonedElement, report.styles, imageTimeout);
+      if (report) applyReportPrintStyles(clonedDoc, report.css);
       if (isNewsletter) newsletterBands = newsletterPrintBands(clonedElement);
     },
   };
 
   let canvas;
-  let timer;
   try {
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("The document renderer timed out.")), 30000);
-    });
-    canvas = await Promise.race([html2canvas(source, canvasOptions), timeout]);
+    canvas = await withPdfDeadline(html2canvas(source, canvasOptions), 30_000, "The document renderer timed out.");
   } finally {
-    clearTimeout(timer);
     controller.abort();
     iframeContainer.remove();
     report?.remove();
@@ -200,7 +177,9 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
 
   // Lossless PNG at scale 2: 100% razor-sharp, pixel-perfect text with zero JPEG ringing.
   // "FAST" tells jsPDF to embed the encoded stream directly without JS re-compression.
-  const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+  const blob = await withPdfDeadline(
+    new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92)), 10_000, "Preparing the PDF image timed out."
+  );
   if (!blob) throw new Error("Could not encode the document as a PDF image.");
   const imgData = new Uint8Array(await blob.arrayBuffer());
   await yieldToMain(30);

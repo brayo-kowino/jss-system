@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
   supportView: vi.fn(), dashboardView: vi.fn(), dashboardInit: vi.fn(), fatalError: vi.fn(),
   assetSession: vi.fn(), inlineError: vi.fn(), reportError: vi.fn(),
+  reportRenderer: vi.fn(),
   reportMode: "midterm",
 }));
 
@@ -54,11 +55,7 @@ vi.mock("../../views/login.js", () => ({ render: () => document.createElement("f
 vi.mock("../../views/support.js", () => ({ render: state.supportView, init: undefined }));
 vi.mock("../../views/dashboard.js", () => ({ render: state.dashboardView, init: state.dashboardInit }));
 vi.mock("html2canvas-pro", () => ({
-  default: async () => ({
-    width: 2520,
-    height: 3300,
-    toBlob: done => done(new Blob(["canvas image"], { type: "image/jpeg" })),
-  }),
+  default: state.reportRenderer,
 }));
 
 import { renderRoute } from "../../js/router.js";
@@ -68,6 +65,11 @@ import { stopShellListeners } from "../../js/components/shell.js";
 beforeEach(() => {
   vi.resetAllMocks();
   state.reportMode = "midterm";
+  state.reportRenderer.mockImplementation(async () => ({
+    width: 2520,
+    height: 3300,
+    toBlob: done => done(new Blob(["canvas image"], { type: "image/jpeg" })),
+  }));
   history.replaceState(null, "", "/app/#/support");
   document.body.innerHTML = '<div id="app"></div>';
   state.profile.mockReturnValue({ uid: "staff", role: "admin", schoolId: "school" });
@@ -124,6 +126,34 @@ describe("Routing during startup", () => {
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
     const bytes = await createUrl.mock.calls[0][0].arrayBuffer();
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
+
+  it("re-enables the PDF action after a render failure and downloads on retry", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    state.reportRenderer.mockRejectedValueOnce(new Error("The document renderer timed out."));
+    history.replaceState(null, "", "/app/#/reports");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    await renderRoute();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody button")).toBeTruthy());
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")).toBeTruthy());
+    const button = [...document.querySelectorAll(".single-card-view button")]
+      .find((element) => element.textContent.includes("Download PDF"));
+    button.click();
+    expect(button.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector(".report-card-download-status").textContent).toContain("retry"));
+    expect(button.disabled).toBe(false);
+    expect(document.querySelectorAll(".report-card")).toHaveLength(1);
+    expect(download).not.toHaveBeenCalled();
+
+    button.click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    expect(button.disabled).toBe(false);
+    expect(document.querySelector(".report-card-download-status").textContent).toBe("");
+    expect(state.reportRenderer).toHaveBeenCalledTimes(2);
   });
 
   it("forwards a legacy platform ticket link without mounting the school shell", async () => {
