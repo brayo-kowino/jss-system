@@ -29,7 +29,7 @@ const graduate = {
   studentId: "graduate", alumniId: "archive", fullName: "Sample Graduate", admissionNumber: "016/25",
   grade: "Grade 9", stream: "Blue", graduationYear: "2026",
 };
-const certificate = { type: "leaving", number: "LC-EXAMPLE", ...graduate };
+const certificate = { type: "leaving", number: "LC-EXAMPLE", logoUrl: "", ...graduate };
 const savedReport = { studentId: "graduate", academicYear: "2025", term: "Term 2", grade: "Grade 8", reportMode: "endterm" };
 const button = (label, mount = document) => [...mount.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
 const modal = () => document.querySelector('[role="dialog"]');
@@ -79,11 +79,31 @@ describe("Students Alumni", () => {
     expect(data.issueCertificate).not.toHaveBeenCalled();
     button("Issue Certificate", modal()).click();
     await vi.waitFor(() => expect(modal().textContent).toContain("LC-EXAMPLE"));
-    expect(data.issueCertificate).toHaveBeenCalledExactlyOnceWith(graduate, "leaving");
+    expect(data.issueCertificate).toHaveBeenCalledExactlyOnceWith(graduate, "leaving", { conduct: "", remarks: "" });
     button("Reprint PDF", modal()).click();
-    expect(data.downloadCertificate).toHaveBeenCalledExactlyOnceWith(certificate);
+    await vi.waitFor(() => expect(data.downloadCertificate).toHaveBeenCalledExactlyOnceWith(certificate, undefined));
     button("Done", modal()).click();
     expect(document.activeElement).toBe(documents);
+  });
+
+  it("keeps the certificate draft when Firestore rejects the save and submits it on retry", async () => {
+    data.issueCertificate.mockRejectedValueOnce(Object.assign(new Error("Denied"), { code: "permission-denied" }));
+    document.body.append(await renderAlumni());
+    button("Documents").click();
+    await vi.waitFor(() => modal().querySelector('[aria-label="Review and issue School Leaving Certificate"]').click());
+    const remarks = modal().querySelector("textarea");
+    remarks.value = "A dedicated learner.";
+    remarks.dispatchEvent(new Event("input"));
+    modal().querySelector("select").value = "Very Good";
+    expect(modal().querySelector("#certificate-remarks-count").textContent).toBe("20 of 180 characters");
+    button("Issue Certificate", modal()).click();
+    await vi.waitFor(() => expect(modal().textContent).toContain("Firestore rejected the certificate save"));
+    expect(remarks.value).toBe("A dedicated learner.");
+    button("Issue Certificate", modal()).click();
+    await vi.waitFor(() => expect(modal().textContent).toContain("LC-EXAMPLE"));
+    expect(data.issueCertificate).toHaveBeenLastCalledWith(graduate, "leaving", {
+      conduct: "Very Good", remarks: "A dedicated learner.",
+    });
   });
 
   it("preserves the existing school restriction on report downloads", async () => {

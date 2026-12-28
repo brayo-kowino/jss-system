@@ -404,17 +404,42 @@ service cloud.firestore {
             && (!fromAlumni || source.originalStudentId == certificate.studentId);
         }
 
-        function hasSchoolName(certificate) {
+        function matchesSchool(certificate) {
           let source = get(/databases/$(database)/documents/schools/$(schoolId)).data;
           let name = optionalField(source, 'schoolName');
-          return certificate.schoolName == (name != '' ? name : optionalField(source, 'name'));
+          let logo = optionalField(source, 'logoUrl');
+          let title = optionalField(source, 'principalTitle');
+          let expectedLogo = logo != '' ? logo : optionalField(source, 'logo');
+          let expectedTitle = title != '' ? title : 'Principal';
+          let address = optionalField(source, 'address');
+          let motto = optionalField(source, 'motto');
+          let principal = optionalField(source, 'principalName');
+          return certificate.schoolName == (name != '' ? name : optionalField(source, 'name'))
+            && certificate.get('logoUrl', expectedLogo) == expectedLogo
+            && certificate.get('address', address) == address
+            && certificate.get('motto', motto) == motto
+            && certificate.get('principalName', principal) == principal
+            && certificate.get('principalTitle', expectedTitle) == expectedTitle;
+        }
+
+        function validPrintFields(certificate) {
+          let admitted = certificate.get('admissionDate', null);
+          let left = certificate.get('leavingDate', null);
+          let conduct = certificate.get('conduct', '');
+          let remarks = certificate.get('remarks', '');
+          return (admitted == null || admitted is string || admitted is timestamp)
+            && (left == null || left is string || left is timestamp)
+            && conduct is string && conduct.size() <= 40
+            && remarks is string && remarks.size() <= 180;
         }
 
         function validCertificate() {
           let certificate = request.resource.data;
           return certificate.keys().hasOnly([
             'studentId', 'alumniId', 'type', 'schoolName', 'fullName', 'admissionNumber',
-            'grade', 'stream', 'graduationYear', 'number', 'issuedBy', 'issuedAt'
+            'grade', 'stream', 'graduationYear', 'number', 'issuedBy', 'issuedAt',
+            'logoUrl', 'address', 'motto', 'principalName', 'principalTitle',
+            'admissionDate', 'leavingDate', 'conduct', 'remarks'
           ])
             && certificate.studentId is string && certificate.studentId.matches('[^/]+')
             && certificate.alumniId is string && certificate.alumniId.matches('[^/]*')
@@ -425,7 +450,7 @@ service cloud.firestore {
             && certificate.number is string && certificate.number.matches(
               certificate.type == 'leaving' ? 'LC-[A-Z0-9]{20}' : 'GC-[A-Z0-9]{20}')
             && certificate.issuedBy == request.auth.uid && certificate.issuedAt == request.time
-            && hasSchoolName(certificate) && hasGraduateSource(certificate);
+            && validPrintFields(certificate) && matchesSchool(certificate) && hasGraduateSource(certificate);
         }
 
         allow get: if schoolOffice();

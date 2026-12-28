@@ -21,7 +21,7 @@ const GREY = "#5f6b76";
 async function loadLogo(source) {
   if (!source || String(source).startsWith("data:")) return source || "";
   try {
-    const response = await fetch(source);
+    const response = await fetch(source); 
     if (!response.ok) {
       console.warn("Certificate badge did not load. Status:", response.status);
       return "";

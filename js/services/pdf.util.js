@@ -1,6 +1,7 @@
 import { flattenFilename, triggerBlobDownload } from "./file-download.js";
 import { packZipWithWorker } from "./export-worker.client.js";
 import { applyReportPrintStyles, prepareReportPrintSource } from "./report-print-source.js";
+import { newsletterPrintBands, paginateNewsletterCanvas } from "./newsletter-pagination.js";
 
 let libsPromise = null;
 
@@ -66,12 +67,15 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   await yieldToMain(30);
 
   const isReceipt = node.classList?.contains("receipt");
+  const isNewsletter = node.classList?.contains("newsletter-doc");
+  const newsletterPaper = node.classList?.contains("nl-paper--letter") ? "letter" : "a4";
   const isLandscape = orientation === "landscape" ||
     node.classList?.contains("timetable-sheet") ||
     node.classList?.contains("timetable-print-page--landscape") ||
     node.classList?.contains("timetable-pdf-page--landscape") ||
     node.classList?.contains("landscape");
-  const targetWidth = isReceipt ? 440 : (isLandscape ? 1120 : 840);
+  const targetWidth = isNewsletter ? (newsletterPaper === "letter" ? 725 : 703)
+    : isReceipt ? 440 : (isLandscape ? 1120 : 840);
 
   const { ownerDocument } = node;
   const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
@@ -100,6 +104,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   const controller = new AbortController();
   const iframeContainer = ownerDocument.createElement("div");
   ownerDocument.body.appendChild(iframeContainer);
+  let newsletterBands = [];
   const canvasOptions = {
     scale,
     width: targetWidth,
@@ -131,7 +136,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
       clonedElement.style.border = "none";
       clonedElement.style.borderRadius = "0";
       clonedElement.style.margin = "0";
-      clonedElement.style.padding = isReceipt ? "16px" : (isLandscape ? "14px 18px" : "12px 16px 16px 16px");
+      clonedElement.style.padding = isNewsletter ? "0" : isReceipt ? "16px" : (isLandscape ? "14px 18px" : "12px 16px 16px 16px");
       clonedElement.style.transform = "none";
       clonedElement.style.zoom = "1";
 
@@ -165,6 +170,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
         }
       });
       if (report) await applyReportPrintStyles(clonedDoc, clonedElement, report.styles, imageTimeout);
+      if (isNewsletter) newsletterBands = newsletterPrintBands(clonedElement);
     },
   };
 
@@ -186,6 +192,11 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   // Micro-yield gives the browser a frame to update the UI status ("Building PDF...")
   // and keep CSS spinners animating smoothly before binary processing begins.
   await yieldToMain(60);
+
+  if (isNewsletter) {
+    const pdf = new jsPDF({ unit: "pt", format: newsletterPaper, orientation: "portrait", compress: true });
+    return paginateNewsletterCanvas(canvas, pdf, newsletterBands, scale);
+  }
 
   // Lossless PNG at scale 2: 100% razor-sharp, pixel-perfect text with zero JPEG ringing.
   // "FAST" tells jsPDF to embed the encoded stream directly without JS re-compression.

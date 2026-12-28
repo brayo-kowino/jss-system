@@ -27,14 +27,18 @@ async function readPdf(blob) {
 it("produces a landscape alumni certificate without mounting a preview", async () => {
   const blob = await renderAlumniCertificatePdf({
     schoolName: "Example Academy", fullName: "Sample Graduate", type: "leaving", number: "LC-EXAMPLE",
-    grade: "Grade 9", stream: "Blue", admissionNumber: "012", graduationYear: "2026", issuedAt: new Date("2026-11-30"),
+    grade: "Grade 9", stream: "Long Stream Name That Must Fit", admissionNumber: "012", graduationYear: "2026",
+    admissionDate: "2023-01-09", leavingDate: "2026-11-15", issuedAt: new Date("2026-11-30"),
+    conduct: "Very Good", remarks: `${"WWWWWWWWWWWWWWWWWWWWWWWWWWWW ".repeat(6)}End.`,
   });
   const { raw, content } = await readPdf(blob);
   const [, width, height] = raw.match(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
   expect(Number(width)).toBeCloseTo(841.89);
   expect(Number(height)).toBeCloseTo(595.28);
-  for (const value of ["School Leaving Certificate", "Sample Graduate", "Grade 9", "Authorized signature", "School stamp",
-    "Certificate No. LC-EXAMPLE", "30 November 2026"]) expect(content).toContain(value);
+  for (const value of ["SCHOOL LEAVING CERTIFICATE", "Sample Graduate", "Grade 9", "Long Stream Name That Must Fit",
+    "Head Teacher / Principal", "SCHOOL STAMP", "Very Good", "End.", "Certificate No. LC-EXAMPLE", "30 November 2026"]) {
+    expect(content).toContain(value);
+  }
 });
 
 it("packs the original report PDFs into the class ZIP", async () => {

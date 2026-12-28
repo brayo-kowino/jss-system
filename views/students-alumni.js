@@ -35,7 +35,7 @@ async function download(button, work) {
 
 function openDocuments(graduate, trigger) {
   const body = el("div", { class: "alumni-documents" });
-  const status = el("p", { role: "status", class: "text-sm" });
+  const status = el("p", { role: "status", class: "text-sm", tabindex: "-1" });
   const view = el("div", { class: "alumni-documents" });
   body.append(status, view);
   const close = openModal({
@@ -83,7 +83,9 @@ function openDocuments(graduate, trigger) {
       const issued = certificates?.find((item) => item.type === type);
       const action = issued
         ? button("Reprint PDF", (event) => download(event.currentTarget, async () => {
-          const school = await getSchoolSettings(undefined, true).catch(() => getSchoolSettings());
+          const hasSavedBranding = Object.hasOwn(issued, "logoUrl");
+          const school = hasSavedBranding ? undefined
+            : await getSchoolSettings(undefined, true).catch(() => getSchoolSettings()).catch(() => undefined);
           await downloadAlumniCertificate(issued, school);
         }))
         : button("Review & Issue", () => reviewCertificate(type));
@@ -136,9 +138,18 @@ function openDocuments(graduate, trigger) {
     ]);
     const remarks = el("textarea", {
       id: "certificate-remarks", rows: "3", maxlength: String(REMARKS_LIMIT),
+      "aria-describedby": "certificate-remarks-count",
       placeholder: "Optional short comment from the Head Teacher",
     });
-    const back = button("Back to Documents", () => { showDocuments(); view.querySelector("h4").focus(); });
+    const count = el("small", { id: "certificate-remarks-count", class: "text-muted" }, `0 of ${REMARKS_LIMIT} characters`);
+    remarks.addEventListener("input", () => {
+      count.textContent = `${remarks.value.length} of ${REMARKS_LIMIT} characters`;
+    });
+    const back = button("Back to Documents", () => {
+      status.textContent = "";
+      showDocuments();
+      view.querySelector("h4").focus();
+    });
     const issue = button("Issue Certificate", async () => {
       const restore = busyButton(issue, "Issuing…");
       back.disabled = conduct.disabled = remarks.disabled = true;
@@ -151,12 +162,13 @@ function openDocuments(graduate, trigger) {
         certificates = [...certificates.filter(({ type: current }) => current !== type), certificate];
         showDocuments();
         status.textContent = `Certificate ${certificate.number} is ready to download and sign.`;
-        status.tabIndex = -1;
         status.focus();
       } catch (error) {
+        if (!body.isConnected) return;
         status.textContent = error.code === "permission-denied"
-          ? "Your account couldn’t issue this certificate. Ask your school administrator to check access."
+          ? "Firestore rejected the certificate save. Your conduct and remarks are still here. You can retry or ask your school administrator for help."
           : error.message || "Couldn’t issue the certificate. Please try again.";
+        status.focus();
       } finally {
         restore();
         back.disabled = conduct.disabled = remarks.disabled = false;
@@ -167,7 +179,7 @@ function openDocuments(graduate, trigger) {
       el("dl", { class: "alumni-certificate-review" }, fields.map(([label, value]) =>
         el("div", {}, [el("dt", {}, label), el("dd", {}, value == null || value === "" ? "Not recorded" : String(value))]))),
       el("div", { class: "field" }, [el("label", { for: conduct.id }, "Conduct"), conduct]),
-      el("div", { class: "field" }, [el("label", { for: remarks.id }, `Remarks (up to ${REMARKS_LIMIT} characters)`), remarks]),
+      el("div", { class: "field" }, [el("label", { for: remarks.id }, "Remarks"), remarks, count]),
       el("p", { class: "text-sm" }, "Confirm everything before issuing. It cannot be changed here afterwards, and reprints use this saved record. Sign and stamp the printed certificate."),
       el("div", { class: "alumni-document-actions" }, [back, issue]),
     );
