@@ -30,6 +30,21 @@ function yieldToMain(ms = 30) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitForPdfImages(images, timeout) {
+  const pending = images.filter((img) => !img.complete && img.decode);
+  if (!pending.length || timeout <= 0) return;
+
+  let timer;
+  try {
+    await Promise.race([
+      Promise.allSettled(pending.map((img) => img.decode())),
+      new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Renders one DOM node to a PDF Blob. Uses the browser's native PNG encoder
 // for lossless, pixel-perfect output — text, lines, and solid colours stay
 // razor-sharp with no JPEG compression artifacts. The "FAST" flag in jsPDF
@@ -57,27 +72,32 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     node.classList?.contains("landscape");
   const targetWidth = isReceipt ? 440 : (isLandscape ? 1120 : 840);
 
-  // Pre-convert any loaded images in the live node to base64 Data URIs.
-  // This guarantees offline rendering, eliminates cross-origin network fetches,
-  // and prevents html2canvas from timing out or failing.
-  const liveImgs = node.querySelectorAll("img");
+  const { ownerDocument } = node;
+  const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
+  await waitForPdfImages(liveImgs, imageTimeout);
+
+  // Inline available images for the canvas renderer.
   const inlinedMap = new Map();
   for (const img of liveImgs) {
-    if (img.src && !img.src.startsWith("data:") && img.complete && img.naturalWidth > 0) {
+    const src = img.currentSrc || img.src;
+    if (src && !src.startsWith("data:") && img.complete && img.naturalWidth > 0) {
       try {
-        const c = document.createElement("canvas");
+        const c = ownerDocument.createElement("canvas");
         c.width = img.naturalWidth;
         c.height = img.naturalHeight;
         const ctx = c.getContext("2d");
         ctx.drawImage(img, 0, 0);
-        inlinedMap.set(img.src, c.toDataURL("image/png"));
-      } catch (err) {
-        // Tainted image or CORS restricted; will handle in onclone
+        inlinedMap.set(src, c.toDataURL("image/png"));
+      } catch {
+        // The renderer will try to load cross-origin resources using CORS.
       }
     }
   }
 
-  const canvasPromise = html2canvas(node, {
+  const controller = new AbortController();
+  const iframeContainer = ownerDocument.createElement("div");
+  ownerDocument.body.appendChild(iframeContainer);
+  const canvasOptions = {
     scale,
     width: targetWidth,
     windowWidth: targetWidth,
@@ -86,11 +106,15 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     allowTaint: false,
     imageTimeout,
     logging: false,
-    // .no-print elements (Save Remarks button, Back/Print/Download bar,
-    // etc.) are only hidden via a @media print rule, which html2canvas
-    // doesn't apply since it renders the live on-screen DOM - so they'd
-    // otherwise show up baked into the downloaded PDF. Skip them here too.
-    ignoreElements: (el) => el.classList?.contains("no-print"),
+    signal: controller.signal,
+    iframeContainer,
+    // html2canvas waits for cloned images before onclone runs. Keep the
+    // stylesheet and ancestor context, and skip unrelated UI and pending images.
+    ignoreElements: (el) => {
+      if (el.contains(node) || ownerDocument.head?.contains(el)) return false;
+      if (!node.contains(el) || el.classList?.contains("no-print")) return true;
+      return el.localName === "img" && !el.complete;
+    },
     onclone: (clonedDoc, clonedElement) => {
       // 1. Force a clean, unconstrained print width so tables never wrap or clip
       clonedElement.style.width = `${targetWidth}px`;
@@ -131,20 +155,26 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
       clonedElement.querySelectorAll("img").forEach((img) => {
         const inlined = inlinedMap.get(img.src);
         if (inlined) {
+          img.removeAttribute("srcset");
           img.src = inlined;
-        } else {
-          img.crossOrigin = "anonymous";
         }
       });
 
     },
-  });
+  };
 
-  const timeoutPromise = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error("Canvas rendering timed out (stalled asset or slow connection).")), 30000)
-  );
-
-  const canvas = await Promise.race([canvasPromise, timeoutPromise]);
+  let canvas;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Canvas rendering timed out (stalled asset or slow connection).")), 30000);
+    });
+    canvas = await Promise.race([html2canvas(node, canvasOptions), timeout]);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    iframeContainer.remove();
+  }
 
   onStatus?.("building_pdf");
   // Micro-yield gives the browser a frame to update the UI status ("Building PDF...")
@@ -154,6 +184,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   // Lossless PNG at scale 2: 100% razor-sharp, pixel-perfect text with zero JPEG ringing.
   // "FAST" tells jsPDF to embed the encoded stream directly without JS re-compression.
   const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+  if (!blob) throw new Error("Could not encode the document as a PDF image.");
   const imgData = new Uint8Array(await blob.arrayBuffer());
   await yieldToMain(30);
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import html2canvas from "html2canvas-pro";
 
 // Mock html2canvas — Happy-DOM cannot run real DOM-to-canvas rendering.
 // Returns a realistic canvas stub (840px-wide report card at scale 2).
@@ -59,5 +60,35 @@ describe("PDF Utility (pdf.util.js)", () => {
     expect(blob).toBeInstanceOf(Blob);
     expect(blob.size).toBeGreaterThan(0);
     expect(blob.type).toBe("application/pdf");
+  });
+
+  it("keeps stalled images and unrelated workspace UI out of the print clone", async () => {
+    const workspace = document.createElement("main");
+    workspace.innerHTML = `
+      <aside><img src="/unrelated.png"></aside>
+      <div class="report-card">
+        <p>Student A</p>
+        <img src="/pending.png">
+        <button class="no-print">Save remarks</button>
+      </div>
+    `;
+    document.body.append(workspace);
+    try {
+      const card = workspace.querySelector(".report-card");
+      const pending = card.querySelector("img");
+      Object.defineProperty(pending, "complete", { value: false });
+      await renderElementToPdfBlob(card, { imageTimeout: 0 });
+      const { ignoreElements, iframeContainer } = vi.mocked(html2canvas).mock.lastCall[1];
+
+      expect(ignoreElements(document.head)).toBe(false);
+      expect(ignoreElements(workspace)).toBe(false);
+      expect(ignoreElements(card.querySelector("p"))).toBe(false);
+      expect(ignoreElements(workspace.querySelector("aside"))).toBe(true);
+      expect(ignoreElements(pending)).toBe(true);
+      expect(ignoreElements(card.querySelector("button"))).toBe(true);
+      expect(iframeContainer.isConnected).toBe(false);
+    } finally {
+      workspace.remove();
+    }
   });
 });
