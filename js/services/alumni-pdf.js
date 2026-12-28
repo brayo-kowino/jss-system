@@ -22,7 +22,10 @@ async function loadLogo(source) {
   if (!source || String(source).startsWith("data:")) return source || "";
   try {
     const response = await fetch(source);
-    if (!response.ok) return "";
+    if (!response.ok) {
+      console.warn("Certificate badge did not load. Status:", response.status);
+      return "";
+    }
     const blob = await response.blob();
     return await new Promise((resolve) => {
       const reader = new FileReader();
@@ -30,7 +33,8 @@ async function loadLogo(source) {
       reader.onerror = () => resolve("");
       reader.readAsDataURL(blob);
     });
-  } catch {
+  } catch (error) {
+    console.warn("Certificate badge did not load:", error);
     return "";
   }
 }
@@ -180,8 +184,13 @@ export async function renderAlumniCertificatePdf(certificate) {
   return pdf.output("blob");
 }
 
-export async function downloadAlumniCertificate(certificate) {
-  triggerBlobDownload(await renderAlumniCertificatePdf(certificate), certificate.number + ".pdf");
+// Older certificates have no school branding saved, so take any missing items from School Settings.
+export async function downloadAlumniCertificate(certificate, school = {}) {
+  const record = { ...certificate };
+  for (const key of ["logoUrl", "address", "motto", "principalName", "principalTitle"]) {
+    record[key] = record[key] || school[key] || "";
+  }
+  triggerBlobDownload(await renderAlumniCertificatePdf(record), record.number + ".pdf");
 }
 
 export async function downloadSavedAlumniReport(result, settings) {

@@ -82,7 +82,10 @@ function openDocuments(graduate, trigger) {
     const certificateList = Object.entries(CERTIFICATE_TYPES).map(([type, label]) => {
       const issued = certificates?.find((item) => item.type === type);
       const action = issued
-        ? button("Reprint PDF", (event) => download(event.currentTarget, () => downloadAlumniCertificate(issued)))
+        ? button("Reprint PDF", (event) => download(event.currentTarget, async () => {
+          const school = await getSchoolSettings(undefined, true).catch(() => getSchoolSettings());
+          await downloadAlumniCertificate(issued, school);
+        }))
         : button("Review & Issue", () => reviewCertificate(type));
       action.setAttribute("aria-label", (issued ? "Reprint " : "Review and issue ") + label);
       return recordRow(label, issued ? `${issued.number} · ${formatCertificateDate(issued.issuedAt)}` : "Available to issue", action);
