@@ -10,8 +10,7 @@ import {
   reportModeLabel,
   positionScopeLabel,
 } from "../js/services/grading.service.js";
-import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
-import { renderReportPreviewPdf } from "../js/services/report-card-pdf.js";
+import { downloadElementAsPdf, downloadPdfsAsZip } from "../js/services/pdf.util.js";
 import { savedModesPanel } from "../js/components/saved-modes-panel.js";
 import { el, icon, toast, formatDate, skeleton, spinner, busyButton } from "../js/utils.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
@@ -588,7 +587,7 @@ async function handleBulkDownload(button, results, profile) {
 
     const items = results.map((r, i) => ({
       filename: `${(r.fullName || "student").replace(/\s+/g, "_")}_${r.admissionNumber || r.studentId}.pdf`,
-      buildBlob: async () => {
+      build: async () => {
         const history = prefetched[i];
         const priorHistory = history
           .filter((h) => !(h.academicYear === r.academicYear && h.term === r.term))
@@ -597,11 +596,7 @@ async function handleBulkDownload(button, results, profile) {
           .slice(0, 4);
         const card = await buildCard(r, priorHistory, profile);
         offscreen.appendChild(card);
-        try {
-          return await renderReportPreviewPdf(card);
-        } finally {
-          card.remove();
-        }
+        return card;
       },
     }));
     await downloadPdfsAsZip(
@@ -709,8 +704,7 @@ function buildActionBar(result, profile, card, onBack) {
 async function handleDownload(button, result, card) {
   const restore = busyButton(button, "Building PDF…");
   try {
-    const blob = await renderReportPreviewPdf(card);
-    triggerBlobDownload(blob, `${(result.fullName || "student").replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`);
+    await downloadElementAsPdf(card, `${(result.fullName || "student").replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`);
   } catch (err) {
     console.error("Report card PDF generation failed:", err);
     toast("Could not download the PDF. Use Print to save a copy.", "error");
@@ -870,7 +864,6 @@ async function buildCard(result, priorHistory, profile) {
     // Add Mean Score Benchmark Line
     const avgScore = result.meanMarks || 0;
     if (avgScore > 0) {
-      chartWrap.dataset.mean = avgScore;
       chartWrap.style.position = "relative";
       const ghostCol = el("div", {
         style: "position: absolute; top: 16px; bottom: 0; left: 8px; right: 8px; display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; z-index: 0;"

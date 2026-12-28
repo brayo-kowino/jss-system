@@ -48,6 +48,13 @@ vi.mock("../../js/error-handler.js", () => ({
 vi.mock("../../views/login.js", () => ({ render: () => document.createElement("form") }));
 vi.mock("../../views/support.js", () => ({ render: state.supportView, init: undefined }));
 vi.mock("../../views/dashboard.js", () => ({ render: state.dashboardView, init: state.dashboardInit }));
+vi.mock("html2canvas-pro", () => ({
+  default: async () => ({
+    width: 2520,
+    height: 3300,
+    toBlob: done => done(new Blob(["canvas image"], { type: "image/jpeg" })),
+  }),
+}));
 
 import { renderRoute } from "../../js/router.js";
 import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";

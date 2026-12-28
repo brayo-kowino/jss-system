@@ -62,13 +62,19 @@ describe("PDF Utility (pdf.util.js)", () => {
     expect(blob.type).toBe("application/pdf");
   });
 
-  it("keeps stalled images and unrelated workspace UI out of the print clone", async () => {
+  it("prints the original report layout without reloading linked styles or stalled images", async () => {
+    const style = document.createElement("style");
+    style.textContent = ".report-card__banner { background: #e9f0f6; }";
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    document.head.append(style, link);
     const workspace = document.createElement("main");
     workspace.innerHTML = `
       <aside><img src="/unrelated.png"></aside>
       <div class="report-card">
-        <p>Student A</p>
+        <p class="report-card__banner">Student A</p>
         <img src="/pending.png">
+        <textarea>Saved remark</textarea>
         <button class="no-print">Save remarks</button>
       </div>
     `;
@@ -77,18 +83,35 @@ describe("PDF Utility (pdf.util.js)", () => {
       const card = workspace.querySelector(".report-card");
       const pending = card.querySelector("img");
       Object.defineProperty(pending, "complete", { value: false });
+      card.querySelector("textarea").value = "Edited remark";
       await renderElementToPdfBlob(card, { imageTimeout: 0 });
-      const { ignoreElements, iframeContainer } = vi.mocked(html2canvas).mock.lastCall[1];
+      const [source, { ignoreElements, iframeContainer, onclone }] = vi.mocked(html2canvas).mock.lastCall;
 
       expect(ignoreElements(document.head)).toBe(false);
-      expect(ignoreElements(workspace)).toBe(false);
-      expect(ignoreElements(card.querySelector("p"))).toBe(false);
+      expect(ignoreElements(link)).toBe(true);
+      expect(ignoreElements(source.parentElement)).toBe(false);
+      expect(ignoreElements(source.querySelector("p"))).toBe(false);
       expect(ignoreElements(workspace.querySelector("aside"))).toBe(true);
-      expect(ignoreElements(pending)).toBe(true);
-      expect(ignoreElements(card.querySelector("button"))).toBe(true);
+      expect(source.querySelector("img").hasAttribute("src")).toBe(false);
+      expect(source.querySelector("img").style.visibility).toBe("hidden");
+      expect(pending.getAttribute("src")).toBe("/pending.png");
+      expect(ignoreElements(source.querySelector("button"))).toBe(true);
+      expect(source.isConnected).toBe(false);
       expect(iframeContainer.isConnected).toBe(false);
+
+      const clonedDoc = document.implementation.createHTMLDocument();
+      const clonedCard = clonedDoc.importNode(source, true);
+      clonedCard.querySelector("textarea").value = source.querySelector("textarea").value;
+      clonedDoc.body.append(clonedCard);
+      await onclone(clonedDoc, clonedCard);
+      expect(clonedDoc.head.textContent).toContain(".report-card__banner");
+      expect(clonedCard.style.width).toBe("840px");
+      expect(clonedCard.textContent).toContain("Edited remark");
+      expect(clonedCard.querySelector("textarea")).toBeNull();
     } finally {
       workspace.remove();
+      style.remove();
+      link.remove();
     }
   });
 });

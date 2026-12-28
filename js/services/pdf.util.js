@@ -1,5 +1,6 @@
 import { flattenFilename, triggerBlobDownload } from "./file-download.js";
 import { packZipWithWorker } from "./export-worker.client.js";
+import { applyReportPrintStyles, prepareReportPrintSource } from "./report-print-source.js";
 
 let libsPromise = null;
 
@@ -75,10 +76,12 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   const { ownerDocument } = node;
   const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
   await waitForPdfImages(liveImgs, imageTimeout);
+  const report = node.classList?.contains("report-card") ? prepareReportPrintSource(node) : null;
+  const source = report?.node || node;
 
   // Inline available images for the canvas renderer.
   const inlinedMap = new Map();
-  for (const img of liveImgs) {
+  for (const img of report ? [] : liveImgs) {
     const src = img.currentSrc || img.src;
     if (src && !src.startsWith("data:") && img.complete && img.naturalWidth > 0) {
       try {
@@ -111,11 +114,13 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     // html2canvas waits for cloned images before onclone runs. Keep the
     // stylesheet and ancestor context, and skip unrelated UI and pending images.
     ignoreElements: (el) => {
-      if (el.contains(node) || ownerDocument.head?.contains(el)) return false;
-      if (!node.contains(el) || el.classList?.contains("no-print")) return true;
+      if (el.contains(source) || el === ownerDocument.head) return false;
+      if (ownerDocument.head?.contains(el)) return Boolean(report);
+      if (!source.contains(el) || el.classList?.contains("no-print")) return true;
+      if (report) return false;
       return el.localName === "img" && !el.complete;
     },
-    onclone: (clonedDoc, clonedElement) => {
+    onclone: async (clonedDoc, clonedElement) => {
       // 1. Force a clean, unconstrained print width so tables never wrap or clip
       clonedElement.style.width = `${targetWidth}px`;
       clonedElement.style.maxWidth = `${targetWidth}px`;
@@ -159,7 +164,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
           img.src = inlined;
         }
       });
-
+      if (report) await applyReportPrintStyles(clonedDoc, clonedElement, report.styles, imageTimeout);
     },
   };
 
@@ -169,11 +174,12 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("The document renderer timed out.")), 30000);
     });
-    canvas = await Promise.race([html2canvas(node, canvasOptions), timeout]);
+    canvas = await Promise.race([html2canvas(source, canvasOptions), timeout]);
   } finally {
     clearTimeout(timer);
     controller.abort();
     iframeContainer.remove();
+    report?.remove();
   }
 
   onStatus?.("building_pdf");
