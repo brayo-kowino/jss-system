@@ -12,11 +12,12 @@ import {
 } from "../js/services/grading.service.js";
 import { downloadElementAsPdf, downloadPdfsAsZip } from "../js/services/pdf.util.js";
 import { savedModesPanel } from "../js/components/saved-modes-panel.js";
-import { el, icon, toast, formatDate, skeleton, spinner, busyButton } from "../js/utils.js";
+import { el, icon, toast, skeleton, spinner, busyButton } from "../js/utils.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
 import { isStarterPlan } from "../js/services/subscription.service.js";
 import { getTeacherByUserId, getTeacherByEmail, listTeachers } from "../js/services/teacher.service.js";
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "../js/services/smart-remarks.util.js";
+import { reportCalendar } from "../js/services/report-context.js";
 import { workspaceOption, workspacePeriod } from "../js/services/workspace-selection.js";
 import { workspaceResults } from "../js/components/workspace-results.js";
 
@@ -934,12 +935,14 @@ async function buildCard(result, priorHistory, profile) {
   const defaultPrincipalRemark = getSmartPrincipalRemark(result);
   const effectiveTeacherRemark = result.teacherRemark || defaultTeacherRemark;
   const effectivePrincipalRemark = result.principalRemark || defaultPrincipalRemark;
+  const calendar = reportCalendar(result, settings);
 
-  const teacherBox = remarkBox("Class Teacher Remarks", effectiveTeacherRemark, canEditTeacher, { name: classTeacherName, title: "Class Teacher" });
+  const teacherBox = remarkBox("Class Teacher Remarks", effectiveTeacherRemark, canEditTeacher,
+    { name: classTeacherName, title: "Class Teacher" }, { reportDate: calendar.signatureDate });
   const principalBox = remarkBox("Principal Remarks", effectivePrincipalRemark, canEditPrincipal, {
     name: settings.principalName,
     title: settings.principalTitle || "Principal",
-  }, { isPrincipal: true });
+  }, { isPrincipal: true, reportDate: calendar.signatureDate });
   card.append(el("div", { class: "report-card__remarks" }, [teacherBox.node, principalBox.node]));
 
   if (canEditTeacher || canEditPrincipal) {
@@ -966,13 +969,9 @@ async function buildCard(result, priorHistory, profile) {
     );
   }
 
-  // Term dates
-  card.append(
-    el("div", { class: "report-card__dates" }, [
-      el("span", {}, `School Closes On: ${settings.closingDate ? formatDate(settings.closingDate) : "N/A"}`),
-      el("span", {}, `Next Term Begins: ${settings.openingDate ? formatDate(settings.openingDate) : "N/A"}`),
-    ])
-  );
+  if (calendar.notices.length) {
+    card.append(el("div", { class: "report-card__dates" }, calendar.notices.map((notice) => el("span", {}, notice))));
+  }
 
   return card;
 }
@@ -1004,7 +1003,7 @@ function infoTable(rows) {
   return el("table", { class: "report-card__info-table" }, [tbody]);
 }
 
-function remarkBox(title, value, editable, signer, { isPrincipal = false } = {}) {
+function remarkBox(title, value, editable, signer, { isPrincipal = false, reportDate }) {
   const box = el("div", { class: "report-card__remark-box" });
   box.append(el("h4", {}, title));
   let control;
@@ -1015,8 +1014,6 @@ function remarkBox(title, value, editable, signer, { isPrincipal = false } = {})
     control = el("p", { class: "text-sm", style: "min-height:48px; color:var(--color-ink); margin:0;" }, value || "No remarks recorded.");
   }
   box.append(control);
-
-  const reportDate = settings?.closingDate ? formatDate(settings.closingDate) : formatDate(new Date());
 
   const sigUrl = isPrincipal ? settings?.principalSignatureUrl : settings?.teacherSignatureUrl;
   const signerName = signer?.name || (isPrincipal ? (settings?.principalName || "Principal") : "Class Teacher");

@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
   supportView: vi.fn(), dashboardView: vi.fn(), dashboardInit: vi.fn(), fatalError: vi.fn(),
   assetSession: vi.fn(), inlineError: vi.fn(), reportError: vi.fn(),
+  reportMode: "midterm",
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -25,19 +26,23 @@ vi.mock("../../js/services/academic.service.js", () => ({
   listClasses: async () => [{ grade: "Grade 7", streams: [] }],
 }));
 vi.mock("../../js/services/settings.service.js", () => ({
-  getSchoolSettings: async () => ({ schoolName: "Example Academy", currentAcademicYear: "2027", currentTerm: "Term 1" }),
+  getSchoolSettings: async () => ({
+    schoolName: "Example Academy", currentAcademicYear: "2027", currentTerm: "Term 1",
+    closingDate: "2027-04-02", openingDate: "2027-04-12",
+  }),
 }));
 vi.mock("../../js/services/teacher.service.js", () => ({ listTeachers: async () => [] }));
 vi.mock("../../js/services/grading.service.js", () => ({
   REPORT_MODES: ["midterm", "endterm", "average"],
   listResultsByPeriod: async () => [{
     fullName: "Sample Learner", studentId: "learner", admissionNumber: "008", grade: "Grade 7",
-    term: "Term 1", academicYear: "2027", reportMode: "midterm", overallPosition: 1, classSize: 1,
+    term: "Term 1", academicYear: "2027", reportMode: state.reportMode, overallPosition: 1, classSize: 1,
+    computedAt: "2027-02-12",
     meanMarks: 74, meanGrade: "ME1", totalMarks: 74, totalOutOf: 100, totalPoints: 6,
     subjects: [{ code: "MATH", name: "Mathematics", average: 74, grade: "ME1", points: 6, position: 1 }],
   }],
   listResultsForStudent: async () => [],
-  summarizeSavedModes: () => [{ reportMode: "midterm", count: 1, latestComputedAt: 0 }],
+  summarizeSavedModes: () => [{ reportMode: state.reportMode, count: 1, latestComputedAt: 0 }],
   reportModeLabel: mode => mode.toUpperCase(),
   positionScopeLabel: () => "Overall Position",
 }));
@@ -62,6 +67,7 @@ import { stopShellListeners } from "../../js/components/shell.js";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  state.reportMode = "midterm";
   history.replaceState(null, "", "/app/#/support");
   document.body.innerHTML = '<div id="app"></div>';
   state.profile.mockReturnValue({ uid: "staff", role: "admin", schoolId: "school" });
@@ -89,7 +95,8 @@ afterEach(() => {
 });
 
 describe("Routing during startup", () => {
-  it("opens a saved report from the Reports route and downloads its PDF", async () => {
+  it.each(["midterm", "endterm"])("opens a %s report with the matching calendar and downloads its PDF", async (mode) => {
+    state.reportMode = mode;
     state.school.mockReturnValue({ id: "school" });
     history.replaceState(null, "", "/app/#/reports");
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
@@ -100,6 +107,18 @@ describe("Routing during startup", () => {
     await vi.waitFor(() => expect(document.querySelector(".reports-table tbody")?.textContent).toContain("Sample Learner"));
     document.querySelector(".reports-table tbody button").click();
     await vi.waitFor(() => expect(document.querySelector(".report-card")?.textContent).toContain("Example Academy"));
+    const card = document.querySelector(".report-card");
+    if (mode === "midterm") {
+      expect(card.querySelector(".report-card__dates")).toBeNull();
+      expect(card.querySelector(".report-card__sign-line").textContent).toContain("12 Feb 2027");
+      [...document.querySelectorAll(".single-card-view button")]
+        .find(button => button.textContent.includes("Auto-Generate Remarks")).click();
+      const remarks = [...card.querySelectorAll("textarea")].map((field) => field.value).join(" ");
+      expect(remarks).not.toMatch(/next term|last term|holiday/i);
+    } else {
+      expect(card.querySelector(".report-card__dates").textContent).toContain("School Closes On: 02 Apr 2027");
+      expect(card.querySelector(".report-card__dates").textContent).toContain("Next Term Begins: 12 Apr 2027");
+    }
     [...document.querySelectorAll(".single-card-view button")]
       .find(button => button.textContent.includes("Download PDF")).click();
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());

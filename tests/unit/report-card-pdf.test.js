@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import { renderAlumniCertificatePdf } from "../../js/services/alumni-pdf.js";
 import { downloadPdfsAsZip } from "../../js/services/pdf.util.js";
+import { renderReportCardVectorPdf } from "../../js/services/pdf-vector.util.js";
 
 vi.mock("../../js/services/alumni.service.js", () => ({
   CERTIFICATE_TYPES: { leaving: "School Leaving Certificate", graduation: "Graduation Certificate" },
@@ -24,6 +25,31 @@ async function readPdf(blob) {
   const content = streams.map(([, data]) => inflateSync(Buffer.from(data, "latin1")).toString("latin1")).join("\n");
   return { raw, content };
 }
+
+it.each([
+  ["midterm", "Term 1", false],
+  ["cat", "Term 1", false],
+  ["endterm", "Term 1", true],
+  ["average", "Term 1", true],
+  ["endterm", "Term 2", false],
+])("prints applicable calendar dates for %s, %s", async (reportMode, term, showDates) => {
+  const blob = await renderReportCardVectorPdf({
+    fullName: "Sample Learner", grade: "Grade 7", term, academicYear: "2027", reportMode,
+    computedAt: "2027-02-12", meanGrade: "ME1", meanMarks: 64,
+    _reportModeLabel: reportMode.toUpperCase(), _positionScopeLabel: "Overall Position",
+  }, {
+    schoolName: "Sample School", currentTerm: "Term 1", currentAcademicYear: "2027",
+    closingDate: "2027-04-02", openingDate: "2027-04-12",
+  });
+  const { content } = await readPdf(blob);
+  if (showDates) {
+    expect(content).toContain("School Closes On: 02 Apr 2027");
+    expect(content).toContain("Next Term Begins: 12 Apr 2027");
+  } else {
+    expect(content).not.toMatch(/School Closes On|Next Term Begins|02 Apr 2027/);
+    expect(content).toContain("Date: 12 Feb 2027");
+  }
+});
 
 it("produces a landscape alumni certificate without mounting a preview", async () => {
   const font = readFileSync("assets/certificate-font/GreatVibes-Regular.ttf");

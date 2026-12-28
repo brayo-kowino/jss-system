@@ -72,7 +72,8 @@ export function gradeFor(score, gradingScale) {
 export function reportModeLabel(mode) {
   if (mode === "midterm") return "MIDTERM";
   if (mode === "endterm") return "ENDTERM";
-  return "ENDTERM AVG";
+  if (!mode || mode === "average") return "ENDTERM AVG";
+  return String(mode).replace(/[_-]+/g, " ").toUpperCase();
 }
 
 // Every compute now ranks each student in BOTH scopes at once - within

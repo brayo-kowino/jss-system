@@ -1,5 +1,5 @@
-import { formatDate } from "../utils.js";
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "./smart-remarks.util.js";
+import { reportCalendar } from "./report-context.js";
 
 let jsPDFPromise = null;
 export function loadJsPDF() {
@@ -257,7 +257,7 @@ export async function renderReportCardVectorPdf(reportData, settings, opts = {})
   currentY += 16;
   
   // 6. Remarks Section
-  const reportDate = settings?.closingDate ? formatDate(settings.closingDate) : formatDate(new Date());
+  const calendar = reportCalendar(reportData, settings, opts);
   const drawRemarkBox = (title, content, signer, titleRole, sigUrl) => {
     if (currentY > A4_H - 120) { doc.addPage(); currentY = MARGIN_TOP; }
     doc.setFont("helvetica", "bold");
@@ -293,7 +293,7 @@ export async function renderReportCardVectorPdf(reportData, settings, opts = {})
     currentY += 14;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
-    doc.text(`Sign: .......................................   Date: ${reportDate}`, MARGIN_X, currentY);
+    doc.text(`Sign: .......................................   Date: ${calendar.signatureDate}`, MARGIN_X, currentY);
     doc.setFont("helvetica", "bold");
     if (signer) {
       doc.text(`${signer}, ${titleRole}`, MARGIN_X, currentY + 12);
@@ -309,13 +309,11 @@ export async function renderReportCardVectorPdf(reportData, settings, opts = {})
   drawRemarkBox("Principal Remarks", principalRemark, settings.principalName || "", settings.principalTitle || "Principal", settings.principalSignatureUrl);
   
   // 7. Term Dates
-  if (settings.closingDate || settings.openingDate) {
+  if (calendar.notices.length) {
+    if (currentY > A4_H - MARGIN_TOP) { doc.addPage(); currentY = MARGIN_TOP; }
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
-    const dates = [];
-    if (settings.closingDate) dates.push(`School Closes On: ${reportData._formatDate(settings.closingDate)}`);
-    if (settings.openingDate) dates.push(`Next Term Begins: ${reportData._formatDate(settings.openingDate)}`);
-    doc.text(dates.join("   |   "), MARGIN_X, currentY);
+    doc.text(calendar.notices.join("   |   "), MARGIN_X, currentY);
   }
   
   return doc.output("blob");

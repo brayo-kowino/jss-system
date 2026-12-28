@@ -1,4 +1,4 @@
-import { formatDate, toDate } from "../utils.js";
+import { toDate } from "../utils.js";
 import { CERTIFICATE_TYPES } from "./alumni.service.js";
 import { positionScopeLabel, reportModeLabel } from "./grading.service.js";
 import { renderReportVectorPdfBlob, triggerBlobDownload } from "./pdf.util.js";
@@ -239,9 +239,9 @@ export async function downloadSavedAlumniReport(result, settings) {
   const isStreamView = Boolean(result.stream);
   const report = await renderReportVectorPdfBlob({
     ...result, _reportModeLabel: reportModeLabel(result.reportMode), _positionScopeLabel: positionScopeLabel(isStreamView),
-    _isStreamView: isStreamView, _formatDate: formatDate,
+    _isStreamView: isStreamView,
   }, {
-    ...settings, closingDate: "", openingDate: "", teacherSignatureUrl: "", principalName: "", principalSignatureUrl: "",
+    ...settings, teacherSignatureUrl: "", principalName: "", principalSignatureUrl: "",
   }, { historical: true });
   triggerBlobDownload(report, `${result.admissionNumber || result.studentId}_${result.term}_${result.academicYear}_${result.reportMode || "average"}.pdf`);
 }
