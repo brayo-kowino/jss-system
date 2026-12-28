@@ -1,7 +1,6 @@
 import { el, icon, toast, busyButton } from "../utils.js";
 import { openModal } from "./modal.js";
 import { saveSchoolSettings } from "../services/settings.service.js";
-import { invalidateSchoolSettingsCache } from "./shell.js";
 
 /**
  * Mobile-first touchscreen signature collection modal for Principal & Class Teacher signatures.
@@ -365,7 +364,6 @@ export function openSignaturePadModal({ settings, profile, activeRole = "princip
       if (settings) {
         settings[fieldName] = dataUrl;
       }
-      invalidateSchoolSettingsCache();
 
       toast(`${currentRole === "principal" ? "Head of Institution" : "Class Teacher"} signature saved.`, "success");
       updatePreview();

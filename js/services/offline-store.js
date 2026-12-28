@@ -13,7 +13,7 @@ let problem = "";
 let deadline;
 let suspended = false;
 const pick = (data, fields) => Object.fromEntries(fields.filter(field => field in data).map(field => [field, data[field]]));
-const schoolFields = ["id", "schoolName", "logoUrl", "themeColor", "secondaryColor", "status", "subscriptionStatus",
+const schoolFields = ["id", "schoolName", "motto", "logoUrl", "themeColor", "secondaryColor", "themeId", "status", "subscriptionStatus",
   "subscriptionExpiresAt", "subscriptionPlan", "trialExpiresAt", "currentAcademicYear", "currentTerm", "terms",
   "gradingScale", "curriculumMode", "canComputeOrGenerate", "termBegins", "closingDate", "openingDate"];
 function forStorage(key, value) {

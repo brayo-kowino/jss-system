@@ -1,7 +1,7 @@
 import { getSchoolSettings, saveSchoolSettings, saveSchoolBrandingSettings, saveNotificationProviders, uploadSchoolLogo, isSlugAvailable, slugify, SLUG_PREFIX } from "../js/services/settings.service.js";
 import { normalizePublicOfficeEmail, normalizePublicOfficePhone } from "../js/services/public-office-contact.js";
 import { activateSubscription, getSubscriptionState, SUBSCRIPTION_PLANS, REVOKE_REASONS, isStarterPlan } from "../js/services/subscription.service.js";
-import { invalidateSchoolSettingsCache, refreshSchoolChrome, showApprovalModal } from "../js/components/shell.js";
+import { showApprovalModal } from "../js/components/shell.js";
 import { deriveDarkPalette, deriveLightPalette } from "../js/theme-engine.js";
 import { getCurrentSchoolId, refreshCurrentSchool, getCurrentProfile } from "../js/services/auth.service.js";
 import { THEME_PRESETS, matchThemeId } from "../js/theme-presets.js";
@@ -787,7 +787,6 @@ function buildSignatureStudioGrid(profile) {
         try {
           await saveSchoolSettings(profile.uid, { [key]: "" });
           settings[key] = "";
-          invalidateSchoolSettingsCache();
           toast("Signature removed.", "success");
         } catch (error) {
           toast(error.message || "Could not remove the signature.", "error");
@@ -886,7 +885,6 @@ function buildCalendarTab(profile) {
         currentTerm: activeTerm.value,
         ...termDates,
       });
-      invalidateSchoolSettingsCache();
       toast("Academic calendar saved.", "success");
     } catch (error) {
       toast(error.message || "Could not save academic calendar.", "error");
@@ -1157,7 +1155,6 @@ export function init({ profile }) {
       };
       await saveSchoolBrandingSettings(profile.uid, updatedProfile);
       Object.assign(settings, updatedProfile);
-      await refreshSchoolChrome();
       loginLinkUI?.refreshDirtyState();
       toast("School profile saved.", "success");
     } catch (err) {
@@ -1263,7 +1260,6 @@ export function init({ profile }) {
       settings.themeColor = themeColor;
       settings.secondaryColor = secondaryColor;
       settings.themeId = themeId;
-      await refreshSchoolChrome();
       if (logoInput.files[0] === logoFile) {
         logoInput.value = "";
         logoPreview.replaceChildren(brandingLogo(logoUrl));
@@ -1289,7 +1285,6 @@ export function init({ profile }) {
         deputyPrincipalName: val("deputyPrincipalName"),
         deputyPrincipalTitle: val("deputyPrincipalTitle") || "Deputy Principal",
       });
-      invalidateSchoolSettingsCache();
       toast("Leadership details saved.", "success");
     } catch (err) {
       toast(err.message || "Could not save leadership details.", "error");
@@ -1315,7 +1310,6 @@ export function init({ profile }) {
         }))
         .filter((r) => r.grade || r.remark || r.min || r.max);
       await saveSchoolSettings(profile.uid, { gradingScale: rows });
-      invalidateSchoolSettingsCache();
       toast("Grading scale saved.", "success");
     } catch (err) {
       toast(err.message || "Could not save grading scale.", "error");
@@ -1339,7 +1333,6 @@ export function init({ profile }) {
         }
       };
       settings.notificationProviders = await saveNotificationProviders(profile.uid, notificationProviders, settings.notificationProviders);
-      invalidateSchoolSettingsCache();
       toast("Notification providers saved.", "success");
     } catch (err) {
       toast(err.message || "Could not save notification providers.", "error");
@@ -1359,7 +1352,6 @@ export function init({ profile }) {
       settings.subscriptionStatus = result.subscriptionStatus;
       settings.subscriptionPlan = result.subscriptionPlan;
       settings.subscriptionExpiresAt = result.subscriptionExpiresAt;
-      invalidateSchoolSettingsCache();
       await refreshCurrentSchool();
       toast("Subscription activated.", "success");
       const { renderRoute } = await import("../js/router.js");

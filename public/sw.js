@@ -194,6 +194,31 @@ async function cacheFirst(request, cacheName) {
   }
 }
 
+// Only versioned public school logos qualify. The upload service returns a
+// new URL when a logo changes, so a new logo never matches an old cache entry.
+function isPublicSchoolLogo(request, url) {
+  return request.destination === "image" && !url.search &&
+    /^\/xtselsxh\/image\/upload\/v\d+\/schools\/[\w-]+\/logo\/[\w-]+\.(png|jpe?g|webp|gif|svg|avif|ico)$/i.test(url.pathname);
+}
+
+async function schoolLogo(event) {
+  const { request } = event;
+  const cache = await caches.open(RUNTIME_CACHE).catch(() => null);
+  const cached = await cache?.match(request).catch(() => null);
+  if (cached) return cached;
+  try {
+    // CORS lets us check the response before storing it, even when the image
+    // element made a no-cors request.
+    const response = await fetch(request, { mode: "cors", credentials: "omit", redirect: "error" });
+    if (cache && response.ok && response.headers.get("content-type")?.startsWith("image/")) {
+      event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+    }
+    return response;
+  } catch {
+    return fetch(request, { cache: "no-store" }).catch(offlineImageFallbackResponse);
+  }
+}
+
 async function workspaceAsset(event) {
   const { request } = event;
   // A server denial must take precedence over a cached offline copy.
@@ -272,7 +297,9 @@ self.addEventListener("fetch", (event) => {
   // Cloudinary, subscription functions) goes straight to the network.
   if (url.origin !== self.location.origin) {
     if (url.hostname === "res.cloudinary.com") {
-      event.respondWith(fetch(request, { cache: "no-store" }).catch(() => offlineAvatarFallbackResponse()));
+      event.respondWith(isPublicSchoolLogo(request, url)
+        ? schoolLogo(event)
+        : fetch(request, { cache: "no-store" }).catch(offlineAvatarFallbackResponse));
       return;
     }
     if (BUILD_ASSETS.includes(url.href)) {

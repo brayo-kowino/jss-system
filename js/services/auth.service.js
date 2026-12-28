@@ -193,6 +193,15 @@ function watchCurrentUser(uid) {
   });
 }
 
+function updateCurrentSchool(school) {
+  if (JSON.stringify(currentSchool) === JSON.stringify(school)) return;
+  currentSchool = school;
+  invalidate("school_settings:" + school.id);
+  window.dispatchEvent(new Event("school-changed"));
+  if (!getSubscriptionState(school).active) void forgetWorkspace().catch(() => {});
+  else if (liveSession) void updateLease(liveSession, currentProfile);
+}
+
 function watchCurrentSchool(schoolId, onChange) {
   unsubscribeSchoolListener?.();
   let prevLockState = null;
@@ -235,14 +244,7 @@ function watchCurrentSchool(schoolId, onChange) {
       if (currentProfile?.schoolId !== schoolId || snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) return;
       if (snap.exists()) {
         const newData = snap.data();
-        const changed = JSON.stringify(currentSchool) !== JSON.stringify({ ...newData, id: schoolId });
-        if (changed) currentSchool = { ...newData, id: schoolId };
-        if (changed) {
-          invalidate("school_settings:" + schoolId);
-          window.dispatchEvent(new Event("school-changed"));
-          if (!getSubscriptionState(currentSchool).active) void forgetWorkspace().catch(() => {});
-          else if (liveSession) void updateLease(liveSession, currentProfile);
-        }
+        updateCurrentSchool({ ...newData, id: schoolId });
 
         scheduleExpiry();
         const newLockState = getLockState(newData);
@@ -342,6 +344,7 @@ async function resolveSession(user, reconnect = false) {
     await forgetWorkspace().catch(() => {});
     if (!current()) return;
   }
+  const schoolChanged = unchanged && JSON.stringify(currentSchool) !== JSON.stringify(session.school);
   currentProfile = session.profile;
   currentSchool = session.school;
   syncSchoolIdCookie(currentProfile.schoolId);
@@ -356,6 +359,7 @@ async function resolveSession(user, reconnect = false) {
       if (!gate && unchanged && !currentProfile.mustChangePassword && getSubscriptionState(currentSchool).active
           && ["/marks", "/attendance"].includes(location.hash.slice(1).split("?")[0]) && document.querySelector(".shell")
           && !document.querySelector(".shell .empty-state, .shell .error-card, .shell [data-offline-page]")) {
+        if (schoolChanged) window.dispatchEvent(new Event("school-changed"));
         return;
       }
     }
@@ -373,8 +377,17 @@ export function onAuthChange(callback) {
   return () => { attempt++; stopWatching(); off(); authCallback = null; };
 }
 
-async function updateLease(user, profile) {
-  if (user !== auth.currentUser || user !== liveSession || !currentProfile || scopeOf(profile) !== scopeOf(currentProfile)) return;
+let leaseUpdate = Promise.resolve();
+function updateLease(user, profile) {
+  const update = leaseUpdate.then(() => writeLease(user, profile));
+  leaseUpdate = update.catch(() => {});
+  return update;
+}
+
+async function writeLease(user, profile) {
+  const current = () => user === auth.currentUser && user === liveSession
+    && currentProfile && scopeOf(profile) === scopeOf(currentProfile);
+  if (!current()) return;
   if (profile.mustChangePassword || !getSubscriptionState(currentSchool).active || profile.status !== "active"
       || profile.role === "super_admin" || !profile.schoolId || profile.schoolId !== currentSchool?.id) {
     await forgetWorkspace().catch(() => {});
@@ -382,9 +395,10 @@ async function updateLease(user, profile) {
   }
   if (!pendingConsent && !offlineState().suspended && currentSchool === savedSchool && user === savedUser) return;
   try {
-    const { claims } = await user.getIdTokenResult();
-    if (user !== liveSession || profile.uid !== currentProfile?.uid || !currentSchool) return;
-    const expiry = currentSchool.subscriptionStatus === "trial" ? currentSchool.trialExpiresAt : currentSchool.subscriptionExpiresAt;
+    const { claims } = await bounded(user.getIdTokenResult(), 3500);
+    if (!current() || !getSubscriptionState(currentSchool).active) return;
+    const school = currentSchool;
+    const expiry = school.subscriptionStatus === "trial" ? school.trialExpiresAt : school.subscriptionExpiresAt;
     let until = Math.min(Date.now() + 86400000, expiry?.toMillis?.() ?? Date.parse(expiry));
     if (profile.role === "admin" || profile.twoFactorEnabled) {
       if (claims.firebase?.sign_in_provider !== "custom" || claims.sessionVersion !== 2 ||
@@ -392,8 +406,9 @@ async function updateLease(user, profile) {
       if (profile.role === "admin") until = Math.min(until, claims.deviceApprovedUntilMs || 0);
       if (profile.twoFactorEnabled) until = Math.min(until, claims.twoFactorVerifiedUntilMs || 0);
     }
-    const stored = await rememberWorkspace(user, profile, currentSchool, until, pendingConsent);
-    savedSchool = currentSchool;
+    const stored = await rememberWorkspace(user, profile, school, until, pendingConsent);
+    if (!current()) return;
+    savedSchool = school;
     savedUser = user;
     if (!stored && pendingConsent) window.dispatchEvent(new Event("offline-storage-failed"));
     pendingConsent = false;
@@ -450,11 +465,13 @@ export async function refreshCurrentSchool() {
   if (!currentProfile?.schoolId) return null;
   try {
     const owner = currentProfile;
+    const previous = currentSchool;
     const school = await bounded(fetchSchool(owner.schoolId));
     if (owner !== currentProfile) return null;
-    currentSchool = school;
+    if (previous !== currentSchool) return currentSchool;
+    if (school) updateCurrentSchool(school);
+    else currentSchool = null;
     if (currentSchool) {
-      invalidate("school_settings:" + owner.schoolId);
       if (!unsubscribeSchoolListener && typeof navigator !== "undefined" && navigator.onLine) {
         watchCurrentSchool(currentProfile.schoolId, () => {
           import("../router.js").then(({ renderRoute }) => renderRoute()).catch(() => {});

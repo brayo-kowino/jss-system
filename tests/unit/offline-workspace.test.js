@@ -136,6 +136,30 @@ it("requires explicit consent, a matching session, active account and valid dead
   await expect(auth.login("test@example.org", "test")).rejects.toThrow(/Reconnect/);
 });
 
+it("replaces saved school settings after a confirmed change", async () => {
+  await auth.login("test@example.org", "test", true);
+  await fake.change(user);
+  const listen = fake.listeners.get("schools/S");
+  const key = "school_settings:S";
+  await cache.cached(key, 60000, async () => school);
+
+  const changed = { ...school, schoolName: "New Name", currentTerm: "Term 2", themeId: "custom", principalSignatureUrl: "private" };
+  listen({ ...snapshot(changed), metadata: { fromCache: true } });
+  expect(cache.getLastKnown(key)).toEqual(school);
+  const saved = new Promise(resolve => window.addEventListener("workspace-change", resolve, { once: true }));
+  listen(snapshot({ ...changed, schoolName: "Previous Name" }));
+  listen(snapshot(changed));
+  expect(cache.getLastKnown(key)).toBeUndefined();
+  await saved;
+
+  off();
+  online(false);
+  await boot();
+  await fake.change(user);
+  expect(auth.getCurrentSchool()).toMatchObject({ schoolName: "New Name", currentTerm: "Term 2", themeId: "custom" });
+  expect(auth.getCurrentSchool()).not.toHaveProperty("principalSignatureUrl");
+});
+
 it("lets a verified tab keep reading after a disconnect while pausing writes until revalidation", async () => {
   expect(auth.hasVerifiedWorkspace()).toBe(false);
   await auth.login("test@example.org", "test");
