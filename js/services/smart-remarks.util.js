@@ -1,10 +1,10 @@
 /**
- * Smart Remarks Engine v4.0
+ * Smart Remarks Engine v4.1
  * Compositional NLG for JSS / CBC report cards. Zero dependencies, offline, deterministic.
  *
  * Voices: getSmartTeacherRemark, getSmartPrincipalRemark, getSmartSubjectRemark, getSmartParentRemark
- * Class-level: generateClassRemarks (guarantees phrase variety inside a class)
- * QA:          lintRemark (use it in tests; see smartRemarks.test.mjs)
+ * Class-level: generateClassRemarks (spreads phrases across a class)
+ * QA:          lintRemark
  *
  * INPUT (all optional except enough marks/grades to judge performance):
  *   result = {
@@ -19,13 +19,13 @@
  *
  * OPTIONS (all optional):
  *   {
- *     bands,              // override DEFAULT_BANDS (VERIFY against your school / KNEC table)
+ *     bands,              // override DEFAULT_BANDS to match your school's scale
  *     nameOrder,          // "firstFirst" (default) | "surnameFirst"  (used only when no preferredName/firstName)
  *     reportContext,      // "end-of-term" (default) | "mid-term"
- *     includePosition,    // default false. Rank is opt-in and only ever used positively (EE, upper ME, or improvement)
+ *     includePosition,    // default false. Needs a class of 10+; EE/ME only if in the top 35%, or a 3+ place climb
  *     includeAttendance,  // default true
  *     maxWords,           // teacher default 80, principal default 60
- *     fallback,           // returned when there is not enough data (default "" so the UI can leave the box for manual entry)
+ *     fallback,           // returned when there is not enough data (default "")
  *     slotPicker          // internal hook used by generateClassRemarks
  *   }
  */
@@ -35,31 +35,35 @@
 // ---------------------------------------------------------------------------
 
 /**
- * 8-level CBC bands (inclusive minimum mark). These follow the commonly published KNEC JSS table
- * as far as I know, but schools differ: VERIFY and override via options.bands if needed.
+ * 8-level bands (inclusive minimum mark), following the published KNEC KJSEA scale.
+ * If your school uses its own internal scale, pass it in options.bands.
+ * Keep this in step with the grading engine: a supplied grade takes priority over marks.
  */
 export const DEFAULT_BANDS = [
-  { code: "EE1", min: 63 },
-  { code: "EE2", min: 54 },
-  { code: "ME1", min: 45 },
-  { code: "ME2", min: 36 },
-  { code: "AE1", min: 27 },
-  { code: "AE2", min: 18 },
-  { code: "BE1", min: 9 },
+  { code: "EE1", min: 90 },
+  { code: "EE2", min: 75 },
+  { code: "ME1", min: 58 },
+  { code: "ME2", min: 41 },
+  { code: "AE1", min: 31 },
+  { code: "AE2", min: 21 },
+  { code: "BE1", min: 11 },
   { code: "BE2", min: 1 },
 ];
 
 const RANK = { BE: 0, AE: 1, ME: 2, EE: 3 };
+
+const MIN_CLASS_FOR_POSITION = 10;
+const TOP_SHARE_FOR_POSITION = 0.35;
 
 const CONTEXTS = {
   "end-of-term": { ahead: "next term", breakWord: "the holiday" },
   "mid-term": { ahead: "in the weeks ahead", breakWord: "the mid-term break" },
 };
 
-/** Synonyms are written as {token} inside templates and resolved last, so grammar can't break. */
+/** Synonyms are written as {token} inside templates and resolved after picking. */
 export const SYNONYMS = {
   effort: ["diligence", "effort", "application", "commitment"],
-  excellence: ["excellence", "outstanding mastery", "a high standard of work", "strong all-round mastery"],
+  excellence: ["excellence", "outstanding mastery", "a high standard of work"],
   commendable: ["commendable", "creditable", "admirable", "noteworthy", "encouraging"],
 };
 
@@ -99,7 +103,7 @@ export function parseSubjectMeta(rawName) {
 // Deterministic randomness
 // ---------------------------------------------------------------------------
 
-/** FNV-1a seed -> mulberry32 PRNG. Independent draws, stable for a fixed call order. */
+/** FNV-1a seed -> mulberry32 PRNG. Stable for a fixed call order. */
 export function createRng(seedStr) {
   let h = 2166136261;
   const str = String(seedStr ?? "seed");
@@ -173,8 +177,10 @@ function getOrdinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+/** Only re-cases ALL CAPS or all lowercase names, so "Ng'ang'a" and "McOdhiambo" stay as typed. */
 function titleCase(s) {
-  return s.toLowerCase().replace(/(^|[-'\s])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  return s.toLowerCase().replace(/(^[od]'|^|-)([a-z])/g, (m, a, b) => a.toUpperCase() + b.toUpperCase());
 }
 
 function joinNames(a, b) {
@@ -278,6 +284,10 @@ export function getLearnerProfile(result, options = {}) {
   const subTier = level.sub;
   const overallRank = RANK[tier];
 
+  // "Close to Exceeding Expectations" must be true on whichever scale is in use
+  const eeMins = bands.filter((b) => b.code.startsWith("EE")).map((b) => b.min);
+  const nearEE = eeMins.length > 0 && isNum(meanMarks) && meanMarks >= Math.min(...eeMins) - 5;
+
   // Previous term (optional)
   const prevLevel = resolveLevel(result.previousMeanGrade, result.previousMeanMarks, bands);
   const tierChange = prevLevel
@@ -293,7 +303,7 @@ export function getLearnerProfile(result, options = {}) {
   if (trend === "steady" && tierChange === "up") trend = "rising";
   if (trend === "steady" && tierChange === "down") trend = "dropping";
 
-  // Strengths and gaps (judged by CBC level, not raw mark gap)
+  // Strengths and gaps
   const bestSubject = count ? validSubjects[0] : null;
   const secondBest = count > 1 ? validSubjects[1] : null;
   const rawLowest = count > 1 ? validSubjects[count - 1] : null;
@@ -305,7 +315,7 @@ export function getLearnerProfile(result, options = {}) {
     !!s &&
     (
       RANK[s.tier] < overallRank ||
-      scoreSpread >= 20 ||
+      bestSubject.average - s.average >= 20 ||
       (overallRank <= 1 && bestSubject.average - s.average >= 6)
     );
   const needsAttention = isWeak(lowestSubject);
@@ -355,7 +365,7 @@ export function getLearnerProfile(result, options = {}) {
 
   return {
     firstName, pronoun, Pronoun, possessive, Possessive, objPronoun, v, ctx,
-    tier, subTier, tierChange, trend, markDelta, consistency,
+    tier, subTier, tierChange, trend, markDelta, consistency, nearEE,
     meanMarks, bestSubject, secondBest, lowestSubject, secondLowest, needsAttention,
     best: bestSubject ? bestSubject.name : null,
     strengths, strengthsPair, weak, aff, clusterAffinity,
@@ -364,12 +374,29 @@ export function getLearnerProfile(result, options = {}) {
   };
 }
 
-/** Resolve {tokens} (synonyms) last, then tidy whitespace. */
+/** Resolve {tokens} (synonyms), then tidy whitespace and the no-name fallback. */
 function finalize(p, text) {
   return text
     .replace(/\{(\w+)\}/g, (m, k) => (SYNONYMS[k] ? p.free(SYNONYMS[k]) : m))
+    .replace(/([^.!?:\s]\s+)The learner/g, "$1the learner")
     .replace(/\s{2,}/g, " ")
     .trim();
+}
+
+/**
+ * Picks from the phrases that repeat the fewest words already used in this remark,
+ * which stops things like "Outstanding results... Outstanding work...".
+ */
+function pickFresh(p, slot, pool, used) {
+  const ignore = [p.firstName, p.best, p.secondBest?.name, p.lowestSubject?.name, p.secondLowest?.name].filter(Boolean);
+  const stems = (text) => {
+    const clean = ignore.reduce((t, word) => t.split(word).join(" "), text);
+    return (clean.toLowerCase().match(/[a-z]{6,}/g) || []).map((w) => w.slice(0, 6));
+  };
+  const seen = new Set(stems(used));
+  const scores = pool.map((phrase) => stems(phrase).filter((s) => seen.has(s)).length);
+  const lowest = Math.min(...scores);
+  return finalize(p, p.pick(slot, pool.filter((_, i) => scores[i] === lowest)));
 }
 
 function assemble(p, parts, dropOrder, maxWords) {
@@ -387,9 +414,11 @@ function assemble(p, parts, dropOrder, maxWords) {
 // ---------------------------------------------------------------------------
 
 function getPositionClause(p, options) {
-  if (options.includePosition === false || p.position === null || p.total === null) return null;
-  const { position: pos, total, firstName: n, pronoun: he, Possessive: His, objPronoun: him, v } = p;
+  if (options.includePosition !== true || p.position === null || p.total === null) return null;
+  if (p.total < MIN_CLASS_FOR_POSITION) return null;
+  const { position: pos, total, pronoun: he, Possessive: His, objPronoun: him, v } = p;
   const ord = getOrdinal(pos);
+  const inTopShare = pos <= Math.ceil(total * TOP_SHARE_FOR_POSITION);
 
   if (p.positionDelta !== null && p.positionDelta >= 3 && p.trend !== "dropping") {
     return p.pick("teacher.position.up", [
@@ -397,6 +426,7 @@ function getPositionClause(p, options) {
       `This is a ${p.positionDelta}-place improvement, placing ${him} ${ord} out of ${total}.`,
     ]);
   }
+  if (!inTopShare) return null; // never print a low rank on a child's report
   if (p.tier === "EE") {
     if (pos <= 3) {
       return p.pick("teacher.position.eeTop", [
@@ -409,13 +439,13 @@ function getPositionClause(p, options) {
       `A position of ${pos} out of ${total} confirms ${p.possessive} strong results.`,
     ]);
   }
-  if (p.tier === "ME" && pos <= Math.ceil(total * 0.35)) {
+  if (p.tier === "ME") {
     return p.pick("teacher.position.me", [
       `Placed ${ord} out of ${total}, ${he} ${v("hold")} a healthy standing in the class.`,
       `${His} position of ${pos} out of ${total} is a good base to build on.`,
     ]);
   }
-  return null; // never print a low rank on a child's report
+  return null;
 }
 
 function getAttendanceClause(p, options) {
@@ -424,14 +454,14 @@ function getAttendanceClause(p, options) {
   const him = p.objPronoun;
   if (r >= 96) {
     return p.pick("teacher.attendance.high", [
-      `${p.Possessive} excellent attendance; ${r}% attendance supports steady progress.`,
+      `${p.Possessive} attendance of ${r}% is excellent and supports steady progress.`,
       `Regular ${r}% attendance has helped ${him} keep up with lessons.`,
     ]);
   }
   if (r < 80) {
     return p.pick("teacher.attendance.low", [
-      `${r}% attendance this term; catching up on any missed work will help ${him} secure better results.`,
-      `Missed lessons with ${r}% attendance may have affected some results, so catching up on missed work is recommended.`,
+      `Attendance was ${r}% this term, so catching up on missed work will help ${him} secure better results.`,
+      `Attendance of ${r}% may have affected some results, so catching up on missed work is recommended.`,
     ]);
   }
   return null;
@@ -447,7 +477,7 @@ function teacherOpenings(p) {
     EE: {
       base: [
         `${n} has achieved an outstanding result this term.`,
-        `${n} has delivered an exemplary, well-rounded performance.`,
+        `${n} has delivered an exemplary performance.`,
         `Excellent mastery of the curriculum competencies is evident in ${n}'s results.`,
         `${n} has set a high academic standard this term.`,
         `Exceptional {effort} is reflected in ${n}'s results this term.`,
@@ -532,7 +562,7 @@ function teacherOpenings(p) {
 }
 
 function teacherDiagnostics(p) {
-  const { firstName: n, Pronoun: He, pronoun: he, possessive: his, Possessive: His, objPronoun: him, v } = p;
+  const { Pronoun: He, pronoun: he, possessive: his, Possessive: His, objPronoun: him, v } = p;
   const S = p.strengths;
   const W = p.weak;
   const aff = p.aff;
@@ -615,14 +645,16 @@ function teacherClosings(p) {
     return [
       `Keep up this excellent standard ${ctx.ahead}.`,
       `Continue aiming high and taking on more challenging tasks.`,
-      `A strong example of consistent effort; keep it up!`,
+      `Well done, and keep it up!`,
       `Extension work and wider reading will help ${him} keep growing ${ctx.ahead}.`,
     ];
   }
   if (p.tier === "ME") {
     const band =
       p.subTier === 1
-        ? `${n} is close to the Exceeding Expectations band; a little more focus will get ${him} there ${ctx.ahead}.`
+        ? p.nearEE
+          ? `${n} is close to the Exceeding Expectations band; a little more focus will get ${him} there ${ctx.ahead}.`
+          : `Steady revision will help ${n} work towards the Exceeding Expectations band.`
         : `Consistent revision will help ${n} move towards the upper part of the Meeting Expectations band ${ctx.ahead}.`;
     return [
       band,
@@ -654,9 +686,9 @@ export function getSmartTeacherRemark(result, options = {}) {
 
   const op = teacherOpenings(p);
   const dg = teacherDiagnostics(p);
-  const opening = p.pick(`teacher.opening.${p.tier}.${op.key}`, op.pool);
-  const diagnostic = p.pick(`teacher.diagnostic.${p.tier}.${dg.key}`, dg.pool);
-  const closing = p.pick(`teacher.closing.${p.tier}`, teacherClosings(p));
+  const opening = finalize(p, p.pick(`teacher.opening.${p.tier}.${op.key}`, op.pool));
+  const diagnostic = pickFresh(p, `teacher.diagnostic.${p.tier}.${dg.key}`, dg.pool, opening);
+  const closing = pickFresh(p, `teacher.closing.${p.tier}`, teacherClosings(p), `${opening} ${diagnostic}`);
   const attendance = getAttendanceClause(p, options);
   const position = getPositionClause(p, options);
 
@@ -681,7 +713,7 @@ export function getSmartTeacherRemark(result, options = {}) {
 export function getSmartPrincipalRemark(result, options = {}) {
   const p = getLearnerProfile(result, options);
   if (!p) return options.fallback ?? "";
-  const { firstName: n, pronoun: he, possessive: his, ctx } = p;
+  const { firstName: n, pronoun: he, ctx } = p;
   const best = p.best;
 
   const openings = {
@@ -706,10 +738,10 @@ export function getSmartPrincipalRemark(result, options = {}) {
       `Moderate results that can improve with regular practice.`,
     ],
     BE: [
-      `Unsatisfactory results are currently below the expected level.`,
-      `Unsatisfactory results this term show that extra support is needed.`,
-      `${n} needs focused support to reach the expected benchmark.`,
-      `Concerning results show support is needed to help ${n} progress.`,
+      `Results are currently below the expected level.`,
+      `This term's results show that extra support is needed.`,
+      `${n} needs focused support to reach the expected level.`,
+      `With the right support, ${n} can make progress from here.`,
     ],
   };
 
@@ -741,15 +773,15 @@ export function getSmartPrincipalRemark(result, options = {}) {
   const directives = {
     EE: [
       `${n} is warmly commended for this excellent performance.`,
-      `Congratulations to ${n} on a term of excellent results; keep up the momentum ${ctx.ahead}.`,
-      `The school is proud of ${n}'s results; keep up the good work ${ctx.ahead}.`,
+      `Congratulations to ${n}; keep up the momentum ${ctx.ahead}.`,
+      `The school is proud of ${n}; keep up the good work ${ctx.ahead}.`,
       `${n} is encouraged to keep aiming high and to support classmates where possible.`,
     ],
     ME: [
-      `With a little more focus in the weaker areas, ${n} can reach the top band.`,
+      `With a little more focus in the weaker areas, ${n} can reach a higher level.`,
       `${n} is encouraged to keep going and aim higher ${ctx.ahead}.`,
-      `Regular revision and higher personal targets will help ${n} reach even better results.`,
-      `Sustained effort will help ${n} move into the Exceeding Expectations band.`,
+      `Regular revision and higher personal targets will help ${n} do even better.`,
+      `Sustained effort will help ${n} move closer to the Exceeding Expectations band.`,
     ],
     AE: [
       `${n} can achieve more with regular study at home and focused practice in the weaker subjects.`,
@@ -765,11 +797,16 @@ export function getSmartPrincipalRemark(result, options = {}) {
     ],
   };
 
-  const part1 = p.pick(`principal.opening.${p.tier}`, openings[p.tier]);
-  const anchor = anchors ? p.pick(`principal.anchor.${p.tier}`, anchors[p.tier]) : "";
-  const part2 = p.pick(`principal.directive.${p.tier}`, directives[p.tier]);
+  const opening = finalize(p, p.pick(`principal.opening.${p.tier}`, openings[p.tier]));
+  const anchor = anchors ? pickFresh(p, `principal.anchor.${p.tier}`, anchors[p.tier], opening) : "";
+  const directive = pickFresh(p, `principal.directive.${p.tier}`, directives[p.tier], `${opening} ${anchor}`);
 
-  return assemble(p, [["opening", part1], ["anchor", anchor], ["directive", part2]], ["anchor"], options.maxWords || 60);
+  return assemble(
+    p,
+    [["opening", opening], ["anchor", anchor], ["directive", directive]],
+    ["anchor"],
+    options.maxWords || 60
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -790,8 +827,8 @@ export function getSmartSubjectRemark(result, subjectResult, options = {}) {
     EE: [
       `Excellent grasp of the key concepts in ${s}.`,
       `Thorough understanding and strong results in ${s}.`,
-      `Outstanding work demonstrates mastery and analytical competence in ${s}.`,
-      `Exemplary mastery and outstanding analytical competence in ${s}.`,
+      `Very good mastery of ${s}.`,
+      `Impressive work in ${s}; keep it up.`,
     ],
     ME: [
       `Good understanding of the key strands of ${s}.`,
@@ -809,7 +846,7 @@ export function getSmartSubjectRemark(result, subjectResult, options = {}) {
       `Needs remedial support to build the basic concepts in ${s}.`,
       `Step-by-step guidance and regular review in ${s} are recommended.`,
       `Foundational concepts in ${s} should be reviewed with teacher guidance.`,
-      `Struggles remain while building basic skills in ${s}; extra support will help.`,
+      `Still building the basic skills in ${s}; extra support will help.`,
     ],
   };
   return pick(`subject.${lvl.tier}`, pools[lvl.tier]);
@@ -824,6 +861,7 @@ export function getSmartParentRemark(result, options = {}) {
   if (!p) return options.fallback ?? "";
   const { firstName: n, possessive: his, objPronoun: him, ctx } = p;
   const strongIn = p.best ? `with particularly strong results in ${p.best}` : `with strong results across the learning areas`;
+  const meStrongIn = p.best ? `with the best results in ${p.best}` : `with steady results across the learning areas`;
   const W = p.needsAttention ? p.lowestSubject.name : null;
 
   const pools = {
@@ -833,9 +871,9 @@ export function getSmartParentRemark(result, options = {}) {
       `${n} has performed with great distinction. Celebrate ${his} achievement, and keep providing quiet study time and access to books and learning resources at home.`,
     ],
     ME: [
-      `${n} has had a solid term, ${strongIn}.${W ? ` Setting aside about 30 minutes a day to revise ${W} at home will help ${him} move up.` : ` A regular evening revision routine will help ${him} reach even higher results.`}`,
-      `We are pleased with ${n}'s steady progress, ${strongIn}.${W ? ` You can help by checking ${his} homework in ${W} and encouraging short daily practice.` : ` Reviewing assignments together and offering encouragement will build ${his} confidence.`}`,
-      `${n} is meeting expectations, ${strongIn}.${W ? ` Working together to monitor practice in ${W} at home will make a noticeable difference.` : ` A regular revision routine at home and your continued encouragement will help keep ${his} progress going.`}`,
+      `${n} has had a solid term, ${meStrongIn}.${W ? ` Setting aside about 30 minutes a day to revise ${W} at home will help ${him} move up.` : ` A regular evening revision routine will help ${him} reach even higher results.`}`,
+      `We are pleased with ${n}'s steady progress, ${meStrongIn}.${W ? ` You can help by checking ${his} homework in ${W} and encouraging short daily practice.` : ` Reviewing assignments together and offering encouragement will build ${his} confidence.`}`,
+      `${n} is meeting expectations, ${meStrongIn}.${W ? ` Working together to monitor practice in ${W} at home will make a noticeable difference.` : ` A regular revision routine at home and your continued encouragement will help keep ${his} progress going.`}`,
     ],
     AE: [
       `${n} shows promise${p.best ? `, especially in ${p.best}` : ""}, but needs more support${W ? ` in ${W}` : ""}. A quiet, regular home study timetable and checking that homework is completed will help.`,
@@ -852,7 +890,7 @@ export function getSmartParentRemark(result, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Class-level generation (no repeated phrase in a slot until the pool is used up)
+// Class-level generation
 // ---------------------------------------------------------------------------
 
 /**
@@ -895,11 +933,11 @@ export function lintRemark(text) {
   const t = String(text ?? "");
   if (/\$\{/.test(t)) issues.push("unresolved template placeholder");
   if (/\{\w+\}/.test(t)) issues.push("unresolved synonym token");
-  if (/undefined|NaN|null/.test(t)) issues.push("undefined/NaN/null in text");
+  if (/\b(undefined|NaN|null)\b/.test(t)) issues.push("undefined/NaN/null in text");
   if (/\b(\w+)\s+\1\b/i.test(t)) issues.push("repeated word");
   if (/\b(\w+) (?:and|or) \1\b/i.test(t)) issues.push("same word on both sides of and/or");
   if (/\s{2,}/.test(t)) issues.push("double space");
-  if (/\b[Tt]hey (?:is|has|\w+[^s\W]s)\b/.test(t) || /\b[Tt]hey (?:excels|shows|performs|needs|demonstrates|does)\b/.test(t)) {
+  if (/\b[Tt]hey (?:is|has|does|excels|shows|performs|needs|demonstrates|holds|remains)\b/.test(t)) {
     issues.push("possible singular verb after 'they'");
   }
   if (/\d+\.\d{2,}%/.test(t)) issues.push("unrounded percentage");

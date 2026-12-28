@@ -82,6 +82,12 @@ export async function applyReportPrintStyles(clonedDoc, card, { css, external },
   const style = clonedDoc.createElement("style");
   style.textContent = css;
   clonedDoc.head.append(style);
+  // Arial is installed on the system, so the iframe (which measures the text)
+  // and the app's canvas (which paints it) cannot end up with different fonts.
+  const safeFont = clonedDoc.createElement("style");
+  safeFont.textContent = "*{font-family:Arial,sans-serif!important;letter-spacing:normal!important}";
+  clonedDoc.head.append(safeFont);
+  console.info("PDF export: Arial safe-font build is running");
   if (!clonedDoc.fonts || timeout <= 0) return;
 
   // The iframe measures the text but the app's canvas paints it, so the
