@@ -117,6 +117,16 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
     expect(cache.put).not.toHaveBeenCalled();
   });
 
+  it("returns a fetched asset even if writing the browser cache fails", async () => {
+    const request = new Request("https://eeskia.test/assets/logo.png");
+    const fetch = vi.fn(async () => new Response("logo"));
+    const cache = { match: vi.fn(), put: vi.fn().mockRejectedValue(new Error("Cache write failed")) };
+    const event = loadFetch(request, fetch, cache);
+    const response = await event.respondWith.mock.calls[0][0];
+    await expect(event.waitUntil.mock.calls[0][0]).resolves.toBeUndefined();
+    expect(await response.text()).toBe("logo");
+  });
+
   it("retries a temporary protected asset failure before returning the module", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))

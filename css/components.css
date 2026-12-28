@@ -3367,37 +3367,6 @@ tbody tr:hover { background: var(--color-primary-100); }
 .alumni-certificate-review dt { color: var(--color-ink-soft); font-size: var(--fs-xs); }
 .alumni-certificate-review dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
 
-.alumni-certificate-mount { position: fixed; top: 0; left: -12000px; width: 1120px; pointer-events: none; }
-.alumni-certificate {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-height: 728px;
-  background: #fff;
-  color: #19374f;
-  border: 2px solid #b5985d;
-  padding: 55px 78px 35px;
-  font-family: var(--font-body, sans-serif);
-  text-align: center;
-}
-.alumni-certificate p { margin: 0; }
-.alumni-certificate__school { font-weight: 700; font-size: 24px; overflow-wrap: anywhere; }
-.alumni-certificate h1 { color: #19374f; margin: 12px 0 0; font-size: 42px; }
-.alumni-certificate__identity { margin: 38px 0 22px; font-size: 18px; }
-.alumni-certificate .alumni-certificate__name {
-  font-family: var(--font-display, serif);
-  font-size: 48px;
-  line-height: 1.2;
-  margin-top: 16px;
-  overflow-wrap: anywhere;
-}
-.alumni-certificate dl { display: flex; flex-wrap: wrap; gap: 24px 36px; justify-content: center; margin: 22px 0 40px; }
-.alumni-certificate dt { font-size: 14px; }
-.alumni-certificate dd { margin: 4px 0 0; font-weight: 700; font-size: 18px; }
-.alumni-certificate footer { display: flex; gap: 80px; justify-content: center; margin: auto 0 28px; padding-top: 44px; }
-.alumni-certificate footer span { border-top: 1px solid #19374f; width: 240px; padding: 8px; }
-.alumni-certificate__reference { display: flex; gap: 12px; justify-content: space-between; font-size: 14px; }
 @media (max-width: 640px) {
   .students-alumni__filters { grid-template-columns: 1fr; }
 }

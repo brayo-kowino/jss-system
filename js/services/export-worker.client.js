@@ -20,11 +20,12 @@ function getWorker() {
   if (!isWorkerSupported()) return null;
   if (!workerInstance) {
     try {
-      workerInstance = new Worker(
+      const worker = new Worker(
         new URL("../workers/export.worker.js", import.meta.url),
         { type: "module" }
       );
-      workerInstance.onmessage = (e) => {
+      workerInstance = worker;
+      worker.onmessage = (e) => {
         const { id, type, buffer, rawTable, error, percent, currentFile } = e.data || {};
         const callbacks = pendingCallbacks.get(id);
         if (!callbacks) return;
@@ -39,8 +40,15 @@ function getWorker() {
           callbacks.reject(new Error(error || "Worker operation failed"));
         }
       };
-      workerInstance.onerror = (err) => {
-        console.warn("Export worker error, will fall back to main thread:", err);
+      worker.onerror = (err) => {
+        if (worker !== workerInstance) return;
+        err.preventDefault();
+        worker.terminate();
+        workerInstance = null;
+        for (const callbacks of pendingCallbacks.values()) {
+          callbacks.reject(new Error(err.message || "Export worker did not start."));
+        }
+        pendingCallbacks.clear();
       };
     } catch (err) {
       console.warn("Failed to instantiate Export worker, falling back:", err);
@@ -73,6 +81,7 @@ export async function packZipWithWorker(files, onProgress) {
           return { name: f.name, data };
         })
       );
+      if (worker !== workerInstance) throw new Error("Export worker did not start.");
 
       const transferables = serializableFiles.map((f) => f.data);
       const id = ++msgId;
@@ -92,7 +101,7 @@ export async function packZipWithWorker(files, onProgress) {
           },
           transferables
         );
-      });
+      }).finally(() => pendingCallbacks.delete(id));
     } catch (err) {
       console.warn("Worker zip packing failed, falling back to main thread:", err);
     }

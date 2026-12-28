@@ -2,7 +2,7 @@ import { formatDate } from "../utils.js";
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "./smart-remarks.util.js";
 
 let jsPDFPromise = null;
-function loadJsPDF() {
+export function loadJsPDF() {
   if (!jsPDFPromise) {
     jsPDFPromise = import("jspdf").then(m => m.jsPDF || m.default);
   }

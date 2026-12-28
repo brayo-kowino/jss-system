@@ -167,7 +167,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   let timer;
   try {
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Canvas rendering timed out (stalled asset or slow connection).")), 30000);
+      timer = setTimeout(() => reject(new Error("The document renderer timed out.")), 30000);
     });
     canvas = await Promise.race([html2canvas(node, canvasOptions), timeout]);
   } finally {

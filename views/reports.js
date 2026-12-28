@@ -12,7 +12,8 @@ import {
   positionScopeLabel,
   positionScopeTag,
 } from "../js/services/grading.service.js";
-import { downloadElementAsPdf, downloadPdfsAsZip, downloadPdfsAsZipVector, renderReportVectorPdfBlob, prewarmPdfLibs } from "../js/services/pdf.util.js";
+import { downloadPdfsAsZip, triggerBlobDownload } from "../js/services/pdf.util.js";
+import { renderReportPreviewPdf } from "../js/services/report-card-pdf.js";
 import { savedModesPanel } from "../js/components/saved-modes-panel.js";
 import { el, icon, toast, formatDate, skeleton, spinner, busyButton } from "../js/utils.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
@@ -590,17 +591,20 @@ async function handleBulkDownload(button, results, profile) {
 
     const items = results.map((r, i) => ({
       filename: `${(r.fullName || "student").replace(/\s+/g, "_")}_${r.admissionNumber || r.studentId}.pdf`,
-      build: async () => {
+      buildBlob: async () => {
         const history = prefetched[i];
         const priorHistory = history
           .filter((h) => !(h.academicYear === r.academicYear && h.term === r.term))
           .filter((h) => (h.reportMode || "average") === (r.reportMode || "average"))
           .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
           .slice(0, 4);
-        offscreen.innerHTML = "";
         const card = await buildCard(r, priorHistory, profile);
         offscreen.appendChild(card);
-        return card;
+        try {
+          return await renderReportPreviewPdf(card);
+        } finally {
+          card.remove();
+        }
       },
     }));
     await downloadPdfsAsZip(
@@ -641,12 +645,12 @@ async function openCard(bodyMount, result, profile) {
     .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
     .slice(0, 4);
 
+  const card = await buildCard(result, priorHistory, profile);
   cardMount.innerHTML = "";
-  cardMount.append(buildActionBar(result, profile, () => {
+  cardMount.append(buildActionBar(result, profile, card, () => {
     cardMount.remove();
     existingChildren.forEach(c => c.style.display = "");
   }));
-  const card = await buildCard(result, priorHistory, profile);
   
   const wrapper = el("div", { class: "report-card-wrapper", style: "width: 100%; overflow-x: auto; overflow-y: hidden; display: flex; justify-content: center;" });
   wrapper.append(card);
@@ -670,7 +674,7 @@ async function openCard(bodyMount, result, profile) {
   cardMount.append(wrapper);
 }
 
-function buildActionBar(result, profile, onBack) {
+function buildActionBar(result, profile, card, onBack) {
   const bar = el("div", { class: "no-print", style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;" });
   
   bar.append(
@@ -684,11 +688,13 @@ function buildActionBar(result, profile, onBack) {
   if (canEditTeacher || canEditPrincipal) {
     const autoBtn = el("button", { class: "btn btn--outline btn--sm" }, [icon("auto_awesome", "text-xs"), "Auto-Generate Remarks"]);
     autoBtn.addEventListener("click", () => {
-      const textareas = document.querySelectorAll(".report-card__remark-box textarea");
+      const boxes = card.querySelectorAll(".report-card__remark-box");
+      const teacher = boxes[0]?.querySelector("textarea");
+      const principal = boxes[1]?.querySelector("textarea");
       const tRemark = getSmartTeacherRemark(result);
       const pRemark = getSmartPrincipalRemark(result);
-      if (textareas[0] && canEditTeacher) textareas[0].value = tRemark;
-      if (textareas[1] && canEditPrincipal) textareas[1].value = pRemark;
+      if (teacher && canEditTeacher) teacher.value = tRemark;
+      if (principal && canEditPrincipal) principal.value = pRemark;
       toast("Performance remarks generated. Click 'Save Remarks' below to persist.", "success");
     });
     actions.append(autoBtn);
@@ -696,38 +702,23 @@ function buildActionBar(result, profile, onBack) {
 
   actions.append(
     el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: () => window.print() }, [icon("print", "text-xs"), "Print"]),
-    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result) }, [icon("download", "text-xs"), "Download PDF"])
+    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result, card) }, [icon("download", "text-xs"), "Download PDF"])
   );
 
   bar.append(actions);
   return bar;
 }
 
-async function handleDownload(btn, result) {
-  const button = btn?.closest?.("button") || btn;
-  const card = document.querySelector(".report-card");
-  if (!card || !button) return;
-  const originalHTML = button.innerHTML;
-  button.disabled = true;
-  button.innerHTML = "";
-  const statusSpan = document.createElement("span");
-  statusSpan.textContent = " Loading…";
-  button.append(spinner("sm", "light"), statusSpan);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+async function handleDownload(button, result, card) {
+  const restore = busyButton(button, "Building PDF…");
   try {
-    await downloadElementAsPdf(card, `${result.fullName.replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`, {
-      onStatus: (status) => {
-        if (status === "rendering_canvas") statusSpan.textContent = " Rendering…";
-        else if (status === "building_pdf") statusSpan.textContent = " Building PDF…";
-      },
-    });
+    const blob = await renderReportPreviewPdf(card);
+    triggerBlobDownload(blob, `${(result.fullName || "student").replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`);
   } catch (err) {
-    console.error("PDF generation error:", err);
-    toast("Direct PDF export encountered an issue. Opening Print to Save as PDF...", "info");
-    window.print();
+    console.error("Report card PDF generation failed:", err);
+    toast("Could not download the PDF. Use Print to save a copy.", "error");
   } finally {
-    button.innerHTML = originalHTML;
-    button.disabled = false;
+    restore();
   }
 }
 
@@ -882,6 +873,7 @@ async function buildCard(result, priorHistory, profile) {
     // Add Mean Score Benchmark Line
     const avgScore = result.meanMarks || 0;
     if (avgScore > 0) {
+      chartWrap.dataset.mean = avgScore;
       chartWrap.style.position = "relative";
       const ghostCol = el("div", {
         style: "position: absolute; top: 16px; bottom: 0; left: 8px; right: 8px; display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; z-index: 0;"
@@ -1076,20 +1068,3 @@ function remarkBox(title, value, editable, signer, { isPrincipal = false } = {})
 
   return { node: box, getValue: () => (editable ? control.value.trim() : value || ""), setValue: (v) => { if (editable) control.value = v; } };
 }
-
-export function init() {
-  prewarmPdfLibs();
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
