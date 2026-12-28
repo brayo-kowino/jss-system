@@ -80,7 +80,7 @@ export async function listAlumniCertificates(studentId) {
   return certificates.filter((snapshot) => snapshot.exists()).map((snapshot) => snapshot.data());
 }
 
-export async function issueAlumniCertificate(graduate, type) {
+export async function issueAlumniCertificate(graduate, type, { conduct = "", remarks = "" } = {}) {
   const schoolId = officeSchool();
   const issuer = getCurrentProfile();
   if (!Object.hasOwn(CERTIFICATE_TYPES, type)) throw new Error("Choose a certificate type.");
@@ -108,10 +108,20 @@ export async function issueAlumniCertificate(graduate, type) {
     }
     const schoolName = school.schoolName || school.name || "";
     if (!schoolName) throw new Error("Set the school name in School Settings before issuing a certificate.");
+    const graduation = [...(source.statusHistory || [])].reverse().find(({ status }) => status === "graduated");
     transaction.set(reference, {
       studentId, alumniId: alumniId || "", type, schoolName,
       fullName: source.fullName, admissionNumber: source.admissionNumber ?? "",
       grade: source.grade ?? "", stream: source.stream ?? "", graduationYear: source.graduationYear ?? "",
+      logoUrl: school.logoUrl || school.logo || "",
+      address: school.address || "",
+      motto: school.motto || "",
+      principalName: school.principalName || "",
+      principalTitle: school.principalTitle || "Principal",
+      admissionDate: source.admissionDate || null,
+      leavingDate: source.graduatedAt || graduation?.at || null,
+      conduct: String(conduct).trim().slice(0, 40),
+      remarks: String(remarks).trim().slice(0, 180),
       number: (type === "leaving" ? "LC-" : "GC-") + auditRef.id.toUpperCase(),
       issuedBy: issuer.uid, issuedAt: serverTimestamp(),
     });

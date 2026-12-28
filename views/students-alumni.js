@@ -8,6 +8,8 @@ import { busyButton, el, icon, toast } from "../js/utils.js";
 
 const PAGE_SIZE = 50;
 const UNKNOWN_YEAR = "__unknown";
+const CONDUCT_OPTIONS = ["Excellent", "Very Good", "Good", "Satisfactory"];
+const REMARKS_LIMIT = 180;
 
 function button(label, onClick, primary = false) {
   return el("button", { type: "button", class: `btn btn--sm btn--${primary ? "primary" : "ghost"}`, onClick }, label);
@@ -50,7 +52,7 @@ function openDocuments(graduate, trigger) {
   title.focus();
   modal.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
-    const controls = [...modal.querySelectorAll("button:not(:disabled)")];
+    const controls = [...modal.querySelectorAll("button:not(:disabled), select:not(:disabled), textarea:not(:disabled)")];
     const focused = controls.indexOf(document.activeElement);
     if (event.shiftKey ? focused <= 0 : focused === controls.length - 1) {
       event.preventDefault();
@@ -125,13 +127,23 @@ function openDocuments(graduate, trigger) {
       ["Class at graduation", [graduate.grade, graduate.stream].filter(Boolean).join(" · ")],
       ["Graduation year", graduate.graduationYear],
     ];
+    const conduct = el("select", { id: "certificate-conduct" }, [
+      el("option", { value: "" }, "Leave out"),
+      ...CONDUCT_OPTIONS.map((value) => el("option", { value }, value)),
+    ]);
+    const remarks = el("textarea", {
+      id: "certificate-remarks", rows: "3", maxlength: String(REMARKS_LIMIT),
+      placeholder: "Optional short comment from the Head Teacher",
+    });
     const back = button("Back to Documents", () => { showDocuments(); view.querySelector("h4").focus(); });
     const issue = button("Issue Certificate", async () => {
       const restore = busyButton(issue, "Issuing…");
-      back.disabled = true;
+      back.disabled = conduct.disabled = remarks.disabled = true;
       status.textContent = "";
       try {
-        const certificate = await issueAlumniCertificate(graduate, type);
+        const certificate = await issueAlumniCertificate(graduate, type, {
+          conduct: conduct.value, remarks: remarks.value.replace(/\s+/g, " ").trim(),
+        });
         if (!body.isConnected) return;
         certificates = [...certificates.filter(({ type: current }) => current !== type), certificate];
         showDocuments();
@@ -144,14 +156,16 @@ function openDocuments(graduate, trigger) {
           : error.message || "Couldn’t issue the certificate. Please try again.";
       } finally {
         restore();
-        back.disabled = false;
+        back.disabled = conduct.disabled = remarks.disabled = false;
       }
     }, true);
     view.replaceChildren(
       reviewTitle,
       el("dl", { class: "alumni-certificate-review" }, fields.map(([label, value]) =>
         el("div", {}, [el("dt", {}, label), el("dd", {}, value == null || value === "" ? "Not recorded" : String(value))]))),
-      el("p", { class: "text-sm" }, "Confirm the details before issuing. Reprints use this saved record. Sign and stamp the printed certificate."),
+      el("div", { class: "field" }, [el("label", { for: conduct.id }, "Conduct"), conduct]),
+      el("div", { class: "field" }, [el("label", { for: remarks.id }, `Remarks (up to ${REMARKS_LIMIT} characters)`), remarks]),
+      el("p", { class: "text-sm" }, "Confirm everything before issuing. It cannot be changed here afterwards, and reprints use this saved record. Sign and stamp the printed certificate."),
       el("div", { class: "alumni-document-actions" }, [back, issue]),
     );
     reviewTitle.focus();

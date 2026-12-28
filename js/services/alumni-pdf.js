@@ -13,67 +13,170 @@ export function formatCertificateDate(timestamp) {
   return date ? issueDate.format(date) : "Date unavailable";
 }
 
+const NAVY = "#19374f";
+const GOLD = "#b5985d";
+const GREY = "#5f6b76";
+
+// Turns an image link into a data URL. Returns "" if it cannot load, so the certificate still downloads.
+async function loadLogo(source) {
+  if (!source || String(source).startsWith("data:")) return source || "";
+  try {
+    const response = await fetch(source);
+    if (!response.ok) return "";
+    const blob = await response.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
+
 export async function renderAlumniCertificatePdf(certificate) {
   const jsPDF = await loadJsPDF();
   const pdf = new jsPDF({ unit: "pt", format: "a4", orientation: "landscape", compress: true, putOnlyUsedFonts: true });
   const width = pdf.internal.pageSize.getWidth();
   const height = pdf.internal.pageSize.getHeight();
   const center = width / 2;
-  const ink = "#19374f";
-  const contentWidth = width - 150;
-  let y = 92;
 
-  function centered(value, size, style = "normal", family = "helvetica") {
+  function setFont(size, style = "normal", family = "helvetica", color = NAVY) {
     pdf.setFont(family, style);
     pdf.setFontSize(size);
-    const lines = pdf.splitTextToSize(value || "", contentWidth);
-    if (lines.length) pdf.text(lines, center, y, { align: "center", lineHeightFactor: 1.15 });
-    y += lines.length * size * 1.15;
+    pdf.setTextColor(color);
   }
 
-  pdf.setDrawColor("#b5985d");
-  pdf.setLineWidth(1.5);
-  pdf.rect(24, 24, width - 48, height - 48);
-  pdf.setTextColor(ink);
-  centered(certificate.schoolName, 21, "bold");
-  y += 15;
-  centered(CERTIFICATE_TYPES[certificate.type], 32, "bold");
-  y += 26;
-  centered(certificate.type === "leaving"
-    ? "The school confirms that the learner named below has left as a graduate."
-    : "The school confirms that the learner named below is recorded as having graduated.", 12);
-  y += 25;
-  centered(certificate.fullName, 33, "bold", "times");
-  y += 20;
+  // One centred line that shrinks if it is too long (long names, long school names).
+  function fitted(value, y, size, style, family, color, maxWidth = width - 160) {
+    setFont(size, style, family, color);
+    const text = String(value || "");
+    const textWidth = pdf.getTextWidth(text);
+    if (textWidth > maxWidth) pdf.setFontSize(size * maxWidth / textWidth);
+    pdf.text(text, center, y, { align: "center" });
+  }
 
+  function diamond(x, y, r) {
+    pdf.setFillColor(GOLD);
+    pdf.triangle(x - r, y, x, y - r, x + r, y, "F");
+    pdf.triangle(x - r, y, x, y + r, x + r, y, "F");
+  }
+
+  function rule(y, half) {
+    pdf.setDrawColor(GOLD);
+    pdf.setLineWidth(1);
+    pdf.line(center - half, y, center - 10, y);
+    pdf.line(center + 10, y, center + half, y);
+    diamond(center, y, 4);
+  }
+
+  // Border
+  pdf.setDrawColor(NAVY);
+  pdf.setLineWidth(4);
+  pdf.rect(20, 20, width - 40, height - 40);
+  pdf.setDrawColor(GOLD);
+  pdf.setLineWidth(1.2);
+  pdf.rect(29, 29, width - 58, height - 58);
+  pdf.setLineWidth(0.4);
+  pdf.rect(34, 34, width - 68, height - 68);
+  for (const x of [34, width - 34]) {
+    for (const y of [34, height - 34]) diamond(x, y, 9);
+  }
+
+  // School logo (optional)
+  const logo = await loadLogo(certificate.logoDataUrl || certificate.logoUrl);
+  let hasLogo = false;
+  if (logo) {
+    try {
+      const image = pdf.getImageProperties(logo);
+      const scale = Math.min(70 / image.width, 56 / image.height);
+      const w = image.width * scale;
+      const h = image.height * scale;
+      pdf.addImage(logo, center - w / 2, 44, w, h);
+      hasLogo = true;
+    } catch {
+      hasLogo = false; // unsupported image type, e.g. SVG
+    }
+  }
+
+  const top = hasLogo ? 122 : 108;
+
+  // Heading
+  fitted(certificate.schoolName, top, 26, "bold", "times", NAVY);
+  const contact = [certificate.address, certificate.motto && `"${certificate.motto}"`].filter(Boolean).join("   |   ");
+  if (contact) fitted(contact, top + 17, 10, "italic", "helvetica", GREY);
+  rule(top + 31, 170);
+  fitted(String(CERTIFICATE_TYPES[certificate.type] || "").toUpperCase(), top + 68, 28, "bold", "times", NAVY);
+
+  // Learner
+  fitted("This is to certify that", top + 99, 13, "italic", "times", GREY);
+  fitted(certificate.fullName, top + 141, 38, "bold", "times", NAVY);
+  pdf.setDrawColor(GOLD);
+  pdf.setLineWidth(0.8);
+  pdf.line(center - 190, top + 153, center + 190, top + 153);
+  if (certificate.admissionNumber) {
+    fitted(`Admission Number: ${certificate.admissionNumber}`, top + 170, 11, "normal", "helvetica", GREY);
+  }
+  fitted(certificate.type === "leaving"
+    ? "was a learner at this school and has left as a graduate."
+    : "is recorded as having graduated from this school.", top + 197, 14, "normal", "times", NAVY);
+
+  // Details row: only fields that have a value are shown
+  const dateText = (value) => (value ? formatCertificateDate(value) : "");
   const details = [
-    ["Admission number", certificate.admissionNumber],
-    ["Class at graduation", [certificate.grade, certificate.stream].filter(Boolean).join(" · ")],
-    ["Graduation year", certificate.graduationYear],
+    ["DATE ADMITTED", dateText(certificate.admissionDate)],
+    ["CLASS AT GRADUATION", [certificate.grade, certificate.stream].filter(Boolean).join(" · ")],
+    ["GRADUATION YEAR", certificate.graduationYear],
+    ["DATE LEFT", dateText(certificate.leavingDate)],
+    ["CONDUCT", certificate.conduct],
   ].filter(([, value]) => value !== "" && value != null);
-  const column = contentWidth / Math.max(3, details.length);
+  const column = Math.min(190, (width - 160) / Math.max(1, details.length));
   const start = center - column * details.length / 2;
   details.forEach(([label, value], index) => {
     const x = start + column * (index + 0.5);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(11);
-    pdf.text(label, x, y, { align: "center" });
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(14);
-    pdf.text(pdf.splitTextToSize(String(value), column - 14), x, y + 19, { align: "center" });
+    setFont(8.5, "normal", "helvetica", GREY);
+    pdf.text(label, x, top + 231, { align: "center" });
+    setFont(13, "bold");
+    pdf.text(pdf.splitTextToSize(String(value), column - 10)[0], x, top + 248, { align: "center" });
   });
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(11);
-  pdf.setDrawColor(ink);
-  pdf.setLineWidth(0.65);
-  for (const [index, label] of ["Authorized signature", "School stamp"].entries()) {
-    const x = center + (index ? 125 : -125);
-    pdf.line(x - 88, height - 112, x + 88, height - 112);
-    pdf.text(label, x, height - 94, { align: "center" });
+  // Head teacher's remarks (optional, two lines at most)
+  if (certificate.remarks) {
+    setFont(11, "italic", "times", NAVY);
+    const lines = pdf.splitTextToSize(`Remarks: ${certificate.remarks}`, 560).slice(0, 2);
+    pdf.text(lines, center, top + 279, { align: "center", lineHeightFactor: 1.25 });
   }
-  pdf.text("Certificate No. " + certificate.number, 59, height - 55);
-  pdf.text("Issued " + formatCertificateDate(certificate.issuedAt), width - 59, height - 55, { align: "right" });
+
+  // Signature, stamp and date
+  const signY = height - 92;
+  pdf.setDrawColor(NAVY);
+  pdf.setLineWidth(0.65);
+  pdf.line(95, signY, 275, signY);
+  pdf.line(width - 275, signY, width - 95, signY);
+  setFont(10);
+  pdf.text(certificate.principalTitle || "Head Teacher / Principal", 185, signY + 15, { align: "center" });
+  if (certificate.principalName) {
+    setFont(11, "bold");
+    pdf.text(String(certificate.principalName), 185, signY - 6, { align: "center" });
+  }
+  setFont(10);
+  pdf.text("Date Signed", width - 185, signY + 15, { align: "center" });
+
+  pdf.setDrawColor(GOLD);
+  pdf.setLineWidth(1);
+  pdf.setLineDashPattern([3, 3], 0);
+  pdf.circle(center, height - 101, 37, "S");
+  pdf.setLineDashPattern([], 0);
+  setFont(8.5, "normal", "helvetica", GREY);
+  pdf.text(["OFFICIAL", "SCHOOL STAMP"], center, height - 103, { align: "center" });
+
+  // Footer
+  setFont(9, "normal", "helvetica", GREY);
+  pdf.text(`Certificate No. ${certificate.number}`, 52, height - 45);
+  pdf.text("Not valid without signature and official stamp", center, height - 45, { align: "center" });
+  pdf.text(`Issued ${formatCertificateDate(certificate.issuedAt)}`, width - 52, height - 45, { align: "right" });
+
   return pdf.output("blob");
 }
 
