@@ -33,19 +33,23 @@ function studentsCacheKey() {
 // without duplicating the cache-key logic.
 export function invalidateStudentsCache() {
   invalidate(studentsCacheKey());
+  invalidatePrefix(`${studentsCacheKey()}:grade:`);
   invalidatePrefix("fees:active-balances-count:");
   releaseReads("alumni");
 }
 
-export async function listStudents(forceRefresh = false) {
+export async function listStudents(forceRefresh = false, { grade } = {}) {
   // Read on almost every page (rosters, marks entry, fees, reports...) but
   // written only from Student Management/import - cache rather than
   // re-querying on every render. forceRefresh lets a caller that just
   // created/updated/transferred/archived a student skip past a
   // still-fresh cache entry instead of waiting out the TTL.
-  if (forceRefresh) invalidate(studentsCacheKey());
-  return cached(studentsCacheKey(), 3 * 60_000, async () => {
-    const snap = await getDocs(query(collection(db, "students"), where("schoolId", "==", getCurrentSchoolId())));
+  const key = grade ? `${studentsCacheKey()}:grade:${grade}` : studentsCacheKey();
+  if (forceRefresh) invalidate(key);
+  return cached(key, 3 * 60_000, async () => {
+    const filters = [where("schoolId", "==", getCurrentSchoolId())];
+    if (grade) filters.push(where("grade", "==", grade));
+    const snap = await getDocs(query(collection(db, "students"), ...filters));
     
     // Roster reads must never mutate admission numbers or class assignments.
     const results = snap.docs.map(d => ({ ...d.data(), id: d.id }));

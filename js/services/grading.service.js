@@ -180,13 +180,13 @@ function timestampMillis(timestamp) {
   return timestamp?.toMillis?.() ?? toDate(timestamp)?.getTime() ?? 0;
 }
 
-async function loadGradingSource({ grade, academicYear, term }, savedResults = [], historical = false) {
+async function loadGradingSource({ grade, academicYear, term }, { savedResults = [], historical = false, reuseVerified = false } = {}) {
   if (!grade || !academicYear || !term) throw new Error("Grade, academic year, and term are required.");
 
   const [allSubjects, allAssessments, allStudents] = await Promise.all([
     listSubjects(),
-    listAssessments(),
-    historical ? [] : listStudents(),
+    waitForConnection(() => listAssessments({ academicYear, term })),
+    historical ? [] : listStudents(false, { grade }),
   ]);
 
   const curriculumSubjects = subjectsForGrade(allSubjects, grade);
@@ -205,7 +205,9 @@ async function loadGradingSource({ grade, academicYear, term }, savedResults = [
   const rosterIds = new Set(roster.map(({ id }) => id));
   const marksIndex = Object.create(null);
   const marksByAssessment = await Promise.all(
-    allTermAssessments.map((a) => waitForConnection(() => listMarksByAssessment(a.id, false, { fresh: true })))
+    allTermAssessments.map((a) => waitForConnection(() => listMarksByAssessment(a.id, false, {
+      fresh: true, reuseVerified, studentIds: rosterIds,
+    })))
   );
   const revisions = [];
   allTermAssessments.forEach((a, i) => {
@@ -557,7 +559,7 @@ async function refreshSavedResults(context, rows, owner) {
   const profile = getCurrentProfile();
   const settings = await getSchoolSettings();
   const historical = String(settings.currentAcademicYear) !== context.academicYear || settings.currentTerm !== context.term;
-  const source = await loadGradingSource(context, rows, historical);
+  const source = await loadGradingSource(context, { savedResults: rows, historical, reuseVerified: true });
   if (readIdentity() !== owner) throw new Error("Your school session changed. Reopen saved results.");
   const canSave = ["admin", "academic_master"].includes(profile.role);
   const output = [];

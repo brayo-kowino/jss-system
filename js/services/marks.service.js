@@ -14,6 +14,7 @@ import {
   getDocs,
   query,
   where,
+  Timestamp,
   writeBatch,
   serverTimestamp,
 } from "./firestore.js";
@@ -27,6 +28,61 @@ import { getAssessment, listAssessments, getAssessmentMaxScore } from "./assessm
 import { cached, invalidate } from "./query-cache.js";
 import { listSubjects } from "./academic.service.js";
 import { subjectAppliesToGrade } from "./curriculum.js";
+import { readIdentity } from "./navigation-reads.js";
+
+let verifiedAssessments = new Map();
+const RETAINED_MARK_QUERIES = 64;
+globalThis.window?.addEventListener("read-cache-reset", () => { verifiedAssessments = new Map(); });
+
+function compareTimestamps(left, right) {
+  return left.seconds - right.seconds || left.nanoseconds - right.nanoseconds;
+}
+
+async function readVerifiedAssessmentMarks(scope, ref, fetchRows, reuseVerified) {
+  requireOnline();
+  const owner = readIdentity();
+  const cache = verifiedAssessments;
+  const key = JSON.stringify([owner, scope]);
+  const previous = cache.get(key);
+  let rows;
+  let updates;
+  let cursor = new Timestamp(0, 0);
+
+  if (reuseVerified && previous) {
+    try {
+      // All app edits stamp updatedAt on the mark in the same write.
+      updates = await fetchRows(query(ref, where("updatedAt", ">", previous.cursor)));
+    } catch (error) {
+      // Existing deployments can still verify reports while the index builds.
+      if (error?.code !== "failed-precondition" || !/index/i.test(error.message)) throw error;
+    }
+  }
+  if (updates) {
+    cursor = previous.cursor;
+    rows = previous.rows;
+    if (updates.length) {
+      const byId = new Map(rows.map(row => [row.id, row]));
+      for (const row of updates) byId.set(row.id, row);
+      rows = [...byId.values()];
+    }
+  } else {
+    updates = rows = await fetchRows(ref);
+  }
+  for (const { updatedAt } of updates) {
+    if (updatedAt instanceof Timestamp && compareTimestamps(updatedAt, cursor) > 0) cursor = updatedAt;
+  }
+
+  requireOnline();
+  if (cache !== verifiedAssessments || owner !== readIdentity()) {
+    throw Object.assign(new Error("Your school session changed. Reopen saved results."), { code: "cancelled" });
+  }
+  const current = cache.get(key);
+  if (reuseVerified && current && current !== previous && compareTimestamps(current.cursor, cursor) >= 0) return current.rows;
+  cache.delete(key);
+  cache.set(key, { rows, cursor });
+  if (cache.size > RETAINED_MARK_QUERIES) cache.delete(cache.keys().next().value);
+  return rows;
+}
 
 function markId(assessmentId, subjectCode, studentId) {
   return `${assessmentId}_${subjectCode}_${studentId}`;
@@ -57,19 +113,27 @@ export async function listMarks(assessmentId, subjectCode) {
 // of the whole school, and cached so re-opening the same assessment's
 // Results doesn't re-hit Firestore. See listAllMarks() below for why this
 // exists as a separate, narrower query.
-export async function listMarksByAssessment(assessmentId, includeDrafts = false, { fresh = false } = {}) {
+export async function listMarksByAssessment(assessmentId, includeDrafts = false, { fresh = false, reuseVerified = false, studentIds } = {}) {
   const schoolId = getCurrentSchoolId();
-  const fetchRows = async () => {
-    const snap = await getDocs(
-      query(
-        collection(db, "marks"),
-        where("schoolId", "==", schoolId),
-        where("assessmentId", "==", assessmentId)
-      )
-    );
+  const ref = query(collection(db, "marks"), where("schoolId", "==", schoolId), where("assessmentId", "==", assessmentId));
+  const fetchRows = async (source = ref) => {
+    const snap = await getDocs(source);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   };
-  const rows = fresh ? await fetchRows() : await cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, fetchRows);
+  if (studentIds) {
+    // Scope by learner membership so older rows without a grade still match.
+    // Each batch keeps its own cursor because the server reads can finish at different times.
+    const ids = [...new Set(studentIds)].sort();
+    const batches = [];
+    for (let i = 0; i < ids.length; i += 30) {
+      const batch = ids.slice(i, i + 30);
+      const scoped = query(ref, where("studentId", "in", batch));
+      batches.push(readVerifiedAssessmentMarks([assessmentId, batch], scoped, fetchRows, reuseVerified));
+    }
+    return (await Promise.all(batches)).flat();
+  }
+  const rows = fresh ? await readVerifiedAssessmentMarks(assessmentId, ref, fetchRows, reuseVerified)
+    : await cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, fetchRows);
   if (!includeDrafts) return rows;
   return pendingDrafts().reduce((all, { value }) =>
     value.kind === "marks" && value.changes[0]?.data.assessmentId === assessmentId ? displayedRows(value.key, all) : all, rows);
