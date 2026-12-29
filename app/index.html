@@ -247,7 +247,7 @@
     if (settled || reloading || !screen.hidden || !status) return;
     status.textContent = navigator.onLine === false
       ? "Connection lost. Checking what’s available offline…"
-      : "Still loading. A slow connection can make this take longer.";
+      : "Your connection is slow and loading can take longer than usual.";
     status.hidden = false;
   }
 
@@ -281,7 +281,7 @@
   window.addEventListener("offline", showConnectionStatus);
   window.addEventListener("online", showConnectionStatus);
   if (navigator.onLine === false) showConnectionStatus();
-  slowTimer = setTimeout(showConnectionStatus, 4000);
+  slowTimer = setTimeout(showConnectionStatus, 8000);
 })();
 </script>
 

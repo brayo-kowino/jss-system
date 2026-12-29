@@ -15,12 +15,12 @@ export function watchSlowOperation(isRelevant = alwaysRelevant) {
       notice.setAttribute("role", "status");
       document.body.append(notice);
     }
-    if (!notice.textContent) notice.textContent = "Still working. A slow connection can make this take longer.";
+    if (!notice.textContent) notice.textContent = "Your connection is slow...still working.";
     if (isRelevant !== alwaysRelevant) {
       observer = new MutationObserver(() => { if (!isRelevant()) done(); });
       observer.observe(document.body, { childList: true, subtree: true });
     }
-  }, 4000);
+  }, 8000);
   function done() {
     clearTimeout(timer);
     observer?.disconnect();
