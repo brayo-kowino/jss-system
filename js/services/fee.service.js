@@ -34,6 +34,7 @@ import { buildGraduateFeeHistory } from "./graduate-fees.js";
 import { listResultsForStudent } from "./grading.service.js";
 import { confirmedRows, confirmedRead, currentRows, readIdentity, releaseReads } from "./navigation-reads.js";
 import { cachedWithFallback, invalidatePrefix } from "./query-cache.js";
+import { DEFAULT_SETTINGS } from "./settings.service.js";
 
 export const PAYMENT_METHODS = ["Cash", "M-Pesa", "Bank Transfer", "Cheque"];
 
@@ -44,7 +45,7 @@ function structureId(schoolId, grade, academicYear, term) {
 // student_fee_status/{schoolId__studentId_academicYear_term}: { schoolId,
 //   studentId, grade, academicYear, term, expected, paid, balance,
 //   updatedAt } - one summary doc per student per term, kept in sync from
-//   recordPayment() (single student) and saveFeeStructure() (bulk-resynced
+//   recordPayment() (single student) and saveFeeStructures() (bulk-resynced
 //   for every student in the affected grade). Retains recorded charges for
 //   graduate profiles and saves per-student reads on the dashboard.
 function feeStatusId(schoolId, studentId, academicYear, term) {
@@ -69,30 +70,46 @@ export async function listFeeStructures(forceRefresh = false) {
   return rows.sort((a, b) => (a.academicYear + a.term + a.grade).localeCompare(b.academicYear + b.term + b.grade));
 }
 
-export async function saveFeeStructure(userId, { grade, academicYear, term, amount }) {
-  const n = Number(amount);
-  if (!grade) throw new Error("Select a grade.");
-  if (!academicYear || !term) throw new Error("Academic year and term are required.");
-  if (!Number.isFinite(n) || n < 0) throw new Error("Enter a valid amount.");
+export async function saveFeeStructures(userId, entries) {
   const schoolId = getCurrentSchoolId();
-  const id = structureId(schoolId, grade, academicYear, term);
-  await setDoc(
-    doc(db, "fees", id),
-    { schoolId, grade, academicYear, term, amount: n, updatedAt: serverTimestamp() },
-    { merge: true }
-  );
+  const owner = readIdentity();
+  const ids = new Set();
+  const rows = entries.map(({ grade, academicYear, term, amount, previousAmount = null }) => {
+    if (!grade || !academicYear || !term) throw new Error("Select the grades, academic year and terms.");
+    if (amount == null || String(amount).trim() === "" || !Number.isFinite(Number(amount)) || Number(amount) < 0) {
+      throw new Error("Enter a valid fee amount.");
+    }
+    const id = structureId(schoolId, grade, academicYear, term);
+    if (ids.has(id)) throw new Error("A grade and term can only appear once in a fee change.");
+    ids.add(id);
+    return { id, previousAmount, grade, academicYear, term, amount: Number(amount) };
+  });
+  if (!rows.length) throw new Error("Choose at least one grade and term.");
+  const refs = rows.map(({ id }) => doc(db, "fees", id));
+  const updated = await runTransaction(db, async (transaction) => {
+    const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+    if (readIdentity() !== owner) throw new Error("Account changed while saving fee structures.");
+    const changed = [];
+    rows.forEach(({ id, previousAmount, ...row }, index) => {
+      const current = snapshots[index].data();
+      if (current?.amount === row.amount) return;
+      if ((current?.amount ?? null) !== previousAmount) {
+        throw Object.assign(new Error(`The fee for ${row.grade}, ${row.term} ${row.academicYear} changed. Refresh Fee Structures and try again.`),
+          { code: "fee-structure-conflict" });
+      }
+      transaction.set(refs[index], { ...row, schoolId, updatedAt: serverTimestamp() }, { merge: true });
+      changed.push(id);
+    });
+    return changed;
+  });
   releaseReads("structures");
   resetBalances();
-  await logAction(userId, "set_fee_structure", "fees", id);
-  // The fee structure changing means "expected" (and therefore balance) for
-  // every student in this grade/term just moved - resync student_fee_status
-  // for all of them so the dashboard's balances count reflects it, instead
-  // of silently going stale until each student's next payment.
-  await resyncFeeStatusForGrade({ grade, academicYear, term });
-  return id;
+  await Promise.all(updated.map((id) => logAction(userId, "set_fee_structure", "fees", id)));
+  return { rows: rows.map(({ previousAmount, ...row }) => row), stalePeriods: await refreshFeeStructureBalances(rows, owner) };
 }
 
 export async function deleteFeeStructure(userId, id) {
+  const owner = readIdentity();
   const ref = doc(db, "fees", id);
   const removed = await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(ref);
@@ -105,7 +122,7 @@ export async function deleteFeeStructure(userId, id) {
   releaseReads("structures");
   resetBalances();
   await logAction(userId, "delete_fee_structure", "fees", id);
-  if (removed) await resyncFeeStatusForGrade(removed);
+  return { stalePeriods: removed ? await refreshFeeStructureBalances([removed], owner) : [] };
 }
 
 // -------------------------------------------------------------- Payments --
@@ -495,16 +512,59 @@ export async function syncStudentFeeStatus({ studentId, grade, academicYear, ter
   resetBalances();
 }
 
-/** Recomputes student_fee_status for every active student in a grade -
- * called when a fee structure is saved, since that changes "expected" (and
- * therefore balance) for the whole grade at once. Heavier than the
- * single-student sync above, but only runs on an explicit admin/bursar
- * action, not on every dashboard load. */
-async function resyncFeeStatusForGrade({ grade, academicYear, term }) {
-  if (!grade || !academicYear || !term) return;
-  const students = await serverRows(query(collection(db, "students"), where("schoolId", "==", getCurrentSchoolId()),
-    where("grade", "==", grade), where("status", "==", "active")));
-  await syncRoster(students, academicYear, term, grade);
+async function feeRoster() {
+  assertReceipts();
+  const schoolId = getCurrentSchoolId();
+  const [school, students] = await Promise.all([
+    getDoc(doc(db, "schools", schoolId)),
+    serverRows(query(collection(db, "students"), where("schoolId", "==", schoolId), where("status", "==", "active"))),
+  ]);
+  return { school: { ...DEFAULT_SETTINGS, ...school.data() }, students };
+}
+
+async function syncFeePeriod({ school, students }, academicYear, term, grades) {
+  const isCurrent = String(school.currentAcademicYear) === String(academicYear) && school.currentTerm === term;
+  let roster = students;
+  if (!isCurrent) {
+    const activeIds = new Set(students.map(({ id }) => id));
+    const saved = await serverRows(query(collection(db, "student_fee_status"),
+      ...periodFilters(getCurrentSchoolId(), academicYear, term)));
+    // Historical periods follow the grade already recorded for that learner.
+    // Graduates retain their saved charges.
+    roster = saved.filter(({ studentId }) => activeIds.has(studentId))
+      .map(({ studentId, grade }) => ({ id: studentId, grade, status: "active" }));
+  }
+  const eligible = roster.filter(({ grade }) => grade && (!grades || grades.has(grade)));
+  const [onlyGrade] = grades?.size === 1 ? grades : [];
+  await syncRoster(eligible, academicYear, term, onlyGrade);
+  return eligible.length;
+}
+
+async function refreshFeeStructureBalances(rows, owner) {
+  const periods = new Map();
+  for (const { academicYear, term, grade } of rows) {
+    const label = `${term} ${academicYear}`;
+    if (!periods.has(label)) periods.set(label, { academicYear, term, grades: new Set() });
+    periods.get(label).grades.add(grade);
+  }
+  const stalePeriods = [];
+  try {
+    if (readIdentity() !== owner) return [...periods.keys()];
+    const roster = await feeRoster();
+    for (const [label, { academicYear, term, grades }] of periods) {
+      try {
+        if (readIdentity() !== owner) throw new Error("Account changed during balance refresh.");
+        await syncFeePeriod(roster, academicYear, term, grades);
+      } catch (error) {
+        console.warn("Fee structures saved but balance refresh failed:", error);
+        stalePeriods.push(label);
+      }
+    }
+  } catch (error) {
+    console.warn("Fee structures saved but the balance roster could not be loaded:", error);
+    return [...periods.keys()];
+  }
+  return stalePeriods;
 }
 
 async function syncRoster(students, academicYear, term, grade) {
@@ -522,19 +582,14 @@ async function syncRoster(students, academicYear, term, grade) {
 /** One-time (or run-whenever-you-like) backfill: syncs student_fee_status
  * for every active, graded student for one academic year + term. Needed
  * because syncStudentFeeStatus() only fires going forward, as a side effect
- * of recordPayment()/saveFeeStructure() - a student whose balance was set
+ * of recordPayment()/saveFeeStructures() - a student whose balance was set
  * before this collection existed, and who hasn't had a new payment or
  * fee-structure resave since, has no doc yet and won't show up in
  * getStudentsWithBalancesCount() until this runs once for their period.
  * Returns how many students were synced. */
 export async function backfillAllFeeStatuses(academicYear, term) {
   if (!academicYear || !term) throw new Error("Academic year and term are required.");
-  assertReceipts();
-  const students = await serverRows(query(collection(db, "students"),
-    where("schoolId", "==", getCurrentSchoolId()), where("status", "==", "active")));
-  const eligible = students.filter((s) => s.status === "active" && s.grade);
-  await syncRoster(eligible, academicYear, term);
-  return eligible.length;
+  return syncFeePeriod(await feeRoster(), academicYear, term);
 }
 
 export function formatKES(amount) {

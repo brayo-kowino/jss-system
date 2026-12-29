@@ -577,13 +577,12 @@ function renderList(container, results, profile, bodyMount) {
 // a bulk card looks identical to one downloaded individually - just the
 // history reads are grouped across the selected learners.
 async function handleBulkDownload(button, results, profile) {
-  if (!results.length) return;
-  const original = button.textContent;
-  button.disabled = true;
+  if (!results.length || button.disabled) return;
+  const restore = busyButton(button, "Fetching data…");
+  const progress = button.lastChild;
   const offscreen = el("div", { style: "position:fixed; left:-10000px; top:0; width:900px;" });
   document.body.appendChild(offscreen);
   try {
-    button.textContent = "Fetching data…";
     const prefetched = await listReportHistories(results.map(row => row.studentId));
 
     const items = results.map((r, i) => ({
@@ -603,15 +602,14 @@ async function handleBulkDownload(button, results, profile) {
     await downloadPdfsAsZip(
       items,
       `ReportCards_${selection.grade}${selection.stream ? "_" + selection.stream : ""}_${selection.term}_${selection.academicYear}.zip`,
-      { onProgress: (done, total) => { button.textContent = `Preparing ${done}/${total}…`; } }
+      { onProgress: (done, total) => { progress.textContent = ` Preparing ${done}/${total}…`; } }
     );
     toast(`Downloaded ${results.length} report card(s).`, "success");
   } catch (err) {
     toast(err.message || "Could not generate the ZIP.", "error");
   } finally {
     offscreen.remove();
-    button.disabled = false;
-    button.textContent = original;
+    restore();
   }
 }
 

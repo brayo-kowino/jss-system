@@ -5,7 +5,7 @@ import { listStudents } from "../js/services/student.service.js";
 import {
   PAYMENT_METHODS,
   listFeeStructures,
-  saveFeeStructure,
+  saveFeeStructures,
   deleteFeeStructure,
   recordPayment,
   getPayment,
@@ -25,6 +25,7 @@ import { workspaceResults } from "../js/components/workspace-results.js";
 let classes = [];
 let settings = null;
 let structures = [];
+let structureFilters = { year: "", term: "" };
 let selection = { grade: "", stream: "", academicYear: "", term: "" };
 let balanceRows = []; // [{ student, expected, paid, balance }]
 let searchQuery = "";
@@ -62,6 +63,7 @@ export async function render({ profile, params = {} }) {
   const grade = workspaceOption(classes.map((item) => item.grade), linkedGrade);
   const stream = workspaceOption(streamOptions(grade), params.stream);
   const { academicYear, term, terms } = workspacePeriod(settings, params);
+  structureFilters = { year: params.tab === "structures" ? params.academicYear || "" : "", term: params.tab === "structures" ? params.term || "" : "" };
   selection = { grade, stream, academicYear, term };
   balanceRows = [];
   statusFilter = workspaceOption(["all", "pending", "cleared"], params.status) || "all";
@@ -138,6 +140,7 @@ export async function render({ profile, params = {} }) {
 
 function renderStructures(container, profile) {
   container.innerHTML = "";
+  const canManage = canReadReceipts(profile.role);
 
   const header = el("div", {
     style: "display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:var(--sp-4); flex-wrap:wrap; gap:12px;",
@@ -147,29 +150,27 @@ function renderStructures(container, profile) {
         icon("price_change", "text-gold"),
         el("h3", { style: "margin:0; font-family:var(--font-display); color:var(--color-primary-900);" }, "Fee Structures"),
         el("span", { class: "badge badge--neutral", style: "font-size:11px;" }, `${structures.length} Configured`),
-        infoTooltip("Fee Structures", "Defines the standard baseline tuition billed to every active student enrolled in that grade for the specified term."),
       ]),
-      el("p", { class: "text-muted text-sm", style: "margin:4px 0 0 0;" }, "Baseline tuition amounts per grade and academic term."),
+      el("p", { class: "text-muted text-sm", style: "margin:4px 0 0 0;" }, "Set fees for several grades and terms, or copy amounts from a saved period."),
     ]),
     el("div", { style: "display:flex; gap:8px; align-items:center; flex-wrap:wrap;" }, [
       el("button", {
         type: "button",
         class: "btn btn--ghost btn--sm deep-link-btn",
         title: "Copy link to Fee Structures",
-        onClick: () => copyDeepLink("/fees", { tab: "structures" }, "Fee structures link"),
+        onClick: () => copyDeepLink("/fees", { tab: "structures", academicYear: structureFilters.year, term: structureFilters.term }, "Fee structures link"),
       }, [icon("share", "text-xs"), "Share Structures"]),
-      el("button", {
+      canManage ? el("button", {
         type: "button",
         class: "btn btn--ghost btn--sm",
         title: "Sync fee balances across all active student records",
         onClick: (e) => handleBackfillFeeStatus(e.currentTarget),
-      }, [icon("sync"), "Sync Fee Balances"]),
-      infoTooltip("Fee Status Sync", "Recalculates cached balances for all enrolled students against current fee structures so dashboard counters reflect recent fee edits.", "right"),
-      el("button", {
+      }, [icon("sync"), "Sync Fee Balances"]) : null,
+      canManage ? el("button", {
         type: "button",
         class: "btn btn--primary btn--sm",
         onClick: () => openStructureModal(profile, null, container),
-      }, [icon("add"), "Set Fee Structure"]),
+      }, [icon("add"), "Set Fee Structure"]) : null,
     ]),
   ]);
   container.append(header);
@@ -179,16 +180,40 @@ function renderStructures(container, profile) {
       icon("price_change", "text-muted", "style: font-size:42px;"),
       el("h4", { style: "margin:8px 0 4px; color:var(--color-primary-900);" }, "No fee structures configured yet"),
       el("p", { class: "text-muted text-sm", style: "max-width:380px; margin:0 auto var(--sp-4);" }, "Set standard tuition fees for each grade to calculate student balances and generate fee invoices."),
-      el("button", {
+      canManage ? el("button", {
         type: "button",
         class: "btn btn--primary btn--sm",
         onClick: () => openStructureModal(profile, null, container),
-      }, [icon("add"), "Set First Fee Structure"]),
+      }, [icon("add"), "Set First Fee Structure"]) : null,
     ]);
     container.append(emptyBox);
     return;
   }
 
+  const years = [...new Set([structureFilters.year, ...structures.map(({ academicYear }) => String(academicYear))])].filter(Boolean).sort().reverse();
+  const terms = [...new Set([structureFilters.term, ...structures.map(({ term }) => term)])].filter(Boolean).sort();
+  function filter(label, key, values) {
+    const control = el("select", { "aria-label": label }, [
+      el("option", { value: "" }, `All ${label.toLowerCase()}s`),
+      ...values.map((value) => el("option", { value }, value)),
+    ]);
+    control.value = values.includes(structureFilters[key]) ? structureFilters[key] : "";
+    control.addEventListener("change", () => {
+      structureFilters[key] = control.value;
+      renderStructures(container, profile);
+      container.querySelector(`select[aria-label="${label}"]`).focus();
+    });
+    return el("label", { class: "field" }, [el("span", {}, label), control]);
+  }
+  container.append(el("div", { class: "fee-structure-filters" }, [filter("Academic year", "year", years), filter("Term", "term", terms)]));
+  const visible = structures.filter(({ academicYear, term }) => (!structureFilters.year || String(academicYear) === structureFilters.year) &&
+    (!structureFilters.term || term === structureFilters.term))
+    .sort((a, b) => String(b.academicYear).localeCompare(String(a.academicYear)) || a.term.localeCompare(b.term) ||
+      a.grade.localeCompare(b.grade, undefined, { numeric: true }));
+  if (!visible.length) {
+    container.append(el("p", { class: "text-muted", role: "status" }, "No fees configured for this period."));
+    return;
+  }
   const tableWrap = el("div", { class: "table-wrap table-wrap--responsive" });
   const table = el("table", { class: "fees-table" }, [
     el("thead", {}, el("tr", {}, [
@@ -196,11 +221,11 @@ function renderStructures(container, profile) {
       el("th", { style: "width:150px;" }, "Academic Year"),
       el("th", { style: "width:130px;" }, "Term"),
       el("th", { class: "col-num", style: "width:160px;" }, "Term Fee"),
-      el("th", { class: "col-action-head", style: "width:160px;" }, "Actions"),
+      canManage ? el("th", { class: "col-action-head" }, "Actions") : null,
     ])),
   ]);
   const tbody = el("tbody", {});
-  for (const s of structures) {
+  for (const s of visible) {
     tbody.append(el("tr", {}, [
       el("td", { "data-label": "Grade" }, [
         el("span", {
@@ -215,14 +240,19 @@ function renderStructures(container, profile) {
           style: "color:var(--color-primary-900); font-family:var(--font-mono, monospace); font-size:var(--fs-sm);",
         }, formatKES(s.amount)),
       ]),
-      el("td", { class: "col-action", "data-label": "Actions" }, [
-        el("div", { style: "display:inline-flex; gap:6px; justify-content:flex-end;" }, [
+      canManage ? el("td", { class: "col-action", "data-label": "Actions" }, [
+        el("div", { style: "display:inline-flex; flex-wrap:wrap; gap:6px; justify-content:flex-end;" }, [
           el("button", {
             type: "button",
             class: "btn btn--ghost btn--xs",
             title: "Edit this structure",
             onClick: () => openStructureModal(profile, s, container),
           }, [icon("edit", "text-xs"), "Edit"]),
+          el("button", {
+            type: "button", class: "btn btn--ghost btn--xs",
+            title: "Reuse this amount for selected grades and terms",
+            onClick: () => openStructureModal(profile, null, container, s),
+          }, [icon("content_copy", "text-xs"), "Reuse"]),
           el("button", {
             type: "button",
             class: "btn btn--ghost btn--xs",
@@ -231,7 +261,7 @@ function renderStructures(container, profile) {
             onClick: () => handleDeleteStructure(profile, s, container),
           }, [icon("delete", "text-xs"), "Delete"]),
         ]),
-      ]),
+      ]) : null,
     ]));
   }
   table.append(tbody);
@@ -239,58 +269,184 @@ function renderStructures(container, profile) {
   container.append(tableWrap);
 }
 
-function openStructureModal(profile, existing, structuresContainer) {
-  const isEdit = !!existing;
+function openStructureModal(profile, existing, structuresContainer, seed) {
+  if (!canReadReceipts(profile.role)) return;
   const body = el("form", {});
-  const gradeSelect = el(
-    "select",
-    { ...(isEdit ? { disabled: "true" } : {}) },
-    [el("option", { value: "" }, "Select grade"), ...classes.map((c) =>
-      el("option", { value: c.grade, ...(c.grade === existing?.grade ? { selected: "true" } : {}) }, c.grade)
-    )]
-  );
-  const yearInput = el("input", { type: "text", value: existing?.academicYear || settings.currentAcademicYear || "", placeholder: "2026", ...(isEdit ? { disabled: "true" } : {}) });
-  const termSelect = el(
-    "select",
-    { ...(isEdit ? { disabled: "true" } : {}) },
-    (settings.terms || []).map((t) => el("option", { value: t, ...(t === (existing?.term || settings.currentTerm) ? { selected: "true" } : {}) }, t))
-  );
-  const amountInput = el("input", {
-    type: "text",
-    value: existing?.amount != null ? String(existing.amount) : "",
-    placeholder: "e.g. 15,000",
-    autocomplete: "off",
+  const periodKey = (academicYear, term) => JSON.stringify([String(academicYear), term]);
+  const periods = new Map();
+  for (const row of structures) {
+    const key = periodKey(row.academicYear, row.term);
+    if (!periods.has(key)) periods.set(key, new Map());
+    periods.get(key).set(row.grade, row.amount);
+  }
+  const source = el("select", { id: "fee-structure-source" }, [
+    el("option", { value: "" }, "Enter one amount"),
+  ]);
+  const byYear = new Map();
+  for (const key of periods.keys()) {
+    const [year, term] = JSON.parse(key);
+    if (!byYear.has(year)) byYear.set(year, []);
+    byYear.get(year).push(term);
+  }
+  for (const [academicYear, savedTerms] of [...byYear].sort(([a], [b]) => b.localeCompare(a))) {
+    source.append(el("optgroup", { label: academicYear }, [
+      el("option", { value: periodKey(academicYear, null) }, `Copy full ${academicYear} schedule`),
+      ...savedTerms.map((term) => el("option", { value: periodKey(academicYear, term) }, `${term} ${academicYear}`)),
+    ]));
+  }
+  const year = el("input", {
+    id: "fee-structure-year", type: "text", inputmode: "numeric",
+    value: existing?.academicYear || settings.currentAcademicYear || "", required: "",
   });
-  attachCurrencyInput(amountInput, { prefix: "KES " });
+  const amount = el("input", {
+    id: "fee-structure-amount", type: "number", min: "0", step: "any", inputmode: "decimal",
+    value: existing?.amount ?? seed?.amount ?? "", placeholder: "e.g. 15000",
+  });
+  const field = (label, control) => el("div", { class: "field" }, [el("label", { for: control.id }, label), control]);
+  const amountField = field("Amount per learner (KES)", amount);
 
-  body.append(
-    el("div", { class: "field" }, [el("label", {}, "Grade"), gradeSelect]),
-    el("div", { class: "field" }, [el("label", {}, "Academic Year"), yearInput]),
-    el("div", { class: "field" }, [el("label", {}, "Term"), termSelect]),
-    el("div", { class: "field" }, [el("label", {}, "Amount (KES)"), amountInput]),
-    el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon(isEdit ? "save" : "price_change"), isEdit ? "Save Changes" : "Set Fee Structure"])
-  );
+  function checks(title, values, defaults) {
+    const inputs = values.map((value) => el("input", { type: "checkbox", value, checked: defaults.includes(value) ? "" : null }));
+    const group = el("fieldset", { class: "fee-structure-options" }, [
+      el("legend", {}, title),
+      el("div", { class: "fee-structure-options__grid" },
+        inputs.map((input) => el("label", {}, [input, input.value]))),
+    ]);
+    return { group, inputs, chosen: () => inputs.filter((input) => input.checked && !input.disabled).map((input) => input.value) };
+  }
+  const gradeNames = [...new Set(classes.map(({ grade }) => grade).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true }));
+  const grades = checks("Grades", gradeNames, [seed?.grade]);
+  const terms = checks("Terms", settings.terms || [], [settings.currentTerm]);
+  const all = el("button", {
+    type: "button", class: "btn btn--ghost btn--sm",
+    onClick: () => {
+      const selectAll = grades.inputs.some((input) => !input.disabled && !input.checked);
+      grades.inputs.forEach((input) => { if (!input.disabled) input.checked = selectAll; });
+      replace.checked = false;
+      syncPlan();
+    },
+  }, "Select all grades");
+  grades.group.insertBefore(all, grades.group.lastElementChild);
 
-  const structTitle = isEdit ? `Edit Fee Structure: ${existing.grade}` : "Set Fee Structure";
-  const close = openModal(structTitle, body);
-  trackForm(body, { name: structTitle });
-  body.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const restore = busyButton(e.submitter, "Saving…");
+  const review = el("details", { class: "fee-structure-review", hidden: "" }, [
+    el("summary", {}, "Review amounts"),
+    el("ul", {}),
+  ]);
+  const status = el("p", { class: "text-sm text-muted", role: "status" });
+  const replace = el("input", { type: "checkbox" });
+  const approval = el("label", { class: "fee-structure-replace", hidden: "" }, [replace, "Replace the existing amounts shown above"]);
+  const submit = el("button", { type: "submit", class: "btn btn--primary btn--block" }, existing ? "Save Changes" : "Apply Fees");
+  const controls = el("fieldset", { class: "fee-structure-controls" }, [
+    existing ? el("p", {}, [existing.grade, existing.term, existing.academicYear].join(" · ")) : el("div", {}, [
+      periods.size ? field("Copy fees from", source) : null,
+      field("Destination academic year", year),
+      grades.group,
+      terms.group,
+    ]),
+    amountField, status, review, approval,
+  ]);
+  body.append(controls, submit);
+
+  let saving = false;
+  let entries = [];
+  function syncPlan() {
+    const [sourceYear, sourceTerm] = source.value ? JSON.parse(source.value) : [];
+    amountField.hidden = Boolean(sourceYear);
+    const input = amount.value.trim();
+    const validAmount = Boolean(input) && Number.isFinite(Number(input)) && Number(input) >= 0;
+    const academicYear = existing ? existing.academicYear : year.value.trim();
+    const selectedGrades = existing ? [existing.grade] : grades.chosen();
+    const selectedTerms = existing ? [existing.term] : terms.chosen();
+    entries = academicYear && (sourceYear || validAmount) ? selectedTerms.flatMap((term) => {
+      const destination = periods.get(periodKey(academicYear, term));
+      const original = sourceYear ? periods.get(periodKey(sourceYear, sourceTerm || term)) : null;
+      return selectedGrades.filter((grade) => !sourceYear || original?.has(grade)).map((grade) => ({
+        grade, academicYear, term, amount: Number(sourceYear ? original.get(grade) : input),
+        previousAmount: (existing ? existing.amount : destination?.get(grade)) ?? null,
+      }));
+    }) : [];
+
+    const replacements = entries.filter(({ previousAmount, amount }) => previousAmount !== null && Number(previousAmount) !== amount);
+    const needsApproval = !existing && replacements.length > 0;
+    approval.hidden = !needsApproval;
+    if (!needsApproval) replace.checked = false;
+    if (needsApproval && !replace.checked) review.open = true;
+    review.hidden = !entries.length;
+    review.querySelector("summary").textContent = `Review ${entries.length} fee ${entries.length === 1 ? "entry" : "entries"}`;
+    review.querySelector("ul").replaceChildren(...entries.map(({ grade, term, amount, previousAmount }) => el("li", {}, [
+      `${grade} · ${term} ${academicYear} · `,
+      previousAmount !== null && Number(previousAmount) !== amount ? `${formatKES(previousAmount)} → ` : "",
+      formatKES(amount),
+    ])));
+    const skipped = sourceYear && academicYear ? selectedGrades.length * selectedTerms.length - entries.length : 0;
+    status.textContent = [
+      needsApproval ? `${replacements.length} existing fee ${replacements.length === 1 ? "amount will" : "amounts will"} change.` : "",
+      skipped ? `${skipped} selected grade and term combinations have no source fee.` : "",
+    ].filter(Boolean).join(" ");
+    submit.disabled = saving || !entries.length || (needsApproval && !replace.checked);
+  }
+
+  source.addEventListener("change", () => {
+    const [sourceYear, sourceTerm] = source.value ? JSON.parse(source.value) : [];
+    const sourceTerms = sourceTerm ? [sourceTerm] : byYear.get(sourceYear) || [];
+    grades.inputs.forEach((input) => {
+      input.disabled = Boolean(sourceYear && !sourceTerms.some((term) => periods.get(periodKey(sourceYear, term))?.has(input.value)));
+      if (sourceYear) input.checked = !input.disabled;
+    });
+    terms.inputs.forEach((input) => {
+      input.disabled = Boolean(sourceYear && !sourceTerm && !sourceTerms.includes(input.value));
+      if (sourceYear && !sourceTerm) input.checked = !input.disabled;
+    });
+  });
+  body.addEventListener("input", (event) => {
+    if (event.target !== replace) replace.checked = false;
+    syncPlan();
+  });
+  body.addEventListener("change", (event) => {
+    if (event.target !== replace) replace.checked = false;
+    syncPlan();
+  });
+
+  const title = existing ? "Edit Fee Structure" : seed ? "Reuse Fee Structure" : "Set Fee Structure";
+  const close = openModal({ title, body, maxWidth: "660px" });
+  trackForm(body, { name: title });
+  syncPlan();
+  body.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled || saving) return;
+    saving = true;
+    const restore = busyButton(submit, "Saving…");
+    controls.disabled = true;
+    const submitted = entries;
     try {
-      await saveFeeStructure(profile.uid, {
-        grade: isEdit ? existing.grade : gradeSelect.value,
-        academicYear: isEdit ? existing.academicYear : yearInput.value.trim(),
-        term: isEdit ? existing.term : termSelect.value,
-        amount: (amountInput.dataset.rawValue || amountInput.value).replace(/[^0-9.]/g, ""),
-      });
-      structures = await listFeeStructures();
+      const { rows, stalePeriods } = await saveFeeStructures(profile.uid, submitted);
+      if (!structuresContainer.isConnected) return;
+      const savedIds = new Set(rows.map(({ id }) => id));
+      structures = [...structures.filter(({ id }) => !savedIds.has(id)), ...rows];
+      structureFilters = {
+        year: String(rows[0].academicYear),
+        term: rows.every(({ term }) => term === rows[0].term) ? rows[0].term : "",
+      };
       renderStructures(structuresContainer, profile);
-      toast("Fee structure saved.", "success");
       close();
-    } catch (err) {
-      toast(err.message || "Could not save fee structure.", "error");
+      toast(stalePeriods.length
+        ? `Fees saved. Use Sync Fee Balances for ${stalePeriods.join(", ")}.`
+        : `${rows.length} fee ${rows.length === 1 ? "entry" : "entries"} saved.`, stalePeriods.length ? "warning" : "success");
+    } catch (error) {
+      status.textContent = error.message || "Could not save fee structures.";
+      if (error.code === "fee-structure-conflict" && structuresContainer.isConnected) {
+        try {
+          structures = await listFeeStructures(true);
+          renderStructures(structuresContainer, profile);
+          status.textContent = "Fee amounts changed. Reopen this form to review the latest amounts.";
+        } catch { /* Keep the original conflict message if the refresh fails. */ }
+      }
+    } finally {
+      saving = false;
+      controls.disabled = false;
       restore();
+      submit.disabled = !entries.length || (!approval.hidden && !replace.checked);
     }
   });
 }
@@ -298,10 +454,12 @@ function openStructureModal(profile, existing, structuresContainer) {
 async function handleDeleteStructure(profile, structure, container) {
   if (!await confirmAction({ title: "Delete fee structure?", message: `Delete the ${structure.grade} · ${structure.term} ${structure.academicYear} fee structure?`, label: "Delete structure", danger: true })) return;
   try {
-    await deleteFeeStructure(profile.uid, structure.id);
-    structures = await listFeeStructures();
+    const { stalePeriods } = await deleteFeeStructure(profile.uid, structure.id);
+    if (!container.isConnected) return;
+    structures = structures.filter(({ id }) => id !== structure.id);
     renderStructures(container, profile);
-    toast("Fee structure deleted.", "success");
+    toast(stalePeriods.length ? `Fee structure deleted. Use Sync Fee Balances for ${stalePeriods.join(", ")}.`
+      : "Fee structure deleted.", stalePeriods.length ? "warning" : "success");
   } catch (err) {
     toast(err.message || "Could not delete fee structure.", "error");
   }
@@ -315,7 +473,10 @@ async function handleDeleteStructure(profile, structure, container) {
 async function handleBackfillFeeStatus(button) {
   const restore = busyButton(button, "Syncing…");
   try {
-    const count = await backfillAllFeeStatuses(settings.currentAcademicYear, settings.currentTerm);
+    const filtered = structureFilters.year && structureFilters.term;
+    const year = filtered ? structureFilters.year : settings.currentAcademicYear;
+    const term = filtered ? structureFilters.term : settings.currentTerm;
+    const count = await backfillAllFeeStatuses(year, term);
     toast(`Synced fee balances for ${count} student(s).`, "success");
   } catch (err) {
     toast(err.message || "Could not sync fee balances.", "error");

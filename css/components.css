@@ -5209,6 +5209,23 @@ tbody tr:hover { background: var(--color-primary-100); }
 }
 
 /* Fees Tables & Balanced Columns */
+.fee-structure-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.fee-structure-filters .field { min-width: 150px; }
+.fee-structure-controls, .fee-structure-options { min-width: 0; margin: 0; padding: 0; border: 0; }
+.fee-structure-controls [hidden] { display: none; }
+.fee-structure-options { margin-bottom: var(--sp-3); }
+.fee-structure-options legend { margin-bottom: 4px; font-weight: 700; }
+.fee-structure-options__grid { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.fee-structure-options__grid label, .fee-structure-replace { display: inline-flex; gap: 6px; align-items: baseline; }
+.fee-structure-review { margin: var(--sp-2) 0; }
+.fee-structure-review ul { max-height: 175px; overflow: auto; padding-left: 20px; }
+.fee-structure-replace { margin-bottom: var(--sp-3); }
+
 .fees-table {
   width: 100%;
   border-collapse: collapse;

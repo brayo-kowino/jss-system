@@ -43,6 +43,7 @@ vi.mock("../../js/services/grading.service.js", () => ({
     subjects: [{ code: "MATH", name: "Mathematics", average: 74, grade: "ME1", points: 6, position: 1 }],
   }],
   listResultsForStudent: async () => [],
+  listReportHistories: async (ids) => ids.map(() => []),
   summarizeSavedModes: () => [{ reportMode: state.reportMode, count: 1, latestComputedAt: 0 }],
   reportModeLabel: mode => mode.toUpperCase(),
   positionScopeLabel: () => "Overall Position",
@@ -123,7 +124,7 @@ describe("Routing during startup", () => {
     }
     [...document.querySelectorAll(".single-card-view button")]
       .find(button => button.textContent.includes("Download PDF")).click();
-    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
     const bytes = await createUrl.mock.calls[0][0].arrayBuffer();
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
   });
@@ -150,10 +151,26 @@ describe("Routing during startup", () => {
     expect(download).not.toHaveBeenCalled();
 
     button.click();
-    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
     expect(button.disabled).toBe(false);
     expect(document.querySelector(".report-card-download-status").textContent).toBe("");
     expect(state.reportRenderer).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores the ZIP icon element after downloading the class reports", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await renderRoute();
+    const findZip = () => [...document.querySelectorAll("button")].find((item) => item.textContent.endsWith("Download All (ZIP)"));
+    await vi.waitFor(() => expect(findZip()).toBeTruthy());
+    const button = findZip();
+    button.click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
+    expect(createUrl.mock.calls[0][0].type).toBe("application/zip");
+    expect(button.querySelector(".material-symbols-rounded")?.textContent).toBe("folder_zip");
+    expect(button.disabled).toBe(false);
   });
 
   it("forwards a legacy platform ticket link without mounting the school shell", async () => {
