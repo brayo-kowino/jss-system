@@ -96,6 +96,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -162,11 +163,12 @@ describe("Routing during startup", () => {
   it("checks for a correction before printing an open card and keeps the remark draft", async () => {
     state.school.mockReturnValue({ id: "school" });
     history.replaceState(null, "", "/app/#/reports");
-    const print = vi.spyOn(window, "print").mockImplementation(() => {
+    const print = vi.fn(() => {
       const card = document.querySelector(".report-card");
       expect(card.textContent).toContain("89.00%");
       expect(card.querySelector("textarea").value).toBe("Draft teacher remark");
     });
+    vi.stubGlobal("print", print);
 
     await renderRoute();
     await vi.waitFor(() => expect(document.querySelector(".reports-table tbody button")).toBeTruthy());
