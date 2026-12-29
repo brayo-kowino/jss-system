@@ -1,5 +1,5 @@
 import { getAuthGateStatus, getCurrentProfile } from "../services/auth.service.js";
-import { SCHOOL_HOME } from "../services/portal-location.js";
+import { ADMIN_HOME, ADMIN_SIGN_IN, SCHOOL_HOME } from "../services/portal-location.js";
 import { parseDeepLink } from "../services/deep-link.service.js";
 import { bounded, connectivityFailure } from "../services/query-cache.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "../components/auth-gate.js";
@@ -7,6 +7,7 @@ import { el, skeletonPage } from "../utils.js";
 import { renderInlineError, reportError, showFatalError } from "../error-handler.js";
 import { mountAdminLogin } from "./login.js";
 import { ensureWorkspaceAssetSession } from "../services/workspace-asset-session.js";
+import { disconnected } from "../services/offline-store.js";
 import { ADMIN_DEFAULT_PATH, adminRoutes } from "./routes.js";
 
 const gates = {
@@ -30,6 +31,7 @@ export async function renderAdminRoute() {
   if (!app) return;
   const token = ++generation;
   const current = () => token === generation;
+  const onSignInPage = location.pathname.replace(/\/$/, "") === ADMIN_SIGN_IN.slice(0, -1);
 
   try {
     const profile = getCurrentProfile();
@@ -39,6 +41,9 @@ export async function renderAdminRoute() {
       if (profile) {
         app.replaceChildren();
         location.replace(SCHOOL_HOME);
+      } else if (import.meta.env.PROD && !onSignInPage) {
+        app.replaceChildren();
+        location.replace(ADMIN_SIGN_IN + location.hash);
       } else {
         document.title = "Eeskia Admin";
         mountAdminLogin(app, renderAdminRoute);
@@ -74,6 +79,9 @@ export async function renderAdminRoute() {
     }
 
     try {
+      if (onSignInPage && disconnected()) {
+        throw Object.assign(new Error("Reconnect to open the admin console."), { code: "unavailable" });
+      }
       await ensureWorkspaceAssetSession();
     } catch (error) {
       if (!current()) return;
@@ -95,6 +103,10 @@ export async function renderAdminRoute() {
       return;
     }
     if (!current()) return;
+    if (onSignInPage) {
+      location.replace(ADMIN_HOME + location.hash);
+      return;
+    }
     adminShell ??= await import("./shell.js");
     if (!current()) return;
     const { path: requested, params } = parseDeepLink(location.hash);

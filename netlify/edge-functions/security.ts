@@ -31,7 +31,7 @@
 // HOW TO GET IN WHILE IT'S ON (e.g. to QA the live site before reopening)
 //   1. Set MAINTENANCE_BYPASS_TOKEN to some long random secret (env var,
 //      same place as above). Treat it like a password.
-//   2. Visit https:/site.netlify.app/?bypass=<that token>
+//   2. Visit https://site.netlify.app/admin-sign-in/?bypass=<that token>
 //   3. That sets a short-lived cookie and redirects you into the real
 //      site; reloading keeps working until the cookie expires (12h) or
 //      you clear cookies.
@@ -52,12 +52,13 @@ const WORKSPACE_SESSION_PATH = "/_workspace-session";
 const PUBLIC_BUILD_ASSETS = new Set(publicBuildAssets);
 const pendingWorkspaceChecks = new Map<string, Promise<string | null>>();
 
-function verifyWorkspaceSession(token: string | null) {
+function verifyWorkspaceSession(token: string | null, requiredRole = "") {
   if (!token || token.length > 3800 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
-  let check = pendingWorkspaceChecks.get(token);
+  const key = `${requiredRole}:${token}`;
+  let check = pendingWorkspaceChecks.get(key);
   if (!check) {
-    check = verifyFirebaseIdToken(token, { workspace: true }).finally(() => pendingWorkspaceChecks.delete(token));
-    pendingWorkspaceChecks.set(token, check);
+    check = verifyFirebaseIdToken(token, { workspace: true, requiredRole }).finally(() => pendingWorkspaceChecks.delete(key));
+    pendingWorkspaceChecks.set(key, check);
   }
   return check;
 }
@@ -140,9 +141,13 @@ function generateNonce(): string {
 // Only rewrites HTML responses; everything else passes through untouched
 // with the header still corrected, so non-HTML assets aren't needlessly
 // buffered.
-async function applyNonceCsp(response: Response): Promise<Response> {
+async function applyNonceCsp(response: Response, privateDocument = false): Promise<Response> {
   const nonce = generateNonce();
   const headers = new Headers(response.headers);
+  if (privateDocument) {
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Netlify-CDN-Cache-Control", "no-store");
+  }
 
   const existingCsp = headers.get("Content-Security-Policy");
   if (existingCsp) {
@@ -188,6 +193,18 @@ export default async (request: Request, context: Context) => {
   }
   const isWorkspaceAsset = /^\/assets\/(?:build\/|.*\.(?:js|mjs|css|map)$)/i.test(pathname)
     && !PUBLIC_BUILD_ASSETS.has(pathname);
+  const normalizedPath = new URL(url.origin + pathname.replace(/\\/g, "/").replace(/\/{2,}/g, "/")).pathname;
+  const isAdmin = /^\/admin(?:\/|\.html$|$)/i.test(normalizedPath);
+  const isAdminSignIn = /^\/admin-sign-in\/?$/i.test(normalizedPath);
+  if (isAdmin) {
+    try {
+      if (!await verifyWorkspaceSession(getCookie(request, WORKSPACE_COOKIE), "super_admin")) {
+        return workspaceResponse(404);
+      }
+    } catch {
+      return workspaceResponse(503);
+    }
+  }
 
   // --------------------------------------------------------------------------
   // Browser hotlink protection. Workspace authentication runs before the
@@ -295,7 +312,7 @@ export default async (request: Request, context: Context) => {
     // Only apply the 503 maintenance block to the authenticated portals and
     // internal edge functions. The public marketing site, /results/ lookup, 
     // and all their static assets remain accessible.
-    const isApp = ["/app", "/admin"].some(path => url.pathname === path || url.pathname.startsWith(path + "/"));
+    const isApp = isAdmin || isAdminSignIn || pathname === "/app" || pathname.startsWith("/app/");
     const isApi = url.pathname.startsWith("/media-upload") || url.pathname.startsWith("/subscription-") || url.pathname.startsWith("/school-status")
       || pathname === WORKSPACE_SESSION_PATH || isWorkspaceAsset;
 
@@ -357,7 +374,7 @@ export default async (request: Request, context: Context) => {
     }
   }
   const response = await context.next();
-  return applyNonceCsp(response);
+  return applyNonceCsp(response, isAdmin || isAdminSignIn);
 };
 
 export const config = {

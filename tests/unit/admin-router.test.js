@@ -19,7 +19,7 @@ vi.mock("../../js/services/school.service.js", () => ({ listSchools: state.schoo
 vi.mock("../../js/services/support.service.js", () => ({
   listAllPlatformTickets: state.tickets, subscribeToPlatformTickets: () => state.stopTickets, listErrorLogs: state.logs,
 }));
-vi.mock("../../js/services/connectivity.js", () => ({ confirmOnline: state.confirmOnline }));
+vi.mock("../../js/services/connectivity.js", () => ({ confirmOnline: state.confirmOnline, connectionQuality: () => "online" }));
 vi.mock("../../js/services/maintenance.service.js", () => ({ fetchMaintenanceStatus: state.maintenance }));
 vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: school => ({
   active: school.subscriptionStatus === "active", suspended: school.status === "suspended",
@@ -57,11 +57,20 @@ afterEach(() => {
 
 it("keeps an anonymous visitor on the admin sign-in screen without loading platform data", async () => {
   state.profile.mockReturnValue(null);
-  history.replaceState(null, "", "/admin/#/platform-tickets?ticket=support-42");
+  history.replaceState(null, "", "/admin-sign-in/#/platform-tickets?ticket=support-42");
   await renderAdminRoute();
   expect(root().querySelector(".admin-login form")).toBeTruthy();
   expect(document.title).toBe("Eeskia Admin");
   expect(location.hash).toBe("#/platform-tickets?ticket=support-42");
+  expect(state.support).not.toHaveBeenCalled();
+});
+
+it("opens the protected console with the original deep link after establishing a workspace session", async () => {
+  history.replaceState(null, "", "/admin-sign-in/#/platform-tickets?ticket=support-42");
+  const redirect = vi.spyOn(location, "replace").mockImplementation(() => {});
+  await renderAdminRoute();
+  expect(state.assetSession).toHaveBeenCalledOnce();
+  expect(redirect).toHaveBeenCalledWith("/admin/#/platform-tickets?ticket=support-42");
   expect(state.support).not.toHaveBeenCalled();
 });
 

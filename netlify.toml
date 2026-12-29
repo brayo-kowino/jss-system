@@ -181,6 +181,18 @@
   path = "/trial-manage"
   function = "trial-manage"
 
+# The public sign-in entry uses the same shell as the protected console.
+# The wildcard security edge function checks the original request path before this rewrite.
+[[redirects]]
+  from = "/admin-sign-in"
+  to = "/admin/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin-sign-in/"
+  to = "/admin/index.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]
@@ -254,6 +266,12 @@
 
 [[headers]]
   for = "/admin/*"
+  [headers.values]
+    Cache-Control = "no-store"
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/admin-sign-in"
   [headers.values]
     Cache-Control = "no-store"
     X-Robots-Tag = "noindex, nofollow"

@@ -25,8 +25,12 @@ const cachedWorkspace = `Promise.all(${JSON.stringify(workspaceAssets)}.map(asyn
 // Run the real edge handler with a deterministic Firebase verifier. The
 // integration test does not use real accounts or call the live auth service.
 const testToken = "fixture.verified.session";
+const adminToken = "fixture.admin.session";
 const verifier = "data:text/javascript," + encodeURIComponent(
-  `export async function verifyFirebaseIdToken(token) { return token === "${testToken}" ? "test-user" : null; }`,
+  `export async function verifyFirebaseIdToken(token, { requiredRole } = {}) {
+    if (token === "${adminToken}") return "test-admin";
+    return !requiredRole && token === "${testToken}" ? "test-user" : null;
+  }`,
 );
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -55,6 +59,7 @@ const server = createServer(async (req, res) => {
   });
   const response = await security(request, { next: async () => {
     let path = new URL(request.url).pathname;
+    if (path === "/admin" || /^\/admin-sign-in\/?$/.test(path)) path = "/admin/index.html";
     if (path === "/app/" || path === "/admin/") path += "index.html";
     if (path === "/status") path = "/status.html";
     if (!/^\/[\w./-]+$/.test(path) || path.includes("..")) return new Response(null, { status: 400 });
@@ -202,7 +207,22 @@ try {
   const signedIn = await fetch(asset, { headers: { Cookie: "__Host-eeskia_workspace=" + testToken } });
   assert.equal(signedIn.status, 200);
   assert.equal(signedIn.headers.get("Cache-Control"), "private, no-store");
-  await checkPublicEntry("/admin/", '!!document.querySelector("#admin-email")');
+  for (const path of ["/admin", "/admin/", "/admin/index.html", "/%61dmin/"]) {
+    for (const method of ["GET", "HEAD"]) {
+      for (const token of [null, "forged.test.token", testToken]) {
+        const headers = token ? { Cookie: "__Host-eeskia_workspace=" + token } : {};
+        const denied = await fetch(base + path, { method, headers });
+        assert.equal(denied.status, 404, `${method} ${path} exposed the admin entry`);
+        assert.equal(denied.headers.get("Cache-Control"), "private, no-store");
+      }
+    }
+  }
+  const adminResponse = await fetch(base + "/admin/", {
+    headers: { Cookie: "__Host-eeskia_workspace=" + adminToken },
+  });
+  assert.equal(adminResponse.status, 200);
+  assert.equal(adminResponse.headers.get("Cache-Control"), "private, no-store");
+  await checkPublicEntry("/admin-sign-in/", '!!document.querySelector("#admin-email")');
   await checkPublicEntry("/app/#/emergency-freeze", 'document.body?.textContent.includes("missing its security token")');
   await page(false);
   await page(true);

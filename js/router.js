@@ -20,7 +20,7 @@ import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/work
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
 import { renderInlineError, reportError, showFatalError } from "./error-handler.js";
-import { ADMIN_HOME, PLATFORM_PATHS } from "./services/portal-location.js";
+import { ADMIN_ENTRY, PLATFORM_PATHS } from "./services/portal-location.js";
 import {
   parseDeepLink,
   renderAlienNotFound,
@@ -298,7 +298,7 @@ export async function renderRoute() {
   if (PLATFORM_PATHS.has(path) || (profile?.role === "super_admin" && !routes[path]?.allowAuthed)) {
     const destination = PLATFORM_PATHS.has(path) || path === "/change-password"
       ? new URL(buildDeepLink(path, params), location.href).hash : "";
-    location.replace(ADMIN_HOME + destination);
+    location.replace(ADMIN_ENTRY + destination);
     return;
   }
 
