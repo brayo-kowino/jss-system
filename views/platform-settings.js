@@ -463,7 +463,7 @@ async function openEnable2FAModal(profile) {
           ? el("img", { src: setup.qrImage, style: "width:160px; height:160px; display:block; margin:0 auto; background:#fff; padding:6px; border-radius:6px;" })
           : el("code", { style: "color:var(--color-primary-700); font-weight:700;" }, setup.secret),
       ]),
-      el("div", { style: "background:var(--color-surface-soft); padding:8px 12px; border-radius:6px; text-align:center;" }, [
+      el("div", { style: "background:var(--color-surface-alt); padding:8px 12px; border-radius:6px; text-align:center;" }, [
         el("div", { class: "text-xs text-muted" }, "Manual key:"),
         el("code", { style: "font-size:12px; font-weight:700; letter-spacing:1px;" }, setup.secret),
       ]),

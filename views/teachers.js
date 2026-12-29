@@ -44,11 +44,11 @@ function showInstructionsModal() {
       "Welcome to the Staff Management module. To ensure proper setup, we highly recommend following this workflow:"
     ),
     
-    el("p", { style: "font-size: 14px; line-height: 1.5; margin-bottom: 24px; color: var(--color-red-700); text-decoration: underline; font-weight: 600;" }, 
+    el("p", { style: "font-size: 14px; line-height: 1.5; margin-bottom: 24px; color: var(--color-red); text-decoration: underline; font-weight: 600;" },
       "Important for Admins: If you are an admin and also a teacher or a class teacher in this school, just add your teaching profile but do not link any logins because your account is already linked with a high-profile administrator role managing everything."
     ),
     
-    el("div", { style: "background: var(--color-primary-50); border-left: 4px solid var(--color-primary-500); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 16px;" }, [
+    el("div", { style: "background: var(--color-brand-tint); border-left: 4px solid var(--color-brand-ink); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 16px;" }, [
       el("h4", { style: "margin: 0 0 8px 0; color: var(--color-primary-900); font-size: 16px; display: flex; align-items: center; gap: 8px;" }, [
         icon("groups", "text-primary"), "1. Start by Adding Teaching Staff"
       ]),
@@ -57,8 +57,8 @@ function showInstructionsModal() {
       ])
     ]),
 
-    el("div", { style: "background: var(--color-success-50); border-left: 4px solid var(--color-success-500); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 16px;" }, [
-      el("h4", { style: "margin: 0 0 8px 0; color: var(--color-success-900); font-size: 16px; display: flex; align-items: center; gap: 8px;" }, [
+    el("div", { style: "background: color-mix(in srgb, var(--color-green) 10%, var(--color-surface)); border-left: 4px solid var(--color-green); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 16px;" }, [
+      el("h4", { style: "margin: 0 0 8px 0; color: var(--color-green); font-size: 16px; display: flex; align-items: center; gap: 8px;" }, [
         icon("school", "text-success"), "2. Class Teachers vs Subject Teachers"
       ]),
       el("p", { style: "margin: 0 0 8px 0; font-size: 14px; line-height: 1.5;" }, [
@@ -69,8 +69,8 @@ function showInstructionsModal() {
       ])
     ]),
 
-    el("div", { style: "background: var(--color-gold-50); border-left: 4px solid var(--color-gold-500); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 24px;" }, [
-      el("h4", { style: "margin: 0 0 8px 0; color: var(--color-gold-900); font-size: 16px; display: flex; align-items: center; gap: 8px;" }, [
+    el("div", { style: "background: var(--color-accent-tint); border-left: 4px solid var(--color-accent-ink); padding: 16px; border-radius: 0 8px 8px 0; margin-bottom: 24px;" }, [
+      el("h4", { style: "margin: 0 0 8px 0; color: var(--color-accent-ink); font-size: 16px; display: flex; align-items: center; gap: 8px;" }, [
         icon("badge", "text-gold"), "3. Non-Teaching Staff"
       ]),
       el("p", { style: "margin: 0; font-size: 14px; line-height: 1.5;" }, [
@@ -428,14 +428,14 @@ function openCreateLoginModal(profile, presetTeacher = null) {
       function drawClAssignments() {
         assignmentsWrap.innerHTML = "";
         if (window.clAssignments.length === 0) {
-          assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-bg); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
+          assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-surface-alt); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
         } else {
           const list = el("div", { style: "display:flex; flex-direction:column; gap:8px;" });
           for (let i = 0; i < window.clAssignments.length; i++) {
             const a = window.clAssignments[i];
             const sName = subjects.find(s => s.code === a.subjectCode)?.name || a.subjectCode;
             const cName = `${a.grade}${a.stream ? ' ' + a.stream : ''}`;
-            const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-bg); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
+            const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-surface-alt); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
               el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
                 el("span", { style: "font-weight:600; color:var(--color-primary-900);" }, cName),
                 el("span", { style: "color:var(--color-ink-soft);" }, "—"),
@@ -581,7 +581,7 @@ function openAssignmentModal(profile, teacher) {
   function drawAssignments() {
     assignmentsWrap.innerHTML = "";
     if (currentAssignments.length === 0) {
-      assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-bg); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
+      assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-surface-alt); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
     } else {
       const list = el("div", { style: "display:flex; flex-direction:column; gap:8px;" });
       for (let i = 0; i < currentAssignments.length; i++) {
@@ -589,7 +589,7 @@ function openAssignmentModal(profile, teacher) {
         const sName = subjects.find(s => s.code === a.subjectCode)?.name || a.subjectCode;
         const cName = `${a.grade}${a.stream ? ' ' + a.stream : ''}`;
         
-        const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-bg); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
+        const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-surface-alt); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
           el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
             el("span", { style: "font-weight:600; color:var(--color-primary-900);" }, cName),
             el("span", { style: "color:var(--color-ink-soft);" }, "—"),
@@ -838,7 +838,7 @@ function renderRosterTab(container, profile) {
             : el("span", { class: "text-muted", style: "font-size:var(--fs-xs);" }, "No subjects assigned"),
           t.homeroom 
             ? el("div", { style: "font-size:12px; margin-top:6px; padding-top:6px; border-top:1px dashed var(--color-line); display:flex; align-items:center; gap:6px;" }, [
-                el("span", { style: "font-weight:700; color:var(--color-gold-700); display:inline-flex; align-items:center; gap:4px;" }, [icon("stars", "text-gold", {style:"font-size:14px;"}), "Class Manager:"]),
+                el("span", { style: "font-weight:700; color:var(--color-accent-ink); display:inline-flex; align-items:center; gap:4px;" }, [icon("stars", "text-gold", {style:"font-size:14px;"}), "Class Manager:"]),
                 el("span", { class: "badge badge--gold", style: "font-size:11px; padding:2px 6px;" }, t.homeroom.replace("|", " ").trim())
               ])
             : null
@@ -890,7 +890,7 @@ function openTeacherActionsModal(profile, teacher) {
     
     el("button", {
       class: "btn btn--ghost btn--block",
-      style: `justify-content:flex-start; gap:10px; padding:12px 16px; font-size:var(--fs-sm); border-radius:var(--radius-md); transition:background-color 0.2s ease; ${!isSuspended ? "color:var(--color-amber-700);" : "color:var(--color-success);" }`,
+      style: `justify-content:flex-start; gap:10px; padding:12px 16px; font-size:var(--fs-sm); border-radius:var(--radius-md); transition:background-color 0.2s ease; ${!isSuspended ? "color:var(--color-accent-ink);" : "color:var(--color-green);" }`,
       onClick: async () => {
         if (close) close();
         await toggleTeacherStatus(profile, teacher);
@@ -971,7 +971,7 @@ function openLoginActionsModal(profile, user, linkedTeacher) {
     body.append(
       el("button", {
         class: "btn btn--ghost btn--block",
-        style: `justify-content:flex-start; gap:10px; padding:12px 16px; font-size:var(--fs-sm); border-radius:var(--radius-md); transition:background-color 0.2s ease; ${!isSuspended ? "color:var(--color-amber-700);" : "color:var(--color-success);" }`,
+        style: `justify-content:flex-start; gap:10px; padding:12px 16px; font-size:var(--fs-sm); border-radius:var(--radius-md); transition:background-color 0.2s ease; ${!isSuspended ? "color:var(--color-accent-ink);" : "color:var(--color-green);" }`,
         onClick: async () => {
           if (close) close();
           await toggleLoginStatus(profile, user);
@@ -1004,7 +1004,7 @@ function openTeacherForm(profile, existing = null) {
   function drawAssignments() {
     assignmentsWrap.innerHTML = "";
     if (currentAssignments.length === 0) {
-      assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-bg); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
+      assignmentsWrap.append(el("div", { class: "text-muted", style: "font-size:13px; padding:10px; background:var(--color-surface-alt); border-radius:var(--radius-md); text-align:center;" }, "No teaching assignments added yet."));
     } else {
       const list = el("div", { style: "display:flex; flex-direction:column; gap:8px;" });
       for (let i = 0; i < currentAssignments.length; i++) {
@@ -1012,7 +1012,7 @@ function openTeacherForm(profile, existing = null) {
         const sName = subjects.find(s => s.code === a.subjectCode)?.name || a.subjectCode;
         const cName = `${a.grade}${a.stream ? ' ' + a.stream : ''}`;
         
-        const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-bg); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
+        const row = el("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--color-surface-alt); border-radius:var(--radius-md); font-size:13px; border:1px solid var(--color-line);" }, [
           el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
             el("span", { style: "font-weight:600; color:var(--color-primary-900);" }, cName),
             el("span", { style: "color:var(--color-ink-soft);" }, "—"),

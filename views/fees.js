@@ -256,7 +256,7 @@ function renderStructures(container, profile) {
           el("button", {
             type: "button",
             class: "btn btn--ghost btn--xs",
-            style: "color:var(--color-danger);",
+            style: "color:var(--color-red);",
             title: "Delete this structure",
             onClick: () => handleDeleteStructure(profile, s, container),
           }, [icon("delete", "text-xs"), "Delete"]),

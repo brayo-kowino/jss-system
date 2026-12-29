@@ -231,7 +231,7 @@ function renderTable(container, profile) {
           el("button", {
             type: "button",
             class: "btn btn--ghost btn--xs",
-            style: "color:var(--color-danger);",
+            style: "color:var(--color-red);",
             title: `Delete ${s.name}`,
             onClick: () => confirmDelete(profile, s),
           }, [icon("delete", "text-xs"), "Delete"]),

@@ -911,7 +911,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
 .topbar__icon-btn:hover,
 .topbar__collapse-btn:hover,
 .topbar__mobile-menu-btn:hover {
-  background: var(--color-primary-50, rgba(0, 0, 0, 0.05)) !important;
+  background: var(--color-brand-tint) !important;
   color: var(--color-primary-900);
 }
 .topbar__icon-btn:focus-visible,
@@ -1075,7 +1075,7 @@ html:has(.school-dialog[open], .support-dialog[open]) { overflow: hidden; }
   text-align: left;
 }
 .topbar__profile-btn:hover {
-  background: var(--color-primary-50, rgba(0, 0, 0, 0.04));
+  background: var(--color-brand-tint);
   border-color: var(--color-line);
 }
 .topbar__avatar {

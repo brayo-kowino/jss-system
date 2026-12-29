@@ -18,7 +18,7 @@ export async function render({ params = {} }) {
     container.append(
       el("div", { class: "card", style: "max-width:480px; margin:60px auto; text-align:center; padding:32px 24px;" }, [
         icon("link_off", "text-lg", "style: font-size:48px; color:var(--color-ink-soft); margin-bottom:12px;"),
-        el("h2", { style: "font-family:var(--font-heading); margin-bottom:8px; color:var(--color-primary-900);" }, "No Timetable Link Provided"),
+        el("h2", { style: "font-family:var(--font-display); margin-bottom:8px; color:var(--color-primary-900);" }, "No Timetable Link Provided"),
         el("p", { class: "text-muted text-sm", style: "line-height:1.5; margin-bottom:20px;" }, "This link appears incomplete or missing its secure access key. Please ask your school administrator or timetable coordinator for the full link."),
         el("a", { href: "#/login", class: "btn btn--primary" }, [icon("login", "text-xs"), "Go to School Login"]),
       ])

@@ -296,7 +296,7 @@ function renderTable(profile) {
           "span",
           {
             class: "material-symbols-rounded icon empty-state__icon",
-            style: "font-size:48px; color:var(--color-primary-400);",
+            style: "font-size:48px; color:var(--color-brand-ink);",
           },
           "family_restroom"
         ),
@@ -782,7 +782,7 @@ function openParentForm(profile, existing = null) {
     el("div", { class: "field", style: "margin-bottom:var(--sp-3);" }, [
       el("label", { for: "p-fullName" }, [
         "Full Name ",
-        el("span", { style: "color:var(--color-danger);" }, "*"),
+        el("span", { style: "color:var(--color-red);" }, "*"),
       ]),
       fullNameInput,
     ]),

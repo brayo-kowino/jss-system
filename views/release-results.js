@@ -19,8 +19,8 @@ export async function render({ profile, params = {} }) {
   if (isStarterPlan(getCurrentSchool())) {
     return renderModuleUpgrade({
       profile,
-      title: "This module is not available for this plan",
-      description: "The Public Results Release portal is reserved for schools on Growth and District plans. Please upgrade your plan to publish student results online, control visibility windows, and automate parent access expiry.",
+      title: "Unlock Release Results",
+      description: "Online results publishing is available on Growth and District plans.",
       perks: [
         "Public Parent Results Lookup Portal",
         "Custom Results Release Windows & Automated Expiry",

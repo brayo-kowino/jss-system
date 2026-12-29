@@ -14,7 +14,7 @@ export async function render() {
 
   const wrap = el("div", {
     class: "auth-page-wrap",
-    style: "min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--color-bg, #f8fafc);",
+    style: "min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--color-surface-alt);",
   });
 
   const card = el("div", {

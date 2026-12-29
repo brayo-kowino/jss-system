@@ -53,8 +53,8 @@ export async function render({ profile, params = {} }) {
   if (isStarterPlan(getCurrentSchool())) {
     return renderModuleUpgrade({
       profile,
-      title: "This module is not available for this plan",
-      description: "Attendance tracking is reserved for schools on Growth and District plans. Please upgrade your plan to unlock class registers, daily rolls, and term attendance statistics.",
+      title: "Unlock Attendance",
+      description: "Attendance tracking is available on Growth and District plans.",
       perks: [
         "Daily Class Registers (Present, Absent, Late, Excused)",
         "Term-wide Student Attendance % & Roster Summaries",

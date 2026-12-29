@@ -2982,7 +2982,7 @@ function renderPeriods(container, profile) {
       el("td", { "data-label": "Period Name" }, [
         el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
           el("span", {
-            style: `width:26px; height:26px; border-radius:6px; background:${isBreak ? "#fef3c7" : "var(--color-primary-50, #f0f7ff)"}; color:${isBreak ? "#92400e" : "var(--color-primary-800)"}; display:flex; align-items:center; justify-content:center; flex-shrink:0;`,
+            style: `width:26px; height:26px; border-radius:6px; background:${isBreak ? "var(--color-accent-tint)" : "var(--color-brand-tint)"}; color:${isBreak ? "var(--color-accent-ink)" : "var(--color-brand-ink)"}; display:flex; align-items:center; justify-content:center; flex-shrink:0;`,
           }, [icon(pIcon, "text-xs")]),
           el("span", { style: "font-weight:700; color:var(--color-ink);" }, [p.name, p.weekday].filter(Boolean).join(" · ")),
         ]),
