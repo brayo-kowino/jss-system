@@ -236,6 +236,7 @@ function showMarksInstructionsModal() {
         "Select your Class & Stream, Subject, and Assessment from the top dropdowns.",
         "Enter each learner's score into the input field (supports decimals, e.g. 28.5).",
         "Scores auto-save in the background every 7 seconds. You can also click 'Save All Now'.",
+        "Cloud-saved corrections flow into existing grading results and report cards. Reports check for the latest marks before export.",
         "Use 'Import Scores' to paste the Admission Number and Score columns from Excel or Google Sheets.",
         "Review student matches, then choose which existing scores to replace before applying.",
         "A gold badge indicates unsaved edits. Check your connection before leaving the sheet.",

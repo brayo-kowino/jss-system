@@ -320,7 +320,7 @@ function renderArrearsNotice(amountOwed) {
 }
 
 
-async function loadList(bodyMount, profile, { scroll = false } = {}) {
+async function loadList(bodyMount, profile, { scroll = false, preserveFilters = false } = {}) {
   const request = ++reportsRequest;
   const context = { ...selection };
   if (!context.grade || !context.academicYear || !context.term) {
@@ -337,14 +337,16 @@ async function loadList(bodyMount, profile, { scroll = false } = {}) {
       if (scroll) notice.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-  studentSearchQuery = "";
-  selectedStreamFilter = selection.stream || "All";
+  if (!preserveFilters) {
+    studentSearchQuery = "";
+    selectedStreamFilter = selection.stream || "All";
+  }
   bodyMount.innerHTML = "";
-  bodyMount.append(el("div", { class: "skeleton-rows" }, [
+  bodyMount.append(el("p", { class: "module-field-note", role: "status" }, "Checking reports for saved mark changes…"), el("div", { class: "skeleton-rows" }, [
     skeleton("", "90%"), skeleton("", "90%"), skeleton("", "90%"), skeleton("", "60%"),
   ]));
   try {
-    const results = await listResultsByPeriod({ grade: context.grade, academicYear: context.academicYear, term: context.term });
+    const results = await listResultsByPeriod({ ...context, stream: "", syncMarks: true });
     if (request !== reportsRequest) return;
     const savedModes = summarizeSavedModes(results);
     if (!savedModes.length) {
@@ -369,8 +371,9 @@ async function loadList(bodyMount, profile, { scroll = false } = {}) {
     bodyMount.append(el("div", { class: "card" }, [
       el("div", { class: "empty-state" }, [
         icon("wifi_off"),
-        el("h3", {}, "Could not load data"),
-        el("p", { class: "text-muted" }, err.message || "Please check your internet connection and try again.")
+        el("h3", {}, "Could not verify report marks"),
+        el("p", { class: "text-muted" }, err.message || "Please check your internet connection and try again."),
+        el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: () => loadList(bodyMount, profile) }, "Retry"),
       ])
     ]));
   }
@@ -410,7 +413,7 @@ function renderList(container, results, profile, bodyMount) {
         ]),
         el("span", { class: `badge ${activeMode === "average" ? "badge--success" : "badge--gold"}` }, reportModeLabel(activeMode)),
       ]),
-      el("p", { class: "text-muted text-xs", style: "margin:4px 0 0 0;" }, `${results.length} saved report card(s) available for export.`),
+      el("p", { class: "text-muted text-xs", style: "margin:4px 0 0 0;" }, `${results.length} saved report card(s) · Marks checked before export`),
     ]),
   ]);
 
@@ -576,13 +579,17 @@ function renderList(container, results, profile, bodyMount) {
 // the exact same buildCard() the single "View Report Card" flow uses, so
 // a bulk card looks identical to one downloaded individually - just the
 // history reads are grouped across the selected learners.
-async function handleBulkDownload(button, results, profile) {
-  if (!results.length || button.disabled) return;
-  const restore = busyButton(button, "Fetching data…");
+async function handleBulkDownload(button, rows, profile) {
+  if (!rows.length || button.disabled) return;
+  const context = { ...selection, reportMode: activeMode };
+  const restore = busyButton(button, "Checking marks…");
   const progress = button.lastChild;
   const offscreen = el("div", { style: "position:fixed; left:-10000px; top:0; width:900px;" });
   document.body.appendChild(offscreen);
   try {
+    const results = await listResultsByPeriod({ ...context, syncMarks: true });
+    if (!button.isConnected) return;
+    if (!results.length) throw new Error("No saved report cards are available for this selection.");
     const prefetched = await listReportHistories(results.map(row => row.studentId));
 
     const items = results.map((r, i) => ({
@@ -601,7 +608,7 @@ async function handleBulkDownload(button, results, profile) {
     }));
     await downloadPdfsAsZip(
       items,
-      `ReportCards_${selection.grade}${selection.stream ? "_" + selection.stream : ""}_${selection.term}_${selection.academicYear}.zip`,
+      `ReportCards_${context.grade}${context.stream ? "_" + context.stream : ""}_${context.term}_${context.academicYear}.zip`,
       { onProgress: (done, total) => { progress.textContent = ` Preparing ${done}/${total}…`; } }
     );
     toast(`Downloaded ${results.length} report card(s).`, "success");
@@ -614,37 +621,42 @@ async function handleBulkDownload(button, results, profile) {
 }
 
 async function openCard(bodyMount, result, profile) {
-  const existingChildren = Array.from(bodyMount.children);
-  existingChildren.forEach(c => c.style.display = "none");
-  
   const cardMount = el("div", { class: "single-card-view" });
-  bodyMount.append(cardMount);
+  bodyMount.replaceChildren(cardMount);
 
-  cardMount.append(el("div", { class: "spinner-overlay" }, [spinner("lg", "dark"), el("div", {}, "Building report card…")]));
-  const history = await listResultsForStudent(result.studentId);
-  // "History" means a genuinely different term - not another saved mode
-  // (Midterm/Endterm/Average), which now persists as a separate doc and
-  // would otherwise show up here looking like a separate past term. Kept
-  // to the same report mode as the card being viewed, so the trend is
-  // apples-to-apples (e.g. Average-to-Average). Every saved doc carries
-  // both class and overall positions now, so there's no stream-scope
-  // filter needed here - buildCard picks whichever pair matches the
-  // scope currently selected in the picker.
-  const priorHistory = history
-    .filter((h) => !(h.academicYear === result.academicYear && h.term === result.term))
-    .filter((h) => (h.reportMode || "average") === (result.reportMode || "average"))
-    .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
-    .slice(0, 4);
-
-  const card = await buildCard(result, priorHistory, profile);
-  cardMount.innerHTML = "";
-  cardMount.append(buildActionBar(result, profile, card, () => {
-    cardMount.remove();
-    existingChildren.forEach(c => c.style.display = "");
-  }));
-  
+  let card;
   const wrapper = el("div", { class: "report-card-wrapper", style: "width: 100%; overflow-x: auto; overflow-y: hidden; display: flex; justify-content: center;" });
-  wrapper.append(card);
+  const goBack = () => {
+    window.removeEventListener("resize", applyScale);
+    cardMount.remove();
+    loadList(bodyMount, profile, { preserveFilters: true });
+  };
+  const refreshCard = async () => {
+    const { grade, academicYear, term, studentId } = result;
+    const mode = result.reportMode || "average";
+    const rows = await listResultsByPeriod({ grade, academicYear, term, reportMode: mode, syncMarks: true });
+    const latest = rows.find(row => row.studentId === studentId);
+    if (!latest) throw new Error("This learner's saved report is no longer available.");
+    const history = await listResultsForStudent(studentId, { fresh: true });
+    // Compare with other terms in the same report mode.
+    const priorHistory = history
+      .filter((h) => !(h.academicYear === academicYear && h.term === term))
+      .filter((h) => (h.reportMode || "average") === mode)
+      .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
+      .slice(0, 4);
+    const nextCard = await buildCard(latest, priorHistory, profile);
+    if (!cardMount.isConnected) throw new Error("Reopen the report before exporting.");
+    const oldRemarks = card?.querySelectorAll("textarea");
+    nextCard.querySelectorAll("textarea").forEach((field, i) => {
+      const previous = oldRemarks?.[i];
+      if (previous && previous.value !== previous.defaultValue) field.value = previous.value;
+    });
+    result = latest;
+    card = nextCard;
+    wrapper.replaceChildren(card);
+    if (wrapper.isConnected) applyScale();
+    return { result, card };
+  };
 
   const applyScale = () => {
     if (!wrapper.isConnected) {
@@ -659,13 +671,20 @@ async function openCard(bodyMount, result, profile) {
     }
   };
   
-  window.addEventListener("resize", applyScale);
-  setTimeout(applyScale, 0);
-
-  cardMount.append(wrapper);
+  cardMount.append(el("div", { class: "spinner-overlay", role: "status" }, [spinner("lg", "dark"), "Checking report marks…"]));
+  try {
+    await refreshCard();
+    cardMount.replaceChildren(buildActionBar(profile, () => ({ result, card }), refreshCard, goBack), wrapper);
+    window.addEventListener("resize", applyScale);
+    applyScale();
+  } catch (error) {
+    if (cardMount.isConnected) cardMount.replaceChildren(workspaceResults("Could not verify report marks", error.message, {
+      action: el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: goBack }, "Back to list"),
+    }));
+  }
 }
 
-function buildActionBar(result, profile, card, onBack) {
+function buildActionBar(profile, current, refreshCard, onBack) {
   const bar = el("div", { class: "no-print", style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;" });
   const downloadStatus = el("p", { class: "report-card-download-status text-sm", role: "status" });
   
@@ -674,12 +693,32 @@ function buildActionBar(result, profile, card, onBack) {
   );
 
   const actions = el("div", { style: "display:flex; gap:8px; align-items:center;" });
+  let checking = false;
+  const withVerifiedCard = async (event, exportCard) => {
+    if (checking) return;
+    checking = true;
+    const button = event.currentTarget;
+    const restore = busyButton(button, "Checking marks…");
+    downloadStatus.textContent = "Checking report marks…";
+    try {
+      const refreshed = await refreshCard();
+      downloadStatus.textContent = "Report marks checked.";
+      restore();
+      await exportCard(button, refreshed);
+    } catch (error) {
+      downloadStatus.textContent = error.message || "Could not verify report marks. Try again.";
+    } finally {
+      restore();
+      checking = false;
+    }
+  };
 
   const canEditTeacher = CAN_EDIT_TEACHER_REMARK.includes(profile.role);
   const canEditPrincipal = CAN_EDIT_PRINCIPAL_REMARK.includes(profile.role);
   if (canEditTeacher || canEditPrincipal) {
     const autoBtn = el("button", { class: "btn btn--outline btn--sm" }, [icon("auto_awesome", "text-xs"), "Auto-Generate Remarks"]);
     autoBtn.addEventListener("click", () => {
+      const { result, card } = current();
       const boxes = card.querySelectorAll(".report-card__remark-box");
       const teacher = boxes[0]?.querySelector("textarea");
       const principal = boxes[1]?.querySelector("textarea");
@@ -693,8 +732,8 @@ function buildActionBar(result, profile, card, onBack) {
   }
 
   actions.append(
-    el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: () => window.print() }, [icon("print", "text-xs"), "Print"]),
-    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result, card, downloadStatus) }, [icon("download", "text-xs"), "Download PDF"])
+    el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: (e) => withVerifiedCard(e, () => window.print()) }, [icon("print", "text-xs"), "Print"]),
+    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => withVerifiedCard(e, (button, { result, card }) => handleDownload(button, result, card, downloadStatus)) }, [icon("download", "text-xs"), "Download PDF"])
   );
 
   bar.append(actions, downloadStatus);
@@ -959,11 +998,13 @@ async function buildCard(result, priorHistory, profile) {
           class: "btn btn--ghost btn--sm",
           onClick: async (e) => {
             const restore = busyButton(e.currentTarget, "Saving…");
+            const submitted = [...card.querySelectorAll("textarea")].map(field => [field, field.value]);
             try {
               await updateResultRemarks(profile.uid, result.id, {
                 ...(canEditTeacher ? { teacherRemark: teacherBox.getValue() } : {}),
                 ...(canEditPrincipal ? { principalRemark: principalBox.getValue() } : {}),
               });
+              for (const [field, value] of submitted) field.defaultValue = value;
               toast("Remarks saved.", "success");
             } catch (err) {
               toast(err.message || "Could not save remarks.", "error");

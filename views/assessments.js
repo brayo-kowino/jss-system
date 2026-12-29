@@ -143,12 +143,9 @@ function buildExpectedIndex() {
 }
 
 // The real "students sat" / mean-score stats need this assessment's marks,
-// fetched lazily (only when Results is opened or CSV export is clicked) and
-// cached both here and in marks.service.js's own query cache, so re-opening
-// an assessment's Results or re-exporting doesn't refetch.
+// fetched when Results is opened or CSV export is clicked.
 async function getAssessmentStats(a) {
-  if (statsCache.has(a.id)) return statsCache.get(a.id);
-  const marksForA = await listMarksByAssessment(a.id);
+  const marksForA = await listMarksByAssessment(a.id, false, { fresh: true });
   const studentIds = new Set(marksForA.map((m) => m.studentId));
 
   const bySubject = new Map();

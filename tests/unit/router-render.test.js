@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   assetSession: vi.fn(), inlineError: vi.fn(), reportError: vi.fn(),
   reportRenderer: vi.fn(),
   reportMode: "midterm",
+  reportScore: 74,
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -39,8 +40,8 @@ vi.mock("../../js/services/grading.service.js", () => ({
     fullName: "Sample Learner", studentId: "learner", admissionNumber: "008", grade: "Grade 7",
     term: "Term 1", academicYear: "2027", reportMode: state.reportMode, overallPosition: 1, classSize: 1,
     computedAt: "2027-02-12",
-    meanMarks: 74, meanGrade: "ME1", totalMarks: 74, totalOutOf: 100, totalPoints: 6,
-    subjects: [{ code: "MATH", name: "Mathematics", average: 74, grade: "ME1", points: 6, position: 1 }],
+    meanMarks: state.reportScore, meanGrade: "ME1", totalMarks: state.reportScore, totalOutOf: 100, totalPoints: 6,
+    subjects: [{ code: "MATH", name: "Mathematics", average: state.reportScore, grade: "ME1", points: 6, position: 1 }],
   }],
   listResultsForStudent: async () => [],
   listReportHistories: async (ids) => ids.map(() => []),
@@ -66,6 +67,7 @@ import { stopShellListeners } from "../../js/components/shell.js";
 beforeEach(() => {
   vi.resetAllMocks();
   state.reportMode = "midterm";
+  state.reportScore = 74;
   state.reportRenderer.mockImplementation(async () => ({
     width: 2520,
     height: 3300,
@@ -155,6 +157,27 @@ describe("Routing during startup", () => {
     expect(button.disabled).toBe(false);
     expect(document.querySelector(".report-card-download-status").textContent).toBe("");
     expect(state.reportRenderer).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks for a correction before printing an open card and keeps the remark draft", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      const card = document.querySelector(".report-card");
+      expect(card.textContent).toContain("89.00%");
+      expect(card.querySelector("textarea").value).toBe("Draft teacher remark");
+    });
+
+    await renderRoute();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody button")).toBeTruthy());
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")?.textContent).toContain("74.00%"));
+    document.querySelector(".report-card textarea").value = "Draft teacher remark";
+    state.reportScore = 89;
+    [...document.querySelectorAll(".single-card-view button")]
+      .find(button => button.textContent.endsWith("Print")).click();
+    await vi.waitFor(() => expect(print).toHaveBeenCalledOnce());
+    expect(print.mock.results[0].type).toBe("return");
   });
 
   it("restores the ZIP icon element after downloading the class reports", async () => {

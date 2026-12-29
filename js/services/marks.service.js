@@ -22,7 +22,7 @@ import { logAction } from "./audit.service.js";
 import { getTeacherByUserId } from "./teacher.service.js";
 import { getCurrentSchoolId, getCurrentProfile } from "./auth.service.js";
 import { offlineState, pendingDrafts, requireOnline } from "./offline-store.js";
-import { displayedRows, saveClasswork } from "./classwork-sync.js";
+import { displayedRows, saveClasswork, refreshReportsForMarks } from "./classwork-sync.js";
 import { getAssessment, listAssessments, getAssessmentMaxScore } from "./assessment.service.js";
 import { cached, invalidate } from "./query-cache.js";
 import { listSubjects } from "./academic.service.js";
@@ -57,17 +57,19 @@ export async function listMarks(assessmentId, subjectCode) {
 // of the whole school, and cached so re-opening the same assessment's
 // Results doesn't re-hit Firestore. See listAllMarks() below for why this
 // exists as a separate, narrower query.
-export async function listMarksByAssessment(assessmentId, includeDrafts = false) {
-  const rows = await cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, async () => {
+export async function listMarksByAssessment(assessmentId, includeDrafts = false, { fresh = false } = {}) {
+  const schoolId = getCurrentSchoolId();
+  const fetchRows = async () => {
     const snap = await getDocs(
       query(
         collection(db, "marks"),
-        where("schoolId", "==", getCurrentSchoolId()),
+        where("schoolId", "==", schoolId),
         where("assessmentId", "==", assessmentId)
       )
     );
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  });
+  };
+  const rows = fresh ? await fetchRows() : await cached(marksByAssessmentCacheKey(assessmentId), 2 * 60_000, fetchRows);
   if (!includeDrafts) return rows;
   return pendingDrafts().reduce((all, { value }) =>
     value.kind === "marks" && value.changes[0]?.data.assessmentId === assessmentId ? displayedRows(value.key, all) : all, rows);
@@ -150,6 +152,7 @@ export async function upsertMark(userId, { assessmentId, subjectCode, studentId,
   );
   invalidate(marksByAssessmentCacheKey(assessmentId));
   invalidate(`marks:${getCurrentSchoolId()}:${assessmentId}:${subjectCode}`);
+  refreshReportsForMarks(assessmentId, [grade]);
 }
 
 export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries) {
@@ -214,10 +217,11 @@ export async function bulkUpsertMarks(userId, assessmentId, subjectCode, entries
     }
     await batch.commit();
     results.saved += chunk.length;
+    invalidate(marksByAssessmentCacheKey(assessmentId));
+    invalidate(`marks:${schoolId}:${assessmentId}:${subjectCode}`);
+    refreshReportsForMarks(assessmentId, chunk.map(({ grade }) => grade));
   }
 
-  invalidate(marksByAssessmentCacheKey(assessmentId));
-  invalidate(`marks:${schoolId}:${assessmentId}:${subjectCode}`);
   void logAction(userId, "bulk_enter_marks", "marks", `${assessmentId}_${subjectCode}`);
   return results;
 }

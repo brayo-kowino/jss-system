@@ -186,10 +186,10 @@ async function showSavedResults(container, modeSelect, updateSelection) {
     return;
   }
   const context = { ...selection };
-  container.replaceChildren(workspaceResults("Saved Results", "Checking for saved results…"));
+  container.replaceChildren(workspaceResults("Saved Results", "Checking saved results for mark changes…"));
   try {
     const results = await listResultsByPeriod({
-      grade: context.grade, academicYear: context.academicYear, term: context.term,
+      grade: context.grade, academicYear: context.academicYear, term: context.term, syncMarks: true,
     });
     if (request !== resultsRequest) return;
     const saved = results.filter((row) => (row.reportMode || "average") === context.reportMode);
@@ -199,7 +199,7 @@ async function showSavedResults(container, modeSelect, updateSelection) {
     const panel = saved.length
       ? el("section", { class: "card workspace-results" }, [
           el("h2", { class: "module-section-title" }, "Saved Results"),
-          el("p", { class: "module-field-note" }, `${period} · ${reportModeLabel(context.reportMode)}`),
+          el("p", { class: "module-field-note" }, `${period} · ${reportModeLabel(context.reportMode)} · Checked against saved marks`),
           el("div", { class: "table-wrap table-wrap--responsive" }, [
             el("table", {}, [
               el("thead", {}, el("tr", {}, columns.map((label) => el("th", { scope: "col" }, label)))),
@@ -222,9 +222,9 @@ async function showSavedResults(container, modeSelect, updateSelection) {
         },
       }));
     }
-  } catch {
+  } catch (error) {
     if (request !== resultsRequest) return;
-    container.replaceChildren(workspaceResults("Saved Results", "Could not load saved results.", {
+    container.replaceChildren(workspaceResults("Saved Results", error.message || "Could not check saved results.", {
       action: el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: () => showSavedResults(container, modeSelect, updateSelection) }, "Retry"),
     }));
   }
@@ -595,7 +595,7 @@ async function handleSave(profile, resultMount, saveBtn = null) {
   }
   const restore = busyButton(saveBtn, "Saving…");
   try {
-    await saveResults(profile.uid, context, students);
+    await saveResults(profile.uid, context, students, lastResult.meta.marksRevision);
     toast(`${reportModeLabel(context.reportMode)} results saved. They are now published for Report Cards.`, "success");
     const modes = await listSavedModesForPeriod(context);
     if (request !== resultsRequest) return;
