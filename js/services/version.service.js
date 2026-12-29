@@ -7,6 +7,8 @@
 //  - Stale PWA service worker shell caches
 // ==========================================================================
 
+import { waitForConnection } from "./connection-wait.js";
+
 const CURRENT_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.0-dev";
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== "undefined" ? __APP_BUILD_ID__ : "dev";
 const CURRENT_BUILD_TIME = typeof __APP_BUILD_TIME__ !== "undefined" ? __APP_BUILD_TIME__ : "";
@@ -14,6 +16,7 @@ const CURRENT_BUILD_TIME = typeof __APP_BUILD_TIME__ !== "undefined" ? __APP_BUI
 const RELOAD_STATE_KEY = "jss_hard_refresh_state";
 const LOOP_WINDOW_MS = 30000;
 const MAX_REFRESH_ATTEMPTS = 2;
+let versionRequest;
 
 /**
  * Returns the currently running application build metadata.
@@ -46,20 +49,11 @@ export function isAppOutdated(remoteVersion) {
  * Fetches the freshest version.json metadata directly from the server,
  * strictly bypassing any browser HTTP cache and Service Worker caches.
  *
- * @param {Object} options
- * @param {number} [options.timeoutMs=2500] - Max time to wait before timing out (ms)
  * @returns {Promise<Object|null>} The parsed remote version metadata or null if unreachable
  */
-export async function fetchServerVersion({ timeoutMs = 2500 } = {}) {
-  // If the browser reports strictly offline, do not stall on fetch
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return null;
-  }
-
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-
-  try {
+export function fetchServerVersion() {
+  if (globalThis.navigator?.onLine === false) return Promise.resolve(null);
+  versionRequest ??= waitForConnection(async signal => {
     const cacheBuster = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const res = await fetch(`/version.json?_t=${cacheBuster}`, {
       method: "GET",
@@ -69,7 +63,7 @@ export async function fetchServerVersion({ timeoutMs = 2500 } = {}) {
         Pragma: "no-cache",
         Accept: "application/json",
       },
-      signal: controller?.signal,
+      signal,
     });
 
     if (!res.ok) {
@@ -80,16 +74,14 @@ export async function fetchServerVersion({ timeoutMs = 2500 } = {}) {
     const data = await res.json();
     if (data?.buildId) window.dispatchEvent(new Event("version-reachable"));
     return data;
-  } catch (err) {
+  }).catch(err => {
     globalThis.window?.dispatchEvent(new Event("connection-suspect"));
-    // Gracefully handle aborts, network errors, and offline modes
-    if (err?.name !== "AbortError") {
+    if (err?.code !== "unavailable") {
       console.warn("[Version] Could not verify server version (offline or unreachable):", err?.message || err);
     }
     return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  }).finally(() => { versionRequest = null; });
+  return versionRequest;
 }
 
 /**
@@ -212,7 +204,7 @@ export async function forceHardRefresh({
  */
 export async function checkVersionAtBoot() {
   try {
-    const remote = await fetchServerVersion({ timeoutMs: 2500 });
+    const remote = await fetchServerVersion();
     if (remote && isAppOutdated(remote)) {
       console.warn(`[Version] Outdated app code detected at boot! Current: ${CURRENT_BUILD_ID}, Server: ${remote.buildId}`);
       const refreshed = await forceHardRefresh({
@@ -317,11 +309,12 @@ export function initVersionWatcher() {
   if (typeof window === "undefined") return () => {};
 
   let intervalId = null;
+  let stopped = false;
 
   async function check() {
     try {
-      const remote = await fetchServerVersion({ timeoutMs: 3000 });
-      if (remote && isAppOutdated(remote)) {
+      const remote = await fetchServerVersion();
+      if (!stopped && remote && isAppOutdated(remote)) {
         // Authentication and approval screens must never reload themselves
         // because a background update check ran. Boot performs the single
         // controlled reload when code is stale; all routes only show an
@@ -352,6 +345,7 @@ export function initVersionWatcher() {
 
   // Return cleanup function
   return () => {
+    stopped = true;
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("actually-online", onOnline);
     window.removeEventListener("online", onOnline);

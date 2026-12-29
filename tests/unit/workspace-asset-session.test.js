@@ -42,10 +42,29 @@ it("does not retry a server denial", async () => {
   expect(fetchRequest).toHaveBeenCalledOnce();
 });
 
-it("bounds a stalled Firebase token request", async () => {
+it("waits for both a slow Firebase token and the workspace server", async () => {
+  let finishToken, finishExchange;
+  auth.currentUser.getIdToken.mockReturnValue(new Promise(resolve => { finishToken = resolve; }));
+  fetchRequest.mockImplementation(() => new Promise(resolve => { finishExchange = resolve; }));
+  const verified = vi.fn();
+  const result = ensureWorkspaceAssetSession().then(verified);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(verified).not.toHaveBeenCalled();
+  expect(fetchRequest).not.toHaveBeenCalled();
+  finishToken("verified-token");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetchRequest.mock.calls[0][1].signal.aborted).toBe(false);
+  expect(verified).not.toHaveBeenCalled();
+  finishExchange({ status: 204 });
+  await result;
+  expect(verified).toHaveBeenCalledOnce();
+});
+
+it("stops waiting for a Firebase token when the connection drops", async () => {
   auth.currentUser.getIdToken.mockReturnValue(new Promise(() => {}));
-  const result = expect(ensureWorkspaceAssetSession()).rejects.toMatchObject({ code: "deadline-exceeded" });
-  await vi.advanceTimersByTimeAsync(15_000);
+  const result = expect(ensureWorkspaceAssetSession()).rejects.toMatchObject({ code: "unavailable" });
+  await vi.advanceTimersByTimeAsync(1000);
+  window.dispatchEvent(new Event("offline"));
   await result;
   expect(fetchRequest).not.toHaveBeenCalled();
 });

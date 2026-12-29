@@ -328,7 +328,7 @@ export async function getTermCollectionTotal(academicYear, term) {
       { total: sum("amount") }
     );
     return snap.data().total || 0;
-  }, null, 4000, 60000);
+  }, null, 60000);
   return { value, stale };
 }
 
@@ -370,7 +370,7 @@ export async function getMonthlyRevenueTrend(months = 6) {
           { total: sum("amount") }
         );
         return snap.data().total || 0;
-      }, null, 4000, 60000);
+      }, null, 60000);
       return { label, total: value, stale };
     })
   );
@@ -394,7 +394,7 @@ export async function getStudentsWithBalancesCount(academicYear, term, roster = 
     const [snap, students] = await Promise.all([balances, roster]);
     const active = new Set(students.filter(({ status }) => status === "active").map(({ id }) => id));
     return new Set(snap.docs.map((item) => item.data().studentId).filter((id) => active.has(id))).size;
-  }, null, 4000, 60000);
+  }, null, 60000);
   return { value, stale };
 }
 

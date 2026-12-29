@@ -39,7 +39,8 @@ import {
   onSnapshot,
 } from "./firestore.js";
 import { auth, db, firebaseApp, attachAppCheck } from "../firebase-config.js";
-import { bounded, connectivityFailure, expireReads } from "./query-cache.js";
+import { connectivityFailure, expireReads } from "./query-cache.js";
+import { waitForConnection } from "./connection-wait.js";
 import { disconnected, forgetWorkspace, lockWorkspace, pauseWorkspace, rememberWorkspace, restoreWorkspace,
   resumeWorkspace, scopeOf, trustedFor, offlineState } from "./offline-store.js";
 import { getSubscriptionState } from "./subscription.service.js";
@@ -276,11 +277,11 @@ function watchCurrentSchool(schoolId, onChange) {
 
 function loadSession(user) {
   if (loading?.user === user) return loading.promise;
-  const promise = bounded((async () => {
+  const promise = waitForConnection(async () => {
     const profile = await fetchSignInProfile(user);
     const school = profile?.schoolId ? await fetchSchool(profile.schoolId) : null;
     return { profile, school };
-  })()).finally(() => { if (loading?.promise === promise) loading = null; });
+  }).finally(() => { if (loading?.promise === promise) loading = null; });
   loading = { user, promise };
   return promise;
 }
@@ -395,7 +396,7 @@ async function writeLease(user, profile) {
   }
   if (!pendingConsent && !offlineState().suspended && currentSchool === savedSchool && user === savedUser) return;
   try {
-    const { claims } = await bounded(user.getIdTokenResult(), 3500);
+    const { claims } = await waitForConnection(() => user.getIdTokenResult());
     if (!current() || !getSubscriptionState(currentSchool).active) return;
     const school = currentSchool;
     const expiry = school.subscriptionStatus === "trial" ? school.trialExpiresAt : school.subscriptionExpiresAt;
@@ -466,7 +467,7 @@ export async function refreshCurrentSchool() {
   try {
     const owner = currentProfile;
     const previous = currentSchool;
-    const school = await bounded(fetchSchool(owner.schoolId));
+    const school = await waitForConnection(() => fetchSchool(owner.schoolId));
     if (owner !== currentProfile) return null;
     if (previous !== currentSchool) return currentSchool;
     if (school) updateCurrentSchool(school);
@@ -599,7 +600,7 @@ async function checkSession(profile, exchanged = false) {
   }
 
   try {
-    const gate = await bounded((async () => {
+    const gate = await waitForConnection(async () => {
       try {
         return await verify();
       } catch (error) {
@@ -612,7 +613,7 @@ async function checkSession(profile, exchanged = false) {
         if (disconnected()) throw error;
         return verify();
       }
-    })(), 15000).finally(() => { active = false; });
+    }).finally(() => { active = false; });
     // Device approval and 2FA exchange the credential for the same UID.
     // Firebase can replace currentUser without a UID change notification.
     if (!exchanged && user !== auth.currentUser && auth.currentUser?.uid === profile.uid) {
@@ -622,7 +623,7 @@ async function checkSession(profile, exchanged = false) {
     if (!sameSession()) return signInGate;
     if (!gate && user && liveSession?.uid === user.uid && liveSession !== user) liveSession = user;
     if (!gate && liveSession === user && currentProfile && scopeOf(profile) === scopeOf(currentProfile)) {
-      await bounded(updateLease(user, profile), 4000).catch(() => window.dispatchEvent(new Event("offline-storage-failed")));
+      await updateLease(user, profile).catch(() => window.dispatchEvent(new Event("offline-storage-failed")));
       if (user === auth.currentUser && user === liveSession && currentProfile && scopeOf(profile) === scopeOf(currentProfile)
           && !disconnected() && (profile.role === "super_admin" || getSubscriptionState(currentSchool).active)) {
         verifiedSession = { user, scope: scopeOf(profile), until: Math.min(

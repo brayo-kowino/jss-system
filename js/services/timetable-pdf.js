@@ -1,3 +1,7 @@
+import { loadJsPDF } from "./pdf-engines.js";
+import { waitForAsset } from "./connection-wait.js";
+import { showSlowOperation } from "../components/slow-operation.js";
+
 const MARGIN = 26;
 const FOOTER = 22;
 const BREAK_WEIGHT = 0.67;
@@ -5,8 +9,10 @@ const BREAK_WEIGHT = 0.67;
 async function readLogo(url) {
   if (!url) return null;
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
-    if (response.ok) return new Uint8Array(await response.arrayBuffer());
+    return await waitForAsset(async signal => {
+      const response = await fetch(url, { signal });
+      return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+    });
   } catch {
     // The school name and contact details still render if the image is unavailable.
   }
@@ -41,8 +47,12 @@ function paginateDays(groups, pageHeight) {
   return pages;
 }
 
-export async function renderTimetablePdf(gridOrSections, letterhead, { format = "a4" } = {}) {
-  const [{ jsPDF }, logoBytes] = await Promise.all([import("jspdf"), readLogo(letterhead.logo)]);
+export function renderTimetablePdf(gridOrSections, letterhead, options) {
+  return showSlowOperation(() => buildTimetablePdf(gridOrSections, letterhead, options));
+}
+
+async function buildTimetablePdf(gridOrSections, letterhead, { format = "a4" } = {}) {
+  const [jsPDF, logoBytes] = await Promise.all([loadJsPDF(), readLogo(letterhead.logo)]);
   const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format, compress: true, putOnlyUsedFonts: true });
   pdf.setProperties({ title: `${letterhead.school} - ${letterhead.title}` });
   let logo;

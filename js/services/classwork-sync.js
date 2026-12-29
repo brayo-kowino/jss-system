@@ -3,7 +3,8 @@ import { releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { getCurrentProfile, getCurrentSchool } from "./auth.service.js";
 import { logAction } from "./audit.service.js";
-import { bounded, getLastKnown, setLastKnown, invalidate } from "./query-cache.js";
+import { getLastKnown, setLastKnown, invalidate } from "./query-cache.js";
+import { waitForConnection } from "./connection-wait.js";
 import { disconnected, offlineState, draftFor, storeDraft, flushDrafts, requireOnline } from "./offline-store.js";
 
 export function displayedRows(key, rows) {
@@ -33,7 +34,7 @@ export async function saveClasswork(kind, key, uid, schoolId, rows) {
   }
   await storeDraft(key, { key, kind, schoolId, uid, changes: [...prior.values()] });
   if (!disconnected() && !offlineState().suspended) {
-    await bounded(syncClasswork(), 6500).catch(() => {});
+    await waitForConnection(syncClasswork).catch(() => {});
   }
   if (!offlineState().trusted) throw new Error("Offline access expired. Reconnect to check your saved work.");
   return !!draftFor(key);
@@ -91,7 +92,7 @@ async function upload(draft) {
 export async function resumeClasswork() {
   if (!offlineState().pending) return;
   requireOnline();
-  const maintenance = await bounded(getDocFromServer(doc(db, "platform_settings", "maintenance")));
+  const maintenance = await waitForConnection(() => getDocFromServer(doc(db, "platform_settings", "maintenance")));
   if (maintenance.data()?.active) return;
   return syncClasswork();
 }

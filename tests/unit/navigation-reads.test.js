@@ -107,6 +107,7 @@ describe("fee structure changes", () => {
 
 describe("short-lived reads across navigation", () => {
   it("coalesces concurrent requests, handles changes and waits out pending writes", async () => {
+    vi.useFakeTimers();
     const read = () => confirmedRead("test", [], { name: "data", test: () => true });
     await Promise.all([read(), read()]);
     expect(calls()).toEqual(["data"]);
@@ -115,8 +116,9 @@ describe("short-lived reads across navigation", () => {
     const done = vi.fn();
     const waiting = read().then(done);
     watcher.send({ fromCache: true });
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(120_000);
     expect(done).not.toHaveBeenCalled();
+    expect(watcher.stop).not.toHaveBeenCalled();
     watcher.send({});
     await waiting;
     expect(done).toHaveBeenCalledOnce();
@@ -125,6 +127,17 @@ describe("short-lived reads across navigation", () => {
     const denied = read();
     state.watchers.at(-1).fail({ code: "permission-denied" });
     await expect(denied).rejects.toMatchObject({ code: "permission-denied" });
+  });
+
+  it("releases a waiting read on a confirmed disconnect", async () => {
+    const read = () => confirmedRead("test", [], { name: "data", test: () => true });
+    await read();
+    const [watcher] = state.watchers;
+    watcher.send({ fromCache: true });
+    const waiting = read();
+    window.dispatchEvent(new Event("offline"));
+    await expect(waiting).rejects.toMatchObject({ code: "unavailable" });
+    expect(watcher.stop).toHaveBeenCalledOnce();
   });
 
   it("discards expired entries and separates identity, role, school and security generation", async () => {

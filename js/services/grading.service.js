@@ -34,7 +34,7 @@ import { listMarksByAssessment } from "./marks.service.js";
 import { listStudents } from "./student.service.js";
 import { DEFAULT_GRADING_SCALE, getSchoolSettings } from "./settings.service.js";
 import { getCurrentSchoolId, getCurrentSchool, getCurrentProfile } from "./auth.service.js";
-import { bounded } from "./query-cache.js";
+import { waitForConnection } from "./connection-wait.js";
 import { requireOnline } from "./offline-store.js";
 import { isStarterPlan } from "./subscription.service.js";
 import { scopedId, toDate } from "../utils.js";
@@ -205,7 +205,7 @@ async function loadGradingSource({ grade, academicYear, term }, savedResults = [
   const rosterIds = new Set(roster.map(({ id }) => id));
   const marksIndex = Object.create(null);
   const marksByAssessment = await Promise.all(
-    allTermAssessments.map((a) => bounded(listMarksByAssessment(a.id, false, { fresh: true })))
+    allTermAssessments.map((a) => waitForConnection(() => listMarksByAssessment(a.id, false, { fresh: true })))
   );
   const revisions = [];
   allTermAssessments.forEach((a, i) => {
@@ -622,7 +622,7 @@ export async function listResultsByPeriod({ grade, stream, academicYear, term, r
     requireOnline();
     const owner = readIdentity();
     const load = async () => {
-      const snap = await bounded(getDocsFromServer(ref));
+      const snap = await waitForConnection(() => getDocsFromServer(ref));
       requireOnline();
       if (readIdentity() !== owner) throw new Error("Your school session changed. Reopen saved results.");
       return refreshSavedResults({ grade, academicYear, term }, snap.docs.map(d => ({ ...d.data(), id: d.id })), owner);

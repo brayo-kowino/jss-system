@@ -1,7 +1,9 @@
 import { getAuthGateStatus, getCurrentProfile } from "../services/auth.service.js";
 import { ADMIN_HOME, ADMIN_SIGN_IN, SCHOOL_HOME } from "../services/portal-location.js";
 import { parseDeepLink } from "../services/deep-link.service.js";
-import { bounded, connectivityFailure } from "../services/query-cache.js";
+import { connectivityFailure } from "../services/query-cache.js";
+import { waitForConnection } from "../services/connection-wait.js";
+import { watchSlowOperation } from "../components/slow-operation.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "../components/auth-gate.js";
 import { el, skeletonPage } from "../utils.js";
 import { renderInlineError, reportError, showFatalError } from "../error-handler.js";
@@ -17,6 +19,7 @@ const gates = {
   registration_error: renderRegistrationErrorGate,
 };
 let generation = 0;
+let finishRouteWait;
 let lastUid;
 let adminShell;
 const closeAdminShell = () => adminShell?.closeAdminShell();
@@ -33,6 +36,8 @@ export async function renderAdminRoute() {
   const current = () => token === generation;
   const onSignInPage = location.pathname.replace(/\/$/, "") === ADMIN_SIGN_IN.slice(0, -1);
 
+  finishRouteWait?.();
+  const finishWaiting = finishRouteWait = watchSlowOperation(() => current() && app.isConnected);
   try {
     const profile = getCurrentProfile();
     if (!profile || profile.role !== "super_admin") {
@@ -125,12 +130,12 @@ export async function renderAdminRoute() {
     mount.replaceChildren(skeletonPage({ cards: path === ADMIN_DEFAULT_PATH ? 4 : 0, rows: 5 }));
     const options = { profile, title: route.title, params, onBack: goToOverview, onDone: goToOverview };
     try {
-      const view = await bounded(route.view(), 30000);
+      const view = await waitForConnection(() => route.view());
       if (!current()) return;
-      const content = await bounded(view.render(options), 60000);
+      const content = await waitForConnection(() => view.render(options));
       if (!current()) return;
       mount.replaceChildren(content);
-      await view.init?.({ ...options, content });
+      await waitForConnection(() => view.init?.({ ...options, content }));
     } catch (error) {
       if (current()) renderInlineError(mount, error, {
         context: { where: `admin:${path}` }, pageTitle: route.title,
@@ -141,5 +146,7 @@ export async function renderAdminRoute() {
     if (!current()) return;
     closeAdminShell();
     showFatalError(error, { where: "admin.route" });
+  } finally {
+    finishWaiting();
   }
 }

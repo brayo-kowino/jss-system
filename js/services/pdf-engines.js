@@ -1,17 +1,9 @@
-const engineTimeout = 18_000;
+import { waitForAsset } from "./connection-wait.js";
 
-export function withPdfDeadline(promise, ms, message, code = "pdf-timeout") {
-  let timer;
-  const expiry = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(Object.assign(new Error(message), { code })), ms);
-  });
-  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
-}
-
-async function reloadEngine(name, attempt) {
+async function reloadEngine(name, attempt, signal) {
   const response = await fetch("/version.json", {
     cache: "no-store",
-    signal: AbortSignal.timeout(engineTimeout),
+    signal,
   });
   if (!response.ok) throw new Error("Could not load the PDF engine’s build information.");
   const { buildId, pdfEngines } = await response.json();
@@ -41,9 +33,12 @@ function engineLoader(name, load, exportedName) {
   let failedAttempts = 0;
   return () => {
     if (!pending) {
-      const request = failedAttempts && import.meta.env.PROD ? reloadEngine(name, failedAttempts) : load();
-      pending = withPdfDeadline(request.then((module) => selectEngine(module, exportedName)),
-        engineTimeout, "The PDF tools took too long to load.", "pdf-engine-load")
+      pending = waitForAsset(async signal => {
+        const module = failedAttempts && import.meta.env.PROD
+          ? await reloadEngine(name, failedAttempts, signal)
+          : await load();
+        return selectEngine(module, exportedName);
+      })
         .catch((error) => {
           failedAttempts++;
           pending = null;

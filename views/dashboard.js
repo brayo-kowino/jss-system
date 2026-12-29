@@ -31,7 +31,7 @@ async function safeCount(collectionName) {
   return cachedWithFallback(`dashboard:count:${collectionName}:${schoolId}`, async () => {
     const snap = await getCountFromServer(query(collection(db, collectionName), where("schoolId", "==", schoolId)));
     return snap.data().count;
-  }, null, 4000, 60000);
+  }, null, 60000);
 }
 
 // Global cache so init() can grab the real data after render

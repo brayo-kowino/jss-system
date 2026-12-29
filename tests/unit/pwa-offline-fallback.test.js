@@ -79,6 +79,27 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
     return loadFetch(new Request("https://eeskia.test/assets/build/dashboard-fixture.js"), fetch, cache);
   }
 
+  it("keeps waiting for a slow app navigation and uses the cached shell on a failed request", async () => {
+    vi.useFakeTimers();
+    try {
+      let respond;
+      const fetch = vi.fn(() => new Promise(resolve => { respond = resolve; }));
+      const cache = { match: vi.fn(async () => new Response("cached shell")) };
+      const request = new Request("https://eeskia.test/app/", { headers: { accept: "text/html" } });
+      const result = loadFetch(request, fetch, cache).respondWith.mock.calls[0][0];
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(cache.match).not.toHaveBeenCalled();
+      respond(new Response("network shell"));
+      expect(await (await result).text()).toBe("network shell");
+
+      fetch.mockRejectedValueOnce(new TypeError("Network disconnected"));
+      const fallback = loadFetch(request, fetch, cache).respondWith.mock.calls[0][0];
+      expect(await (await fallback).text()).toBe("cached shell");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   function cloudinaryImage(path) {
     const request = new Request("https://res.cloudinary.com/xtselsxh/image/" + path);
     Object.defineProperty(request, "destination", { value: "image" });

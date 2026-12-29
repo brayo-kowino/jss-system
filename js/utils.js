@@ -1,4 +1,5 @@
 // Shared helpers used across views/components.
+import { watchSlowOperation } from "./components/slow-operation.js";
 
 export function toast(message, type = "info", ms = 4000) {
   let root = document.getElementById("toast-root");
@@ -105,7 +106,9 @@ export function busyButton(button, busyLabel = "") {
   button.innerHTML = "";
   button.append(spinner("sm", tone));
   if (busyLabel) button.append(document.createTextNode(` ${busyLabel}`));
+  const done = watchSlowOperation(() => button.isConnected);
   return function restore() {
+    done();
     button.innerHTML = originalHTML;
     button.disabled = originalDisabled;
   };

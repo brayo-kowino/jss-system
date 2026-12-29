@@ -6,20 +6,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("bounds the text wait without releasing a pending icon load", async () => {
+it("keeps waiting for both text and icons while connected", async () => {
   vi.useFakeTimers();
   let finish;
   const pending = new Promise(resolve => { finish = resolve; });
-  vi.stubGlobal("document", { fonts: { ready: new Promise(() => {}), load: () => pending } });
+  let finishText;
+  const textReady = new Promise(resolve => { finishText = resolve; });
+  vi.stubGlobal("document", { fonts: { ready: textReady, load: () => pending } });
   const icons = vi.fn();
   const text = vi.fn();
   const loaded = loadIcons().then(icons);
-  waitForTextFonts().then(text);
-  await vi.advanceTimersByTimeAsync(1499);
+  const waiting = waitForTextFonts().then(text);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(text).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(text).toHaveBeenCalledOnce();
   expect(icons).not.toHaveBeenCalled();
+  finishText();
+  await waiting;
+  expect(text).toHaveBeenCalledOnce();
   finish([{ status: "loaded" }]);
   await loaded;
   expect(icons).toHaveBeenCalledWith(true);

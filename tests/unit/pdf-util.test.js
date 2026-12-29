@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import html2canvas from "html2canvas-pro";
 
-// Mock html2canvas — Happy-DOM cannot run real DOM-to-canvas rendering.
+// Mock html2canvas - Happy-DOM cannot run real DOM-to-canvas rendering.
 // Returns a realistic canvas stub (840px-wide report card at scale 2).
 vi.mock("html2canvas-pro", () => ({
   default: vi.fn(async (_node, _options) => ({
@@ -62,7 +62,39 @@ describe("PDF Utility (pdf.util.js)", () => {
     expect(blob.type).toBe("application/pdf");
   });
 
-  it("prints the original report layout without reloading linked styles or stalled images", async () => {
+  it("waits for report images, canvas rendering, and encoding past the old deadlines", async () => {
+    vi.useFakeTimers();
+    const card = document.createElement("div");
+    card.className = "report-card";
+    card.innerHTML = '<img src="/slow-logo.png">';
+    const image = card.querySelector("img");
+    Object.defineProperty(image, "complete", { value: false });
+    let finishImage, finishCanvas, finishEncoding;
+    image.decode = vi.fn(() => new Promise(resolve => { finishImage = resolve; }));
+    vi.mocked(html2canvas).mockClear();
+    vi.mocked(html2canvas).mockImplementationOnce(() => new Promise(resolve => { finishCanvas = resolve; }));
+    try {
+      const rendering = renderElementToPdfBlob(card);
+      await vi.waitFor(() => expect(image.decode).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(html2canvas).not.toHaveBeenCalled();
+      expect(document.querySelector(".slow-operation-notice")).not.toBeNull();
+      finishImage();
+      await vi.waitFor(() => expect(html2canvas).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(60_000);
+      finishCanvas({ width: 1680, height: 2400, toBlob: callback => { finishEncoding = callback; } });
+      await vi.waitFor(() => expect(finishEncoding).toBeTypeOf("function"));
+      await vi.advanceTimersByTimeAsync(30_000);
+      finishEncoding(new Blob(["mock"], { type: "image/jpeg" }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await rendering).type).toBe("application/pdf");
+      expect(document.querySelector(".slow-operation-notice")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prints the original report layout offline with available images and local styles", async () => {
     const style = document.createElement("style");
     style.textContent = ".report-card__banner { background: #e9f0f6; }";
     const link = document.createElement("link");
@@ -79,12 +111,13 @@ describe("PDF Utility (pdf.util.js)", () => {
       </div>
     `;
     document.body.append(workspace);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {
       const card = workspace.querySelector(".report-card");
       const pending = card.querySelector("img");
       Object.defineProperty(pending, "complete", { value: false });
       card.querySelector("textarea").value = "Edited remark";
-      await renderElementToPdfBlob(card, { imageTimeout: 0 });
+      await renderElementToPdfBlob(card);
       const [source, { ignoreElements, iframeContainer, onclone }] = vi.mocked(html2canvas).mock.lastCall;
 
       expect(ignoreElements(document.head)).toBe(false);
@@ -109,6 +142,7 @@ describe("PDF Utility (pdf.util.js)", () => {
       expect(clonedCard.textContent).toContain("Edited remark");
       expect(clonedCard.querySelector("textarea")).toBeNull();
     } finally {
+      online.mockRestore();
       workspace.remove();
       style.remove();
       link.remove();

@@ -192,23 +192,20 @@ export function init({ onDone } = {}) {
 
     const btn = form.querySelector("button[type=submit]");
     const restore = busyButton(btn, "Updating…");
-    const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("TIMEOUT")), 15000)
-    );
-
     try {
       if (mode === "forced") {
-        await Promise.race([completeForcedPasswordChange(pw1), timeout]);
+        await completeForcedPasswordChange(pw1);
         toast("Password set - welcome in! This device is registered as trusted.", "success");
         await onDone({ forced: true });
       } else {
-        await Promise.race([changeOwnPassword(curPw, pw1), timeout]);
+        await changeOwnPassword(curPw, pw1);
         toast("Password changed successfully! This device is registered as trusted.", "success");
         await onDone();
       }
     } catch (err) {
       console.error("Password change failed:", err);
       if (errorEl) errorEl.textContent = friendlyError(err);
+    } finally {
       restore();
     }
   });
@@ -224,9 +221,6 @@ export function init({ onDone } = {}) {
 
 function friendlyError(err) {
   const code = err?.code || "";
-  if (err?.message === "TIMEOUT") {
-    return "This is taking too long - check your connection, or sign out and back in and try again.";
-  }
   if (code.includes("wrong-password") || code.includes("invalid-credential") || code.includes("invalid-password")) {
     return "Your current password is incorrect. Please check and try again.";
   }

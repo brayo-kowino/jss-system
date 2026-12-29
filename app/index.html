@@ -146,6 +146,7 @@
       <div class="splash-loader-bar splash-loader-bar--progress" id="splash-loader-bar"></div>
     </div>
     <div class="splash-status" id="splash-status">Starting up…</div>
+    <div class="splash-status" id="splash-connection-status" role="status" hidden></div>
   </div>
   <div class="splash-footer"></div>
 </div>
@@ -186,6 +187,7 @@
   var settled = false;
   var reloading = false;
   var timer;
+  var slowTimer;
   var screen = document.getElementById("boot-recovery");
   var app = document.getElementById("app");
   var title = document.getElementById("boot-recovery-title");
@@ -214,6 +216,7 @@
 
   function recover() {
     if (settled || reloading) return;
+    clearTimeout(slowTimer);
     clearTimeout(timer);
     if (attempts >= delays.length) {
       render("Eeskia couldn’t load", "Check your connection, then try opening Eeskia again.", attempts);
@@ -239,18 +242,23 @@
     return true;
   }
 
-  function armTimer() {
-    if (settled || reloading || !screen.hidden) return;
-    clearTimeout(timer);
-    timer = setTimeout(recover, 90000);
+  function showConnectionStatus() {
+    var status = document.getElementById("splash-connection-status");
+    if (settled || reloading || !screen.hidden || !status) return;
+    status.textContent = navigator.onLine === false
+      ? "Connection lost. Checking what’s available offline…"
+      : "Still loading. A slow connection can make this take longer.";
+    status.hidden = false;
   }
 
-  window.__jssBootPing = armTimer;
   window.__jssBootFailed = bootFailed;
   window.__jssBootOk = function () {
     if (reloading || settled) return;
     settled = true;
+    clearTimeout(slowTimer);
     clearTimeout(timer);
+    window.removeEventListener("offline", showConnectionStatus);
+    window.removeEventListener("online", showConnectionStatus);
     window.removeEventListener("online", recover);
     screen.hidden = true;
     app.hidden = false;
@@ -270,14 +278,15 @@
     if (/recaptcha|google\.com|googleapis\.com/.test(src)) return;
     bootFailed();
   }, true);
-  armTimer();
+  window.addEventListener("offline", showConnectionStatus);
+  window.addEventListener("online", showConnectionStatus);
+  if (navigator.onLine === false) showConnectionStatus();
+  slowTimer = setTimeout(showConnectionStatus, 4000);
 })();
 </script>
 
 <script>
 (function () {
-  var MIN_SPLASH_MS = 3000;
-  var shownAt = Date.now();
   var hidden = false;
 
   function hideSplash() {
@@ -299,9 +308,6 @@
     }
     if (status && text) {
       status.textContent = text;
-    }
-    if (window.__jssBootPing) {
-      window.__jssBootPing();
     }
   };
 

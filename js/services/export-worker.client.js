@@ -3,6 +3,9 @@
 // fallback when Web Workers are unavailable, disabled, or in test environments.
 // ==========================================================================
 
+import { showSlowOperation } from "../components/slow-operation.js";
+import { waitForAsset } from "./connection-wait.js";
+
 let workerInstance = null;
 let msgId = 0;
 const pendingCallbacks = new Map();
@@ -66,7 +69,11 @@ function getWorker() {
  * @param {Function} [onProgress] - callback({ percent, currentFile })
  * @returns {Promise<Blob>}
  */
-export async function packZipWithWorker(files, onProgress) {
+export function packZipWithWorker(files, onProgress) {
+  return showSlowOperation(() => packZip(files, onProgress));
+}
+
+async function packZip(files, onProgress) {
   const worker = getWorker();
   if (worker) {
     try {
@@ -108,7 +115,7 @@ export async function packZipWithWorker(files, onProgress) {
   }
 
   // Main thread fallback
-  const JSZip = await import("jszip").then((m) => m.default || m);
+  const JSZip = await waitForAsset(() => import("jszip")).then((m) => m.default || m);
   const zip = new JSZip();
   for (const f of files) {
     zip.file(f.name, f.data);

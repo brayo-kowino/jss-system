@@ -2,7 +2,9 @@ import { flattenFilename, triggerBlobDownload } from "./file-download.js";
 import { packZipWithWorker } from "./export-worker.client.js";
 import { applyReportPrintStyles, prepareReportPrintSource } from "./report-print-source.js";
 import { newsletterPrintBands, paginateNewsletterCanvas } from "./newsletter-pagination.js";
-import { loadJsPDF, loadPdfCanvas, withPdfDeadline } from "./pdf-engines.js";
+import { loadJsPDF, loadPdfCanvas } from "./pdf-engines.js";
+import { waitForAsset, waitForConnection } from "./connection-wait.js";
+import { showSlowOperation } from "../components/slow-operation.js";
 
 export function prewarmPdfLibs() {
   if (typeof window === "undefined") return;
@@ -13,19 +15,15 @@ function yieldToMain(ms = 30) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForPdfImages(images, timeout) {
-  const pending = images.filter((img) => !img.complete && img.decode);
-  if (!pending.length || timeout <= 0) return;
+async function waitForPdfImages(images) {
+  const pending = images.filter(img => !img.complete && (img.currentSrc || img.getAttribute("src") || img.srcset));
+  if (!pending.length || globalThis.navigator?.onLine === false) return;
 
-  let timer;
-  try {
-    await Promise.race([
-      Promise.allSettled(pending.map((img) => img.decode())),
-      new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  await waitForConnection(() => Promise.allSettled(pending.map(async img => {
+    const lazy = img.loading === "lazy";
+    if (lazy) img.loading = "eager";
+    try { await img.decode(); } finally { if (lazy) img.loading = "lazy"; }
+  })));
 }
 
 // Renders one DOM node to a PDF Blob. Uses the browser's native PNG encoder
@@ -39,7 +37,11 @@ async function waitForPdfImages(images, timeout) {
 // Report cards are generated in standard A4 portrait format so they print
 // correctly on any printer without white gaps. Receipts keep a compact custom
 // page size since they are short slips not printed on full A4 sheets.
-export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3000, orientation = "portrait", onStatus } = {}) {
+export function renderElementToPdfBlob(node, options) {
+  return showSlowOperation(() => renderPdf(node, options));
+}
+
+async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus } = {}) {
   onStatus?.("loading_libs");
   await yieldToMain(20);
   const [html2canvas, jsPDF] = await Promise.all([loadPdfCanvas(), loadJsPDF()]);
@@ -61,7 +63,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
   const { ownerDocument } = node;
   const isReport = node.classList?.contains("report-card");
   const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
-  if (!isReport) await waitForPdfImages(liveImgs, imageTimeout);
+  await waitForPdfImages(liveImgs);
   const report = isReport ? prepareReportPrintSource(node) : null;
   const source = report?.node || node;
 
@@ -83,7 +85,6 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     }
   }
 
-  const controller = new AbortController();
   const iframeContainer = ownerDocument.createElement("div");
   ownerDocument.body.appendChild(iframeContainer);
   let newsletterBands = [];
@@ -94,9 +95,8 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
     backgroundColor: "#ffffff",
     useCORS: true,
     allowTaint: false,
-    imageTimeout,
+    imageTimeout: 0,
     logging: false,
-    signal: controller.signal,
     iframeContainer,
     // html2canvas waits for cloned images before onclone runs. Keep the
     // stylesheet and ancestor context, and skip unrelated UI and pending images.
@@ -158,9 +158,8 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
 
   let canvas;
   try {
-    canvas = await withPdfDeadline(html2canvas(source, canvasOptions), 30_000, "The document renderer timed out.");
+    canvas = await waitForAsset(signal => html2canvas(source, { ...canvasOptions, signal }));
   } finally {
-    controller.abort();
     iframeContainer.remove();
     report?.remove();
   }
@@ -177,9 +176,7 @@ export async function renderElementToPdfBlob(node, { scale = 3, imageTimeout = 3
 
   // Lossless PNG at scale 2: 100% razor-sharp, pixel-perfect text with zero JPEG ringing.
   // "FAST" tells jsPDF to embed the encoded stream directly without JS re-compression.
-  const blob = await withPdfDeadline(
-    new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92)), 10_000, "Preparing the PDF image timed out."
-  );
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
   if (!blob) throw new Error("Could not encode the document as a PDF image.");
   const imgData = new Uint8Array(await blob.arrayBuffer());
   await yieldToMain(30);
@@ -257,9 +254,9 @@ export async function downloadPdfsAsZip(items, zipFilename, { onProgress, scale 
   
   for (let i = 0; i < items.length; i++) {
     const { filename, build, buildBlob } = items[i];
-    const node = buildBlob ? null : await build();
+    const node = buildBlob ? null : await showSlowOperation(build);
     try {
-      const blob = buildBlob ? await buildBlob() : await renderElementToPdfBlob(node, { scale, orientation });
+      const blob = buildBlob ? await showSlowOperation(buildBlob) : await renderElementToPdfBlob(node, { scale, orientation });
       let flatName = flattenFilename(filename);
       if (usedNames.has(flatName)) {
         const dot = flatName.lastIndexOf(".");
@@ -290,8 +287,10 @@ export async function downloadPdfsAsZip(items, zipFilename, { onProgress, scale 
 }
 
 export async function renderReportVectorPdfBlob(reportData, settings, opts = {}) {
-  const { renderReportCardVectorPdf } = await import("./pdf-vector.util.js");
-  return await renderReportCardVectorPdf(reportData, settings, opts);
+  return showSlowOperation(async () => {
+    const { renderReportCardVectorPdf } = await waitForAsset(() => import("./pdf-vector.util.js"));
+    return renderReportCardVectorPdf(reportData, settings, opts);
+  });
 }
 
 export async function downloadPdfsAsZipVector(items, zipFilename, { onProgress, scale = 3 } = {}) {
@@ -301,7 +300,7 @@ export async function downloadPdfsAsZipVector(items, zipFilename, { onProgress, 
 
   for (let i = 0; i < items.length; i++) {
     const { filename, build } = items[i];
-    const blob = await build(); // Returns blob directly instead of DOM node
+    const blob = await showSlowOperation(build);
     let flatName = flattenFilename(filename);
     if (usedNames.has(flatName)) {
       const dot = flatName.lastIndexOf(".");

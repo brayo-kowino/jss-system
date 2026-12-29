@@ -1,6 +1,7 @@
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "./smart-remarks.util.js";
 import { reportCalendar } from "./report-context.js";
 import { loadJsPDF } from "./pdf-engines.js";
+import { waitForAsset } from "./connection-wait.js";
 export { loadJsPDF } from "./pdf-engines.js";
 
 function hexToRgb(hex) {
@@ -40,11 +41,9 @@ export async function renderReportCardVectorPdf(reportData, settings, opts = {})
     try {
       const img = new Image();
       img.crossOrigin = "anonymous";
-      img.src = settings.logoUrl;
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-        setTimeout(reject, 3000);
+      await waitForAsset(() => {
+        img.src = settings.logoUrl;
+        return img.decode();
       });
       const canvas = document.createElement("canvas");
       canvas.width = img.width;

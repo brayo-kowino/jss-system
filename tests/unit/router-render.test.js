@@ -95,12 +95,32 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Routing during startup", () => {
+  it("keeps a slow view pending with a status message past the old render deadline", async () => {
+    vi.useFakeTimers();
+    state.school.mockReturnValue({ id: "school" });
+    let finish;
+    state.supportView.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const rendering = renderRoute();
+    await vi.waitFor(() => expect(state.supportView).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(document.querySelector(".slow-operation-notice").textContent).toContain("slow connection");
+    expect(state.inlineError).not.toHaveBeenCalled();
+
+    const content = document.createElement("section");
+    content.textContent = "Support tickets";
+    finish(content);
+    await rendering;
+    expect(document.querySelector("main").textContent).toBe("Support tickets");
+    expect(document.querySelector(".slow-operation-notice")).toBeNull();
+  });
+
   it.each(["midterm", "endterm"])("opens a %s report with the matching calendar and downloads its PDF", async (mode) => {
     state.reportMode = mode;
     state.school.mockReturnValue({ id: "school" });

@@ -1,9 +1,9 @@
 import { auth } from "../firebase-config.js";
 import { disconnected } from "./offline-store.js";
-import { bounded, connectivityFailure } from "./query-cache.js";
+import { connectivityFailure } from "./query-cache.js";
+import { waitForConnection } from "./connection-wait.js";
 
 const path = "/_workspace-session";
-const verificationTimeout = 15_000;
 let postedToken;
 let exchange;
 let refreshTimer;
@@ -16,14 +16,14 @@ function signInRequired() {
 async function postWorkspaceToken(token) {
   let response;
   try {
-    response = await fetch(path, {
+    response = await waitForConnection(signal => fetch(path, {
       method: "POST",
       headers: { Authorization: "Bearer " + token },
-      signal: AbortSignal.timeout(verificationTimeout),
-    });
+      signal,
+    }));
   } catch (cause) {
     throw Object.assign(new Error("Could not reach workspace verification.", { cause }), {
-      code: cause?.name === "TimeoutError" ? "deadline-exceeded" : "unavailable",
+      code: "unavailable",
     });
   }
   if (response.status === 204) return;
@@ -38,7 +38,7 @@ export async function ensureWorkspaceAssetSession() {
   if (!import.meta.env.PROD || disconnected()) return;
   const user = auth.currentUser;
   if (!user || ending) throw signInRequired();
-  const token = await bounded(user.getIdToken(), verificationTimeout);
+  const token = await waitForConnection(() => user.getIdToken());
   if (user !== auth.currentUser || ending) throw signInRequired();
   if (token === postedToken) return;
   if (exchange) {
@@ -89,7 +89,7 @@ export async function clearWorkspaceAssetSession() {
   try {
     await exchange?.promise.catch(() => {});
     postedToken = undefined;
-    await fetch(path, { method: "DELETE", keepalive: true, signal: AbortSignal.timeout(2000) });
+    await waitForConnection(signal => fetch(path, { method: "DELETE", keepalive: true, signal }));
   } catch {
     // An offline sign-out still clears Firebase and the local workspace lease.
   } finally {

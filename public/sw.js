@@ -125,14 +125,12 @@ function isNavigationRequest(request) {
 }
 
 async function networkFirst(request, cacheName) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
   try {
-    const response = await fetch(request, { signal: controller.signal });
+    const response = await fetch(request);
     if (response.status < 500) return response;
   } catch {
     // A network outage must never replace or evict the last complete build.
-  } finally { clearTimeout(timer); }
+  }
   const cache = await caches.open(cacheName);
   return (await cache.match(APP_SHELL_URL, { ignoreVary: true })) || offlineFirstVisitResponse();
 }
