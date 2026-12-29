@@ -26,13 +26,24 @@ async function reloadEngine(name, attempt) {
   return import(/* @vite-ignore */ `${path}?pdfRetry=${attempt}`);
 }
 
-function engineLoader(name, load, select) {
+function selectEngine(module, exportedName) {
+  // Vite exposes each library's namespace under a generated export name in
+  // the built vendor chunk. A direct retry import sees that outer namespace.
+  const namespace = [module, ...Object.values(module)]
+    .find((value) => value && Object.hasOwn(value, exportedName) && typeof value[exportedName] === "function");
+  const engine = namespace?.[exportedName] ?? (Object.hasOwn(module, "default") ? module.default : undefined);
+  if (typeof engine !== "function") throw new Error("The PDF engine export is unavailable.");
+  return engine;
+}
+
+function engineLoader(name, load, exportedName) {
   let pending;
   let failedAttempts = 0;
   return () => {
     if (!pending) {
       const request = failedAttempts && import.meta.env.PROD ? reloadEngine(name, failedAttempts) : load();
-      pending = withPdfDeadline(request.then(select), engineTimeout, "The PDF tools took too long to load.", "pdf-engine-load")
+      pending = withPdfDeadline(request.then((module) => selectEngine(module, exportedName)),
+        engineTimeout, "The PDF tools took too long to load.", "pdf-engine-load")
         .catch((error) => {
           failedAttempts++;
           pending = null;
@@ -44,5 +55,5 @@ function engineLoader(name, load, select) {
   };
 }
 
-export const loadPdfCanvas = engineLoader("html2canvas", () => import("html2canvas-pro"), (module) => module.default);
-export const loadJsPDF = engineLoader("jspdf", () => import("jspdf"), (module) => module.jsPDF || module.default);
+export const loadPdfCanvas = engineLoader("html2canvas", () => import("html2canvas-pro"), "html2canvas");
+export const loadJsPDF = engineLoader("jspdf", () => import("jspdf"), "jsPDF");
