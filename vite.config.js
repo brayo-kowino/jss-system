@@ -107,7 +107,7 @@ function versionTrackerPlugin() {
         // Include styles linked directly by the HTML, even when Vite emits them separately.
         const html = readFileSync(resolve(root, "dist/app/index.html"), "utf8");
         for (const [, file] of html.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) loginFiles.add(file);
-        for (const page of ["index.html", "admin/index.html", "data-protection.html", "terms-of-service.html"]) {
+        for (const page of ["index.html", "admin/index.html", "data-protection.html", "terms-of-service.html", "support.html"]) {
           const markup = readFileSync(resolve(root, "dist", page), "utf8");
           for (const [, file] of markup.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) publicFiles.add(file);
         }
@@ -264,6 +264,7 @@ export default {
         admin: resolve(root, "admin/index.html"),
         dataProtection: resolve(root, "data-protection.html"),
         terms: resolve(root, "terms-of-service.html"),
+        support: resolve(root, "support.html"),
       },
       external: isExternalUrl,
       output: {
