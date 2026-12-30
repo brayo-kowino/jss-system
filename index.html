@@ -1105,7 +1105,7 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">call</span></span>
-          <div><strong>Phone</strong><a href="tel:+254702495776">+254 107195545</a></div>
+          <div><strong>Phone</strong><a href="tel:+254107195545">+254 107195545</a></div>
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">chat</span></span>
@@ -1162,7 +1162,7 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
         <h5>Contact</h5>
         <ul>
           <li><a href="mailto:iskify360.tech@gmail.com"><span class="material-symbols-rounded" aria-hidden="true">mail</span> iskify360.tech@gmail.com</a></li>
-          <li><a href="tel:+254 107195545"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 107195545</a></li>
+          <li><a href="tel:+254107195545"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 107195545</a></li>
           <li><a href="https://wa.me/254702495776"><span class="material-symbols-rounded" aria-hidden="true">chat</span> WhatsApp</a></li>
           <li><a href="#contact"><span class="material-symbols-rounded" aria-hidden="true">location_on</span> Juja, Kenya</a></li>
         </ul>
@@ -1244,6 +1244,8 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
   var heroInView = false;
   var heroFrame = 0;
   var manualPlayback = null;
+  var bufferedEnough = false;
+  var bufferTimer = 0;
 
   function updateVideoButton() {
     heroVideoToggle.setAttribute("aria-label", heroVideo.paused ? "Play background video" : "Pause background video");
@@ -1257,7 +1259,15 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
       return;
     }
     if (heroVideo.error || !heroVideo.paused) return;
-    if (!heroVideo.hasAttribute("src")) heroVideo.src = heroVideo.dataset.src;
+    if (!heroVideo.hasAttribute("src")) {
+      heroVideo.preload = "auto";
+      heroVideo.src = heroVideo.dataset.src;
+      heroVideo.load();
+      // Don't wait forever: some phones only buffer once playback starts.
+      bufferTimer = setTimeout(markBuffered, 8000);
+    }
+    // Keep the poster up while buffering, unless the visitor pressed play.
+    if (!bufferedEnough && manualPlayback !== true) return;
     heroVideo.play().catch(function (error) {
       if (error.name !== "AbortError") manualPlayback = false;
       updateVideoButton();
@@ -1285,6 +1295,14 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
       updateHeroVisibility();
     });
   }
+
+  function markBuffered() {
+    if (bufferedEnough) return;
+    bufferedEnough = true;
+    clearTimeout(bufferTimer);
+    updateHeroPlayback();
+  }
+  heroVideo.addEventListener("canplaythrough", markBuffered);
 
   heroVideo.addEventListener("playing", function () { heroVideo.classList.add("is-ready"); });
   heroVideo.addEventListener("play", updateVideoButton);
