@@ -1,216 +1,293 @@
 <!doctype html>
-<html lang="en-KE">
+<html lang="en-KE" data-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Support centre | Eeskia</title>
-<meta name="description" content="Get help with Eeskia: signing in, checking results, subscriptions, school records and contacting our support team.">
-<link rel="canonical" href="https://eeskia.iskify360.tech/support.html">
-<meta name="theme-color" content="#14538a">
-<link rel="icon" type="image/png" href="/assets/logo.png">
-<link rel="stylesheet" href="/css/fonts.css">
-<style>
-:root{--navy:#0B2545;--blue:#14538A;--tile:#F0F3F7;--ink:#1c1e21;--soft:#5C6A73;--gold:#C9A227;--line:#DCE3E8}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font-family:'Manrope',Arial,sans-serif;background:#fff;color:var(--ink);line-height:1.6}
-a{color:var(--blue)}
-h1,h2,h3{line-height:1.15;margin:0 0 12px;letter-spacing:-.03em}
-:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.wrap{max-width:1300px;margin:0 auto;padding:0 24px}
-.narrow{max-width:820px;margin:0 auto}
-.top{position:sticky;top:0;z-index:5;background:#fff}
-.top .wrap{display:flex;flex-wrap:wrap;gap:10px 32px;align-items:center;min-height:64px}
-.top a{text-decoration:none;color:var(--ink);font-weight:600}
-.brand{display:flex;gap:10px;align-items:center;font-size:1.3rem}
-.top .right{margin-left:auto;display:flex;gap:24px}
-.hero{text-align:center;padding:clamp(70px,14vh,150px) 0}
-.hero h1{font-size:clamp(2rem,4.5vw,2.8rem);margin-bottom:28px}
-.hero h1 span{background:linear-gradient(90deg,#B8860B,#2E7D46,#14538A);-webkit-background-clip:text;background-clip:text;color:transparent}
-.search{display:flex;gap:8px;max-width:780px;margin:0 auto;padding:8px 10px 8px 24px;border-radius:999px;background:#fff;box-shadow:0 6px 30px rgba(11,37,69,.16)}
-.search input{flex:1;min-width:0;border:0;font:inherit;font-size:1.05rem;background:none}
-button{font:inherit;font-weight:700;background:var(--blue);color:#fff;border:0;border-radius:999px;padding:12px 24px;cursor:pointer}
-button:disabled{opacity:.7;cursor:wait}
-.center{text-align:center}
-.center h2{font-size:clamp(1.8rem,4vw,2.4rem)}
-.center p{color:var(--soft);margin:0 0 32px}
-.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:16px}
-@media(max-width:1000px){.tiles{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}}
-.tiles a{background:var(--tile);border-radius:22px;padding:22px;text-decoration:none;color:var(--ink);font-size:1.15rem;font-weight:600;transition:background .2s}
-.tiles a:hover{background:#E0E7F0}
-.material-symbols-rounded{font-family:'Material Symbols Rounded';display:block;font-style:normal;font-size:44px;line-height:1;color:var(--blue);margin-bottom:22px;white-space:nowrap;overflow:hidden}
-.banner{margin-top:32px;min-height:340px;border-radius:24px;display:flex;align-items:center;padding:clamp(24px,5vw,56px);color:#fff;background:linear-gradient(90deg,rgba(7,22,40,.9),rgba(7,22,40,.25)),url(/assets/eeskia-classroom-poster.webp) center/cover}
-.banner div{max-width:380px}
-.banner h2{font-size:clamp(2rem,4vw,2.8rem)}
-.banner a{color:#fff;font-weight:700}
-main section{padding-top:56px;scroll-margin-top:64px}
-details{border-bottom:1px solid var(--line)}
-summary{cursor:pointer;padding:16px 0;font-weight:700}
-details p{margin:0 0 16px;color:var(--soft)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
-.card{background:var(--tile);border-radius:22px;padding:22px;overflow-wrap:anywhere}
-.card p{margin:0}
-form#supportForm{display:grid;gap:14px}
-form label{font-weight:700;font-size:.9rem}
-#supportForm input,select,textarea{width:100%;font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fff}
-.note{background:var(--tile);padding:12px 14px;border-radius:10px;margin:0 0 14px}
-footer{margin-top:80px;border-top:1px solid var(--line);padding:40px 0 24px;color:var(--soft);font-size:.92rem}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:28px}
-.cols h3{font-size:.95rem;color:var(--ink)}
-.cols a{display:block;color:var(--soft);text-decoration:none;padding:2px 0}
-[hidden]{display:none!important}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support centre | Eeskia</title>
+  <meta name="description" content="Find help with Eeskia accounts, parent results, report cards, fee receipts and school records. Contact the Eeskia support team.">
+  <link rel="canonical" href="https://eeskia.iskify360.tech/support">
+  <meta name="theme-color" content="#073063">
+  <link rel="icon" type="image/png" href="/assets/logo.png">
+  <link rel="stylesheet" href="/css/variables.css">
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/css/support-centre.css">
+  <script type="module" src="/js/support-centre.js"></script>
 </head>
 <body>
-<header class="top"><div class="wrap">
-  <a class="brand" href="/"><img src="/assets/eeskia-mark.svg" width="32" height="32" alt="">Eeskia</a>
-  <a href="/#features">Features</a><a href="/#pricing">Pricing</a>
-  <nav class="right" aria-label="Main"><a href="/results/">Check results</a><a href="#contact">Contact</a><a href="/app/">Log in</a></nav>
-</div></header>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap top__inner">
+      <a class="brand" href="/"><img src="/assets/eeskia-mark.svg" width="32" height="32" alt="">Eeskia</a>
+      <nav class="top__links" aria-label="Quick links">
+        <a href="/results/">Check results</a>
+        <a class="button button--outline" href="/app/">Sign in</a>
+      </nav>
+    </div>
+  </header>
 
-<div class="hero"><div class="wrap">
-  <h1>Welcome to the <span>Eeskia Help Center</span></h1>
-  <form class="search" id="searchForm" role="search">
-    <input id="search" type="search" placeholder="Search for help" aria-label="Search for help">
-    <button>Search</button>
-  </form>
-</div></div>
+  <main id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="wrap hero__inner">
+        <div class="hero__content">
+          <h1 id="page-title">How can we help?</h1>
+          <p>Find answers about Eeskia or get in touch with our support team.</p>
+          <form class="search" id="searchForm" role="search" hidden>
+            <label class="sr-only" for="search">Search help articles</label>
+            <span class="material-symbols-rounded search__icon" aria-hidden="true">search</span>
+            <input id="search" type="search" placeholder="Search help articles" enterkeyhint="search">
+            <button class="button button--primary" type="submit">Search</button>
+          </form>
+          <nav class="hero__links" aria-label="Quick help">
+            <a href="#reset-password">Reset password</a>
+            <a href="#check-results">Find results</a>
+            <a href="#school-code">Find your school code</a>
+            <a href="#contact">Contact support</a>
+          </nav>
+        </div>
+      </div>
+    </section>
 
-<main>
-<div class="wrap">
-  <div class="center"><h2>Eeskia-wide support</h2><p>Get help with your school’s tools and records</p></div>
-  <nav class="tiles" aria-label="Help topics"><a href="#accounts"><span class="material-symbols-rounded" aria-hidden="true">badge</span>Accounts</a><a href="#parents"><span class="material-symbols-rounded" aria-hidden="true">family_restroom</span>Parents</a><a href="#grading"><span class="material-symbols-rounded" aria-hidden="true">school</span>Grading</a><a href="#billing"><span class="material-symbols-rounded" aria-hidden="true">payments</span>Billing</a><a href="#timetable"><span class="material-symbols-rounded" aria-hidden="true">calendar_month</span>Timetables</a><a href="#privacy"><span class="material-symbols-rounded" aria-hidden="true">admin_panel_settings</span>Privacy</a></nav>
-  <div class="banner"><div><h2>Accounts and roles</h2><p>Help for administrators, teachers, bursars and parents signing in.</p><a href="#accounts">Explore account help</a></div></div>
-</div>
-<div class="wrap"><div class="narrow" id="answers">
-<p id="empty" class="note" role="status" hidden style="margin-top:40px">No answers match that search. Send us your question using the form below.</p>
+    <div class="wrap">
+      <section class="section" aria-labelledby="topics-title">
+        <h2 id="topics-title" tabindex="-1">Browse help topics</h2>
+        <nav class="topics" aria-labelledby="topics-title">
+          <a class="topic-link" href="#accounts">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">badge</span></span>
+            <span>Accounts &amp; sign-in</span>
+          </a>
+          <a class="topic-link" href="#parents">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">groups</span></span>
+            <span>Parents &amp; results</span>
+          </a>
+          <a class="topic-link" href="#grading">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">assignment</span></span>
+            <span>Marks &amp; report cards</span>
+          </a>
+          <a class="topic-link" href="#fees">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">receipt_long</span></span>
+            <span>Fees &amp; receipts</span>
+          </a>
+          <a class="topic-link" href="#timetable">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">calendar_month</span></span>
+            <span>Timetable &amp; attendance</span>
+          </a>
+          <a class="topic-link" href="#billing">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">payments</span></span>
+            <span>Subscriptions</span>
+          </a>
+          <a class="topic-link" href="#privacy">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">lock</span></span>
+            <span>Records &amp; privacy</span>
+          </a>
+          <a class="topic-link" href="#troubleshooting">
+            <span class="topic-icon"><span class="material-symbols-rounded" aria-hidden="true">support_agent</span></span>
+            <span>Technical help</span>
+          </a>
+        </nav>
+      </section>
 
-<section class="topic" id="accounts">
-  <h2>Signing in and accounts</h2>
-  <details><summary>I can’t log in or I forgot my password</summary><p>Contact your school’s administrator, who manages accounts and roles. If you are the administrator, contact us.</p></details>
-  <details><summary>I can’t see a class, learner or fee record</summary><p>What you see depends on your role and your school’s settings. Ask your administrator to check your role, class assignment or learner link.</p></details>
-  <details><summary>I think someone else is using my account</summary><p>Tell your school administrator and contact us promptly. Never share your login details, including with our team.</p></details>
-</section>
+      <div class="section content-grid">
+        <section class="answers" id="answers" aria-labelledby="answers-title">
+          <div class="answers__head">
+            <h2 id="answers-title" tabindex="-1">Help articles</h2>
+            <button class="button button--outline" id="clear-search" type="button" hidden>Clear search</button>
+          </div>
+          <p class="muted search-status" id="search-status" role="status"></p>
+          <p class="note" id="empty" hidden>Try a shorter search, <a href="#topics-title">browse the topics</a> or <a href="#contact">contact support</a>.</p>
 
-<section class="topic" id="parents">
-  <h2>Parents and learners</h2>
-  <details><summary>How do I check exam results?</summary><p>Open the <a href="/results/">results portal</a>, choose your school, then enter the admission number and date of birth. Only results your school has released will show.</p></details>
-  <details><summary>My results or fee balance look wrong</summary><p>Contact your school first. School staff enter and check these records.</p></details>
-</section>
+          <section class="article-group" id="accounts" aria-labelledby="accounts-title">
+            <h3 id="accounts-title" tabindex="-1">Accounts and sign-in</h3>
+            <details id="reset-password" data-keywords="reset forgot forgotten password cannot cant log in login locked recovery email">
+              <summary>How do I reset my password?</summary>
+              <div class="article-body">
+                <p>On the <a href="/app/#/login">sign-in page</a>, enter the email address on your account and select <strong>Forgot password?</strong> Follow the link in the email. Check your spam folder if it doesn’t arrive.</p>
+                <p>If you can’t access that inbox, ask your school administrator to confirm your account details. Administrators who are locked out can use <strong>Emergency help</strong> on the sign-in page.</p>
+              </div>
+            </details>
+            <details id="school-code" data-keywords="school code slug cannot log in invite switch wrong school">
+              <summary>Where do I get my school code or account?</summary>
+              <div class="article-body"><p>Ask your school office or administrator for your school code and the email address associated with your account. If the sign-in screen shows the wrong school, use the school selector to enter the correct code.</p></div>
+            </details>
+            <details data-keywords="permission access missing menu class assigned learner role fee parent link">
+              <summary>Why can’t I see a class, learner or menu?</summary>
+              <div class="article-body"><p>Ask your school administrator to check your role, assigned classes or learner links. If everyone at the school is missing the same feature, also check whether the feature is included in the school’s plan.</p></div>
+            </details>
+            <details data-keywords="waiting new device approval trust limit verification two factor 2fa code">
+              <summary>Why is my new device waiting for approval?</summary>
+              <div class="article-body"><p>Open Eeskia on your primary device and review the sign-in request there. Approve it only if you started it. If you’ve lost access to your primary device, use <strong>Emergency help</strong> on the <a href="/app/#/login">sign-in page</a>.</p></div>
+            </details>
+            <details data-keywords="security compromised hacked account changed device two factor 2fa code">
+              <summary>What if my account is locked or I see activity I don’t recognise?</summary>
+              <div class="article-body"><p>Tell your school administrator promptly. Use <strong>Emergency help</strong> on the <a href="/app/#/login">sign-in page</a> if you’re locked out or suspect someone accessed your account. Keep passwords, sign-in codes and recovery codes private.</p></div>
+            </details>
+          </section>
 
-<section class="topic" id="billing">
-  <h2>Subscriptions and billing</h2>
-  <details><summary>How do we renew?</summary><p>Check your expiry date in Eeskia and renew before it passes. An authorised school administrator can use a valid activation token to renew eligible access.</p></details>
-  <details><summary>Why is our access restricted?</summary><p>A trial or subscription may have expired, or access may be on hold. Contact us with your school name so we can check.</p></details>
-  <details><summary>How much does Eeskia cost?</summary><p>See <a href="/index.html#pricing">current pricing</a>. Custom setup and data migration are quoted separately.</p></details>
-</section>
+          <section class="article-group" id="parents" aria-labelledby="parents-title">
+            <h3 id="parents-title" tabindex="-1">Parents and results</h3>
+            <details id="check-results" data-keywords="exam results check marks report admission number dob birthday school code results portal">
+              <summary>How do I check exam results?</summary>
+              <div class="article-body">
+                <ol>
+                  <li>Open the <a href="/results/">results portal</a>.</li>
+                  <li>Enter the <strong>school code</strong>, <strong>admission number</strong> and <strong>date of birth</strong> exactly as registered with the school.</li>
+                  <li>Select <strong>Check results</strong>.</li>
+                </ol>
+                <p>Results appear after your school releases them. Ask your school office for the correct code or admission number if you’re unsure.</p>
+              </div>
+            </details>
+            <details data-keywords="no learner found empty unavailable expired wrong report card result unpublished corrected">
+              <summary>Why can’t I find my child’s results?</summary>
+              <div class="article-body"><p>Check the three details you entered. If they’re correct, ask your school whether the results have been released and whether the release is still active. The school can also correct any admission number or birth date on file.</p></div>
+            </details>
+            <details data-keywords="parent guardian link children portal attendance fees balance">
+              <summary>How do I get access to the parent portal?</summary>
+              <div class="article-body"><p>Ask your school whether it offers parent portal access. The school can tell you which email to use and check that your account is linked to the right learner. Contact the school directly about discrepancies in marks, attendance or fee balances.</p></div>
+            </details>
+          </section>
 
-<section class="topic" id="privacy">
-  <h2>Records and privacy</h2>
-  <details><summary>Can we export our records?</summary><p>Authorised users can export supported records and reports while those features are accessible. For anything more, contact us before closing your account.</p></details>
-  <details><summary>Can you move our records from another system?</summary><p>Yes. We help import student, staff and fee records. Custom migration is quoted separately.</p></details>
-  <details><summary>How do I correct or delete personal data?</summary><p>For learner, family or staff records, start with your school. For information you gave us directly, contact us. See <a href="/data-protection.html#your-rights">your privacy rights</a>.</p></details>
-</section>
+          <section class="article-group" id="grading" aria-labelledby="grading-title">
+            <h3 id="grading-title" tabindex="-1">Marks and report cards</h3>
+            <details data-keywords="marks entry assessment scale weighting grade points recompute ranking">
+              <summary>How are grades calculated?</summary>
+              <div class="article-body"><p>Enter marks in <strong>Marks Entry</strong> for the correct assessment. Review the assessment weights and grading scale, then compute and save the results in <strong>Grading &amp; Positions</strong>. Recompute and save if marks or weights change.</p></div>
+            </details>
+            <details data-keywords="publish release results expired changed grading positions report mismatch">
+              <summary>How do we correct or release results?</summary>
+              <div class="article-body"><p>Check the term, assessment and marks, then recompute and save the correct results in <strong>Grading &amp; Positions</strong>. An authorised staff member can review the saved results and choose what to publish in <strong>Release Results</strong>.</p></div>
+            </details>
+            <details data-keywords="report cards pdf print export zip class download downloading blank stuck">
+              <summary>How do I download a report card PDF?</summary>
+              <div class="article-body"><p>On a computer, open the learner’s preview in <strong>Report Cards</strong> and select <strong>Download PDF</strong>. If a download fails, try again or use <strong>Print</strong> and choose <strong>Save as PDF</strong> if your browser offers it. Use the report card export option for class downloads.</p></div>
+            </details>
+          </section>
 
-<section class="topic" id="grading">
-  <h2>Grading and report cards</h2>
-  <details><summary>How are grades worked out?</summary><p>CATs, assignments and exams are weighted into grades and points. Results can be ranked by class or pathway.</p></details>
-  <details><summary>A report card looks wrong</summary><p>Check the marks entered and review them before releasing results. Parents should contact the school.</p></details>
-</section>
+          <section class="article-group" id="fees" aria-labelledby="fees-title">
+            <h3 id="fees-title" tabindex="-1">Fees and receipts</h3>
+            <details id="fee-receipt" data-keywords="fee fees receipt payment pdf download downloading print save zip invoice stuck">
+              <summary>How do I download a fee receipt PDF?</summary>
+              <div class="article-body"><p>With an authorised staff account, open <strong>Fees</strong>, then <strong>Balances &amp; Payments</strong>. Select the class and period, find the payment under <strong>Recent Class Receipts</strong>, and choose <strong>Receipt</strong> followed by <strong>Download PDF</strong>.</p><p>If the PDF doesn’t download, retry or choose <strong>Print Receipt</strong> and use <strong>Save as PDF</strong> if available. For multiple receipts, choose <strong>Download All Receipts (ZIP)</strong>.</p></div>
+            </details>
+            <details data-keywords="incorrect payment balance transaction amount fee receipt parent fee structure duplicate">
+              <summary>What if a payment or fee balance looks wrong?</summary>
+              <div class="article-body"><p>Ask the school office or bursar to check the fee structure, term, payment date and reference against the school’s records. If you’re recording payments, check the payment history before recording a payment again.</p></div>
+            </details>
+          </section>
 
-<section class="topic" id="timetable">
-  <h2>Timetables and attendance</h2>
-  <details><summary>Who can see the timetable?</summary><p>Staff and students can see class and teacher schedules. Schools can also create timetable links.</p></details>
-  <details><summary>Why can’t we find attendance tracking?</summary><p>Class attendance tracking is listed under the Growth plan. Check your school’s plan, then your role permissions.</p></details>
-</section>
+          <section class="article-group" id="timetable" aria-labelledby="timetable-title">
+            <h3 id="timetable-title" tabindex="-1">Timetable and attendance</h3>
+            <details data-keywords="schedule timetable period weekly class teacher publish shared link">
+              <summary>Where can I view or share a timetable?</summary>
+              <div class="article-body"><p>Open <strong>Timetable</strong> to view the schedules available for your role. If your school has shared a timetable link, use that link for the shared view. Ask the school for a new link if the one you were sent is unavailable.</p></div>
+            </details>
+            <details data-keywords="attendance roll call register daily absent presence growth">
+              <summary>Why can’t I see the attendance register?</summary>
+              <div class="article-body"><p>Check that your school’s plan includes attendance and that your role has access. If you’re recording attendance, confirm the assigned class and date before marking the register.</p></div>
+            </details>
+          </section>
 
-<section id="contact">
-  <h2>Contact support</h2>
-  <div class="cards">
-    <div class="card"><h3>Call</h3><p><a href="tel:+254107195545">+254 107 195 545</a><br>Monday to Saturday, 8am to 5pm EAT</p></div>
-    <div class="card"><h3>WhatsApp</h3><p><a href="https://wa.me/254702495776">Chat with our team</a></p></div>
-    <div class="card"><h3>Email</h3><p><a href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a></p></div>
-  </div>
-</section>
+          <section class="article-group" id="billing" aria-labelledby="billing-title">
+            <h3 id="billing-title" tabindex="-1">Subscriptions</h3>
+            <details data-keywords="renew renewal billing subscription expires expiry pricing plan activation token">
+              <summary>How do we renew our subscription?</summary>
+              <div class="article-body"><p>Check your expiry date in Eeskia and contact support for renewal. An authorised school administrator can enter a valid token when Eeskia prompts for activation. See <a href="/#pricing">plans and pricing</a> for feature and cost details.</p></div>
+            </details>
+            <details data-keywords="subscription expired trial grace period restricted suspended lock hold revoked activation">
+              <summary>Why is our school’s access restricted?</summary>
+              <div class="article-body"><p>Read the reason shown on the access screen. An expired trial or subscription may need an activation token. If it says your school is suspended, contact support with the school name or code so we can check.</p></div>
+            </details>
+          </section>
 
-<section>
-  <h2>Send a support request</h2>
-  <p class="note">Don’t include passwords, ID documents or learner records. We’ll agree a secure way to share anything sensitive.</p>
-  <form id="supportForm" name="support-request" method="POST" data-netlify="true" netlify-honeypot="bot-field">
-    <input type="hidden" name="form-name" value="support-request">
-    <p hidden><label>Leave this empty <input name="bot-field"></label></p>
-    <label>Your name<input name="name" autocomplete="name" required></label>
-    <label>Email<input type="email" name="email" autocomplete="email" required></label>
-    <label>School name<input name="school" required></label>
-    <label>Topic<select name="topic" required><option value="">Select one</option><option>Signing in</option><option>Grading and report cards</option><option>Fees or subscription</option><option>Attendance or timetable</option><option>Privacy or security</option><option>Something else</option></select></label>
-    <label>What happened?<textarea name="message" rows="5" required placeholder="What you were doing, what you saw, and your device and browser"></textarea></label>
-    <button type="submit">Send request</button>
-    <div id="feedback" role="status"></div>
-  </form>
-</section>
-</div></div>
-</main>
+          <section class="article-group" id="privacy" aria-labelledby="privacy-title">
+            <h3 id="privacy-title" tabindex="-1">Records and privacy</h3>
+            <details data-keywords="enrol enroll admission add pupil student teacher staff parent guardian import school setup">
+              <summary>Where do we manage learner, staff and parent records?</summary>
+              <div class="article-body"><p>Authorised staff can manage enrolment in <strong>Students</strong>, manage staff accounts in <strong>Staff &amp; Logins</strong>, and check guardian details and learner links in <strong>Parents</strong>. Ask your school administrator if you can’t see a screen you need.</p></div>
+            </details>
+            <details data-keywords="export records backup csv pdf import migrate migration students staff bulk upload transfer">
+              <summary>Can we export or migrate our school records?</summary>
+              <div class="article-body"><p>Authorised users can export records and reports from supported screens. For a larger export or help bringing data from another system, contact support before closing your account or moving records. Custom migrations are quoted separately.</p></div>
+            </details>
+            <details data-keywords="personal data privacy delete correct access records security sensitive information">
+              <summary>How do I correct or delete personal data?</summary>
+              <div class="article-body"><p>Contact your school about learner, family or staff records. If the information was provided directly to Eeskia, <a href="#contact">contact our team</a>. See the <a href="/data-protection.html#your-rights">data protection notice</a> for how to make a request.</p></div>
+            </details>
+          </section>
 
-<footer><div class="wrap"><div class="cols">
-  <div><h3>Product</h3><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/#demo">Request a demo</a></div>
-  <div><h3>Help</h3><a href="/results/">Check results</a><a href="/status.html">System status</a><a href="#contact">Contact support</a></div>
-  <div><h3>Legal</h3><a href="/data-protection.html">Data protection</a><a href="/terms-of-service.html">Terms of service</a></div>
-  <div><h3>Company</h3><a href="https://iskify360.tech/">About Iskify360</a></div>
-</div><p>© 2026 Eeskia</p></div></footer>
+          <section class="article-group" id="troubleshooting" aria-labelledby="troubleshooting-title">
+            <h3 id="troubleshooting-title" tabindex="-1">Technical help</h3>
+            <details data-keywords="app blank loading offline network internet down outage connection status sync update logo">
+              <summary>What if Eeskia won’t load or says it’s offline?</summary>
+              <div class="article-body"><p>Open the <a href="/status.html">connection check</a> to see whether your device can reach Eeskia’s public site. Reconnect and give any pending changes time to sync before refreshing. If the problem continues, tell support which screen failed, what error you saw and when it happened.</p></div>
+            </details>
+            <details data-keywords="support issue report bug contact ticket follow up status reply feedback">
+              <summary>How do I report a problem or follow up?</summary>
+              <div class="article-body"><p>If your role has access, open <a href="/app/#/support">Contact Support</a> in Eeskia to create a ticket and track replies. If you can’t sign in, <a href="#request">send a request below</a> and we’ll reply by email. Include the affected screen, browser and any error message with sensitive information removed.</p></div>
+            </details>
+          </section>
+        </section>
 
-<script>
-(function () {
-  var search = document.getElementById("search");
-  document.getElementById("searchForm").addEventListener("submit", function (e) {
-    e.preventDefault();
-    document.getElementById("answers").scrollIntoView();
-  });
-  document.querySelectorAll('a[href^="#"]').forEach(function (a) {
-    a.addEventListener("click", function () {
-      search.value = "";
-      search.dispatchEvent(new Event("input"));
-    });
-  });
-  search.addEventListener("input", function () {
-    var q = search.value.trim().toLowerCase(), total = 0;
-    document.querySelectorAll(".topic").forEach(function (topic) {
-      var found = 0;
-      topic.querySelectorAll("details").forEach(function (d) {
-        var match = (topic.querySelector("h2").textContent + " " + d.textContent).toLowerCase().includes(q);
-        d.hidden = !match;
-        d.open = q !== "" && match;
-        if (match) found++;
-      });
-      topic.hidden = !found;
-      total += found;
-    });
-    document.getElementById("empty").hidden = total > 0;
-  });
+        <aside class="contact-panel" id="contact" aria-labelledby="contact-title">
+          <h2 id="contact-title" tabindex="-1">Contact support</h2>
+          <p>School staff can <a href="/app/#/support">open or track a ticket in Eeskia</a> if their role has access.</p>
+          <a class="button button--primary" href="#request">Send a support request</a>
+          <ul class="contact-links">
+            <li>
+              <span class="material-symbols-rounded" aria-hidden="true">call</span>
+              <div><a href="tel:+254107195545">+254 107 195 545</a><small>Monday to Saturday, 8 am to 5 pm EAT</small></div>
+            </li>
+            <li><span class="material-symbols-rounded" aria-hidden="true">chat</span><a href="https://wa.me/254702495776">Chat on WhatsApp</a></li>
+            <li><span class="material-symbols-rounded" aria-hidden="true">mail</span><a href="mailto:iskify360.tech@gmail.com">iskify360.tech@gmail.com</a></li>
+            <li><span class="material-symbols-rounded" aria-hidden="true">wifi</span><a href="/status.html">Check your connection</a></li>
+          </ul>
+        </aside>
+      </div>
 
-  var form = document.getElementById("supportForm");
-  var button = form.querySelector("button");
-  var feedback = document.getElementById("feedback");
-  form.addEventListener("submit", async function (event) {
-    event.preventDefault();
-    button.disabled = true;
-    feedback.textContent = "Sending…";
-    try {
-      var response = await fetch("/", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(new FormData(form))
-      });
-      if (!response.ok) throw new Error(response.status);
-      form.reset();
-      feedback.textContent = "Request received. We’ll reply by email.";
-    } catch (e) {
-      feedback.textContent = "We couldn’t send your request. Try again, or email or call us.";
-    } finally {
-      button.disabled = false;
-    }
-  });
-})();
-</script>
+      <section class="section request" id="request" aria-labelledby="request-title">
+        <div class="request__intro">
+          <h2 id="request-title" tabindex="-1">Send a support request</h2>
+          <p>Tell us which screen you were using and what went wrong. We’ll reply to the email address you provide.</p>
+          <p class="note" id="privacy-hint">Leave out passwords, verification codes, ID documents and learner records.</p>
+        </div>
+        <form id="supportForm" name="support-request" method="POST" action="/" data-netlify="true" netlify-honeypot="bot-field">
+          <input type="hidden" name="form-name" value="support-request">
+          <p hidden><label>Leave this empty <input name="bot-field"></label></p>
+          <div class="form-grid">
+            <label>Your name<input name="name" autocomplete="name" maxlength="120" required></label>
+            <label>Email<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+            <label>School name or code <span class="muted">(optional)</span><input name="school" maxlength="160"></label>
+            <label>Topic
+              <select name="topic" required>
+                <option value="">Select a topic</option>
+                <option>Signing in</option>
+                <option>Parents and results</option>
+                <option>Grading and report cards</option>
+                <option>Fees or subscription</option>
+                <option>Attendance or timetable</option>
+                <option>Records, privacy or security</option>
+                <option>Technical help</option>
+                <option>Something else</option>
+              </select>
+            </label>
+          </div>
+          <label>What happened?
+            <textarea name="message" rows="5" maxlength="6000" aria-describedby="privacy-hint" required></textarea>
+          </label>
+          <button class="button button--primary" type="submit">Send request</button>
+          <p id="feedback" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer__inner">
+      <a class="brand" href="/"><img src="/assets/eeskia-mark.svg" width="28" height="28" alt="">Eeskia</a>
+      <nav aria-label="Footer">
+        <a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/#demo">Request a demo</a>
+        <a href="/data-protection.html">Data protection</a><a href="/terms-of-service.html">Terms of service</a>
+        <a href="https://iskify360.tech/">About Iskify360</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>

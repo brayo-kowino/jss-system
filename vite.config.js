@@ -52,7 +52,7 @@ function versionTrackerPlugin() {
       // Include the static dependencies of the entry and the modules bootApp loads.
       const loginEntries = new Set(["app", "router", "auth.service", "login", "asset-preloader", "maintenance.service", "public-school.service"]);
       const publicEntries = new Set([
-        ...loginEntries, "landing", "dataProtection", "terms", "admin", "emergency-freeze",
+        ...loginEntries, "landing", "dataProtection", "terms", "support", "status", "admin", "emergency-freeze",
         "shared-timetable", "change-password", "signout-modal", "vendor-jspdf",
       ]);
       const workspaceEntries = new Set([
@@ -107,7 +107,7 @@ function versionTrackerPlugin() {
         // Include styles linked directly by the HTML, even when Vite emits them separately.
         const html = readFileSync(resolve(root, "dist/app/index.html"), "utf8");
         for (const [, file] of html.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) loginFiles.add(file);
-        for (const page of ["index.html", "admin/index.html", "data-protection.html", "terms-of-service.html", "support.html"]) {
+        for (const page of ["index.html", "admin/index.html", "data-protection.html", "terms-of-service.html", "support.html", "status.html"]) {
           const markup = readFileSync(resolve(root, "dist", page), "utf8");
           for (const [, file] of markup.matchAll(/<link\b[^>]*href="\/(assets\/[^"?]+\.css)"/g)) publicFiles.add(file);
         }
@@ -265,6 +265,7 @@ export default {
         dataProtection: resolve(root, "data-protection.html"),
         terms: resolve(root, "terms-of-service.html"),
         support: resolve(root, "support.html"),
+        status: resolve(root, "status.html"),
       },
       external: isExternalUrl,
       output: {
