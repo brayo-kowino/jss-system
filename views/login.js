@@ -742,8 +742,8 @@ function openEmergencySupportModal(prefilledEmail = "") {
     el("span", { class: "support-dialog__badge", "aria-hidden": "true" }, icon("security")),
     title, closeButton,
   ]);
-  const hotline = el("a", { class: "support-dialog__hotline", href: "tel:+2540107195545" }, [
-    icon("call", { "aria-hidden": "true" }), "Security hotline", el("strong", {}, "+254 0107195545"),
+  const hotline = el("a", { class: "support-dialog__hotline", href: "tel:+254107195545" }, [
+    icon("call", { "aria-hidden": "true" }), "Security hotline", el("strong", {}, "+254 107 195 545"),
   ]);
   const field = (id, label, placeholder, type = "text", value = "") =>
     el("div", { class: "field" }, [
