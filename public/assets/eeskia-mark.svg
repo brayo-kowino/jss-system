@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="navy" x1="19" y1="5" x2="108" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#224e7c"/>
+      <stop offset=".49" stop-color="#13345a"/>
+      <stop offset="1" stop-color="#091d36"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="12" y1="7" x2="111" y2="120" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9dc0df" stop-opacity=".5"/>
+      <stop offset=".58" stop-color="#82a8cc" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#b4d4f0" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="39" y1="48" x2="74" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff9e9"/>
+      <stop offset=".63" stop-color="#f6f3e9"/>
+      <stop offset="1" stop-color="#d5e3f3"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="37" y1="40" x2="93" y2="57" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d9aa50"/>
+      <stop offset=".7" stop-color="#f6d586"/>
+      <stop offset="1" stop-color="#ffe8ad"/>
+    </linearGradient>
+    <path id="letter" d="M37 38 86 25a8 8 0 0 1 4 15L47 52v11l28-7a8 8 0 0 1 4 15l-32 9v11l39-10a8 8 0 0 1 4 15l-50 13a8 8 0 0 1-10-8V47a9 9 0 0 1 7-9Z"/>
+    <clipPath id="letter-face"><use href="#letter"/></clipPath>
+  </defs>
+  <g id="tile">
+    <rect x="2" y="2" width="124" height="124" rx="28" fill="#08192e"/>
+    <rect x="2" y="2" width="124" height="120" rx="28" fill="url(#navy)"/>
+    <rect x="3" y="3" width="122" height="118" rx="27" fill="none" stroke="url(#rim)" stroke-width="2"/>
+  </g>
+  <g transform="translate(1 -3)">
+    <use href="#letter" y="3" fill="#071a31" opacity=".64"/>
+    <use href="#letter" fill="url(#paper)"/>
+    <path d="M27 22h73v16L27 58Z" fill="url(#gold)" clip-path="url(#letter-face)"/>
+  </g>
+</svg>

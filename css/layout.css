@@ -226,6 +226,16 @@
 
 /* Existing styles for the text inside the logo area */
 .auth-brand__top .seal { background: var(--color-cream); color: var(--color-primary-900); }
+.seal:has(> .seal__img[src="/assets/logo.png"]) {
+  border: 0;
+  border-radius: 22%;
+  background: transparent;
+}
+.seal__img[src="/assets/logo.png"] {
+  object-fit: contain;
+  border-radius: 0;
+  background: transparent;
+}
 .auth-brand__top-name {
   font-family: var(--font-display);
   font-weight: 700;
