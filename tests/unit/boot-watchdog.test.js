@@ -55,7 +55,7 @@ describe("Startup watchdog", () => {
   it("shows a waiting message and keeps booting beyond the former deadline", () => {
     const page = startWatchdog();
     vi.advanceTimersByTime(180_000);
-    expect(document.getElementById("splash-connection-status").textContent).toContain("slow connection");
+    expect(document.getElementById("splash-connection-status").textContent).toContain("connection is slow");
     expect(page.screen.hidden).toBe(true);
     expect(page.location.replace).not.toHaveBeenCalled();
     page.browser.__jssBootOk();
