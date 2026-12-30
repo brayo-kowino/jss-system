@@ -368,48 +368,73 @@ ul { margin: 0; padding: 0; list-style: none; }
 .feature-card h3 { font-size: 1.12rem; }
 .feature-card p { margin-top: 8px; color: var(--ink-soft); font-size: 0.95rem; }
 
-.tour-row { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(22px, 4vw, 44px); align-items: center; padding: 24px 0; border-bottom: 1px solid var(--line); }
-.section-head + .tour-row { padding-top: 0; }
-.tour-row:last-child { border-bottom: none; padding-bottom: 0; }
-.tour-row:nth-child(even) .tour-row__art { order: 2; }
-.tour-row h3 { font-size: 1.55rem; margin-top: 8px; }
-.tour-row p { color: var(--ink-soft); margin-top: 12px; font-size: 1.02rem; }
-.tour-row__list { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
-.tour-row__list li { display: flex; gap: 10px; align-items: flex-start; font-size: 0.98rem; color: var(--ink); font-weight: 600; }
-.tour-row__list .chk { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--blue-100); color: var(--navy-700); display: flex; align-items: center; justify-content: center; margin-top: 1px; font-size: 13px; }
-
-@media (max-width: 860px) {
-  .tour-row { grid-template-columns: 1fr; gap: 26px; }
-  .tour-row:nth-child(even) .tour-row__art { order: 0; }
+.product-tour { padding-block: clamp(50px, 7vw, 96px); background: linear-gradient(155deg, #f7f1e8, #ecf2f8); }
+.product-tour .section-head { margin-bottom: clamp(22px, 3vw, 36px); }
+.product-tour .eyebrow { color: #765a18; }
+.product-tour h2 { font: 800 clamp(2.15rem, 4.25vw, 3.6rem)/1.05 var(--font-body); letter-spacing: -.055em; }
+.tour-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 2.3vw, 30px); }
+.tour-card {
+  min-width: 0; padding: clamp(9px, 1.3vw, 16px);
+  border: 1px solid #dce5ec; border-radius: 20px; background: var(--white); box-shadow: var(--shadow-sm);
 }
+.tour-card__copy { padding: 15px 6px 5px; }
+.tour-card h3 { font: 800 clamp(1.14rem, 2.25vw, 1.5rem)/1.15 var(--font-body); letter-spacing: -.032em; }
+.tour-card p { margin-top: 6px; color: var(--ink-soft); font-size: .95rem; line-height: 1.45; }
+.tour-card__preview {
+  --preview-inset: clamp(13px, 2.4vw, 30px);
+  position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden;
+  border-radius: 13px; background: linear-gradient(145deg, #e8f0f8, #d8e5f2);
+  color: var(--navy-900); cursor: zoom-in;
+}
+.tour-card--warm .tour-card__preview { background: linear-gradient(145deg, #fbf3e1, #eee0c7); }
+.tour-card__preview img {
+  position: absolute; inset: var(--preview-inset);
+  width: calc(100% - var(--preview-inset) * 2); height: calc(100% - var(--preview-inset) * 2);
+  object-fit: contain; filter: drop-shadow(0 6px 10px rgb(11 37 69 / 15%));
+}
+.tour-card--portrait img {
+  inset: var(--preview-inset) auto auto 50%; translate: -50% 0;
+  width: 76%; max-width: 410px; height: auto;
+}
+.tour-card__zoom {
+  position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: 50%; background: var(--white); box-shadow: var(--shadow-sm);
+}
+.tour-card__zoom .material-symbols-rounded { font-size: 21px; }
+.tour-card__preview:is(:hover, :focus-visible) .tour-card__zoom { background: var(--navy-900); color: var(--white); }
 
-.art-card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 20px; transition: transform 260ms var(--ease); }
-.art-card:hover { transform: translateY(-4px) rotate(-0.4deg); }
-.art-card__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-.art-card__head span.tag { font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); font-weight: 800; }
-.art-card__head h4 { font-family: var(--font-body); font-size: 1.02rem; color: var(--navy-900); font-weight: 700; }
+.tour-preview {
+  width: min(1040px, calc(100% - 24px)); max-height: calc(100% - 24px);
+  padding: 0; border: 1px solid var(--line); border-radius: 17px;
+  background: #eaf0f6; color: var(--navy-900); box-shadow: var(--shadow-lg); overscroll-behavior: contain;
+}
+.tour-preview::backdrop { background: rgb(7 22 40 / 76%); }
+html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.tour-preview__header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 9px clamp(12px, 2.7vw, 24px); background: var(--white); border-bottom: 1px solid var(--line);
+}
+.tour-preview__header h2 { font: 800 clamp(1rem, 3vw, 1.3rem)/1.2 var(--font-body); letter-spacing: -.02em; }
+.tour-preview__close {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--white); color: var(--navy-900);
+}
+.tour-preview__close:hover { background: var(--blue-100); }
+.tour-preview__pages { display: grid; gap: 16px; padding: clamp(10px, 2.8vw, 26px); }
+.tour-preview__pages img { width: 100%; height: auto; margin-inline: auto; border: 1px solid var(--line); background: var(--white); }
+.tour-preview__pages--portrait img { max-width: 760px; }
 
-.bar-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 0.88rem; color: var(--ink); font-weight: 600; }
-.bar-row:last-child { border-bottom: none; }
-.bar-row .track { flex: 1; height: 8px; background: var(--cream-dim); border-radius: 999px; overflow: hidden; }
-.bar-row .fill { height: 100%; background: var(--navy-700); border-radius: 999px; }
-.pill { padding: 3px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; }
-.pill--green { background: #DEF0E2; color: var(--green); }
-.pill--gold { background: var(--gold-soft); color: #7A5E12; }
-.pill--red { background: #F7DEDC; color: #B3261E; }
-
-.grid-cal { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-.grid-cal .cell { background: var(--cream-dim); border-radius: 6px; padding: 8px 6px; text-align: center; font-size: 0.74rem; color: var(--ink-soft); font-weight: 700; }
-.grid-cal .cell strong { display: block; color: var(--navy-900); font-size: 0.88rem; margin-bottom: 3px; }
-.grid-cal .cell.active { background: var(--navy-700); color: var(--white); }
-.grid-cal .cell.active strong { color: var(--white); }
-
-.report-mini { border: 2px solid var(--navy-900); border-radius: 8px; padding: 16px; }
-.report-mini__top { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 10px; }
-.report-mini__top strong { font-family: var(--font-display); color: var(--navy-900); }
-.report-mini table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.report-mini td { padding: 6px 4px; border-bottom: 1px solid var(--line); color: var(--ink); font-weight: 600; }
-.report-mini td:last-child { text-align: right; font-weight: 800; color: var(--navy-700); }
+@media (max-width: 640px) {
+  .tour-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-card__preview img { transition: transform 440ms var(--ease); }
+  .tour-card__preview:is(:hover, :focus-visible) img { transform: scale(1.035); }
+  .tour-card.reveal:focus-within { opacity: 1; transform: none; transition: none; }
+  @media (min-width: 641px) {
+    .tour-card.reveal:nth-child(even) { transition-delay: 100ms; }
+  }
+}
 
 .dash-showcase { position: relative; border-radius: 14px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); }
 .dash-showcase img { width: 100%; height: auto; display: block; border-radius: inherit; }
@@ -758,131 +783,72 @@ ul { margin: 0; padding: 0; list-style: none; }
   </div>
 </section>
 
-<section class="section section--dim" id="tour">
+<section class="section product-tour" id="tour" aria-labelledby="tour-title">
   <div class="container">
-    <div class="section-head reveal">
+    <div class="section-head" data-reveal>
       <span class="eyebrow">Product tour</span>
-      <h2>This is how it works</h2>
+      <h2 id="tour-title">How it works</h2>
     </div>
 
-    <div class="tour-row">
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Grade 8, Term 2 report card</h4>
-            <span class="tag">CBC</span>
-          </div>
-          <div class="report-mini">
-            <div class="report-mini__top">
-              <strong>Amina Wanjiru</strong>
-              <span style="color:var(--ink-soft);font-size:0.8rem;">Adm. 0142</span>
-            </div>
-            <table>
-              <tr><td>Mathematics</td><td>Exceeding</td></tr>
-              <tr><td>English</td><td>Meeting</td></tr>
-              <tr><td>Integrated Science</td><td>Exceeding</td></tr>
-              <tr><td>Kiswahili</td><td>Approaching</td></tr>
-            </table>
-          </div>
+    <div class="tour-grid">
+      <article class="tour-card tour-card--portrait" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/cbc-report-card.webp" aria-label="Enlarge CBC report card" aria-haspopup="dialog">
+          <img src="/assets/tour/cbc-report-card-preview.webp" width="900" height="1026" loading="lazy" decoding="async" alt="CBC report card with subject results, pathway scores and teacher remarks" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>CBC report cards</h3>
+          <p>Turn assessments into report cards ready to share with families.</p>
         </div>
-      </div>
-      <div class="reveal">
-        <span class="eyebrow">Grading</span>
-        <h3>Report cards that match the CBC rubric</h3>
-        <p>Teachers enter competency levels once. Eeskia calculates the rest and generates a clean report card for every learner, ready for parents' day.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Rubric-based scoring, not raw percentages</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Class and stream averages, calculated automatically</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Printable and shareable report cards</li>
-        </ul>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="reveal">
-        <span class="eyebrow">Attendance</span>
-        <h3>Roll call in under a minute</h3>
-        <p>Class teachers mark attendance from their phone or laptop. Admins see attendance trends across the whole school without asking anyone for a spreadsheet.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> One tap per student, built for speed</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Automatic alerts for repeated absence</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Weekly and termly attendance reports</li>
-        </ul>
-      </div>
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Grade 7, this week</h4>
-            <span class="tag">Attendance</span>
-          </div>
-          <div class="grid-cal">
-            <div class="cell"><strong>Mon</strong>98%</div>
-            <div class="cell"><strong>Tue</strong>96%</div>
-            <div class="cell active"><strong>Wed</strong>95%</div>
-            <div class="cell"><strong>Thu</strong>97%</div>
-            <div class="cell"><strong>Fri</strong>94%</div>
-          </div>
-          <div style="margin-top:14px;display:flex;flex-direction:column;gap:6px;">
-            <div class="bar-row"><span style="width:70px;">Present</span><span class="track"><span class="fill" style="width:95%;"></span></span><span class="pill pill--green">95%</span></div>
-            <div class="bar-row"><span style="width:70px;">Late</span><span class="track"><span class="fill" style="width:3%;"></span></span><span class="pill pill--gold">3%</span></div>
-            <div class="bar-row"><span style="width:70px;">Absent</span><span class="track"><span class="fill" style="width:2%;"></span></span><span class="pill pill--red">2%</span></div>
-          </div>
+      <article class="tour-card tour-card--portrait tour-card--warm" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/end-term-communications.webp" aria-label="Enlarge end-of-term communications" aria-haspopup="dialog">
+          <img src="/assets/tour/end-term-communications-preview.webp" width="900" height="1026" loading="lazy" decoding="async" alt="End-of-term newsletter with a note from the principal and academic updates" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>End-of-term communications</h3>
+          <p>Share school news, term dates and reminders in one newsletter.</p>
         </div>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Fee statement</h4>
-            <span class="tag">Fees</span>
-          </div>
-          <div class="bar-row"><span style="width:110px;">Term fee</span><span class="track"><span class="fill" style="width:100%;"></span></span><span style="width:80px;text-align:right;">18,000</span></div>
-          <div class="bar-row"><span style="width:110px;">Paid</span><span class="track"><span class="fill" style="width:70%;background:var(--green);"></span></span><span style="width:80px;text-align:right;">12,600</span></div>
-          <div class="bar-row"><span style="width:110px;">Balance</span><span class="track"><span class="fill" style="width:30%;background:#B3261E;"></span></span><span style="width:80px;text-align:right;">5,400</span></div>
+      <article class="tour-card" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/master-timetable.webp" data-continued="/assets/tour/master-timetable-continued.webp" aria-label="Enlarge master timetable" aria-haspopup="dialog">
+          <img src="/assets/tour/master-timetable-preview.webp" width="900" height="568" loading="lazy" decoding="async" alt="Master timetable showing lessons across classes from Monday to Wednesday" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>Master timetable</h3>
+          <p>See the whole school’s weekly schedule in one place.</p>
         </div>
-      </div>
-      <div class="reveal">
-        <span class="eyebrow">Fees</span>
-        <h3>Know exactly who owes what</h3>
-        <p>Every payment is logged against a student's account the moment it's recorded. Bursars get a real-time balance sheet instead of a stack of receipt books.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Per-student, per-term fee statements</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Outstanding balances visible school-wide</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Parents see their own balance in real time</li>
-        </ul>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="reveal">
-        <span class="eyebrow">Timetable</span>
-        <h3>A timetable that never double-books a teacher</h3>
-        <p>Build the school timetable once. Eeskia flags clashes before they happen, and every class and teacher sees only their own schedule.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Clash detection across classes and teachers</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Per-class and per-teacher views</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Updates reflect everywhere, instantly</li>
-        </ul>
-      </div>
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Monday, Grade 7 Blue</h4>
-            <span class="tag">Timetable</span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div class="bar-row"><span style="width:70px;">8:00</span><span style="flex:1;">Mathematics</span><span class="pill pill--green">Rm 4</span></div>
-            <div class="bar-row"><span style="width:70px;">9:00</span><span style="flex:1;">English</span><span class="pill pill--green">Rm 4</span></div>
-            <div class="bar-row"><span style="width:70px;">10:00</span><span style="flex:1;">Break</span><span class="pill pill--gold">-</span></div>
-            <div class="bar-row"><span style="width:70px;">10:20</span><span style="flex:1;">Integrated Science</span><span class="pill pill--green">Lab 1</span></div>
-          </div>
+      <article class="tour-card tour-card--warm" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/school-leaving-certificate.webp" aria-label="Enlarge school leaving certificate" aria-haspopup="dialog">
+          <img src="/assets/tour/school-leaving-certificate-preview.webp" width="900" height="632" loading="lazy" decoding="async" alt="Printed school leaving certificate with graduation and conduct fields" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>School leaving certificates</h3>
+          <p>Generate a printable certificate when a learner leaves school.</p>
         </div>
-      </div>
+      </article>
     </div>
   </div>
 </section>
+
+<dialog class="tour-preview" id="tour-preview" aria-labelledby="tour-preview-title">
+  <div class="tour-preview__header">
+    <h2 id="tour-preview-title">Document preview</h2>
+    <form method="dialog">
+      <button class="tour-preview__close" type="submit" aria-label="Close preview" autofocus>
+        <span class="material-symbols-rounded" aria-hidden="true">close</span>
+      </button>
+    </form>
+  </div>
+  <div class="tour-preview__pages"></div>
+</dialog>
 
 <section class="section section--dim" id="why">
   <div class="container">
@@ -1338,6 +1304,36 @@ ul { margin: 0; padding: 0; list-style: none; }
       });
     });
   });
+
+  var tour = document.getElementById("tour");
+  var tourPreview = document.getElementById("tour-preview");
+  if (typeof tourPreview.showModal === "function") {
+    var tourTitle = document.getElementById("tour-preview-title");
+    var tourPages = tourPreview.querySelector(".tour-preview__pages");
+    tour.addEventListener("click", function (event) {
+      var link = event.target.closest(".tour-card__preview");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+
+      event.preventDefault();
+      var card = link.closest(".tour-card");
+      tourTitle.textContent = card.querySelector("h3").textContent;
+      tourPages.classList.toggle("tour-preview__pages--portrait", card.classList.contains("tour-card--portrait"));
+
+      var image = document.createElement("img");
+      image.src = link.href;
+      image.alt = link.querySelector("img").alt;
+      tourPages.replaceChildren(image);
+      if (link.dataset.continued) {
+        var nextPage = document.createElement("img");
+        nextPage.src = link.dataset.continued;
+        nextPage.alt = "Master timetable showing lessons across classes on Thursday and Friday";
+        tourPages.append(nextPage);
+      }
+
+      tourPreview.showModal();
+      tourPreview.scrollTop = 0;
+    });
+  }
 
   var revealEls = document.querySelectorAll(".reveal, [data-reveal]");
   if ("IntersectionObserver" in window) {
