@@ -62,6 +62,40 @@ describe("PDF Utility (pdf.util.js)", () => {
     expect(blob.type).toBe("application/pdf");
   });
 
+  it("renders a fee receipt while external styles and its uploaded logo are pending", async () => {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    document.head.append(stylesheet);
+    const card = document.createElement("div");
+    card.className = "receipt";
+    card.innerHTML = '<img class="receipt__logo" src="/pending-crest.png"><h3 class="receipt__school-name">Example School</h3><p>KES 5,000</p>';
+    document.body.append(card);
+    const logo = card.querySelector("img");
+    Object.defineProperty(logo, "complete", { value: false });
+    logo.decode = vi.fn(() => new Promise(() => {}));
+    vi.mocked(html2canvas).mockImplementationOnce(async () => ({
+      width: 1320,
+      height: 900,
+      toBlob: cb => cb(new Blob(["mock"], { type: "image/jpeg" })),
+    }));
+    try {
+      const blob = await renderElementToPdfBlob(card);
+      const [source, { ignoreElements, width }] = vi.mocked(html2canvas).mock.lastCall;
+      expect(width).toBe(440);
+      expect(ignoreElements(stylesheet)).toBe(true);
+      expect(source.querySelector(".receipt__logo").textContent).toBe("ES");
+      expect(logo.decode).not.toHaveBeenCalled();
+      expect(logo.getAttribute("src")).toBe("/pending-crest.png");
+      expect(source.isConnected).toBe(false);
+      const pdf = await blob.text();
+      expect(pdf.startsWith("%PDF-")).toBe(true);
+      expect(pdf).toMatch(/\/MediaBox \[0 0 330\.?0* 225\.?0*\]/);
+    } finally {
+      stylesheet.remove();
+      card.remove();
+    }
+  });
+
   it("waits for report images, canvas rendering, and encoding past the old deadlines", async () => {
     vi.useFakeTimers();
     const card = document.createElement("div");

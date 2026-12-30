@@ -164,4 +164,21 @@ describe("Version Service", () => {
     expect(document.getElementById("eeskia-version-banner")).not.toBeNull();
     cleanup();
   });
+
+  it("checks the current service worker when connectivity returns on the same build", async () => {
+    const update = vi.fn().mockResolvedValue(undefined);
+    const getRegistration = vi.fn().mockResolvedValue({ update });
+    const previousWorker = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration } });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => getCurrentVersion() });
+    const cleanup = initVersionWatcher();
+    try {
+      window.dispatchEvent(new Event("online"));
+      await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+    } finally {
+      cleanup();
+      if (previousWorker) Object.defineProperty(navigator, "serviceWorker", previousWorker);
+      else delete navigator.serviceWorker;
+    }
+  });
 });

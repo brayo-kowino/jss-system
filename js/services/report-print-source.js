@@ -36,10 +36,11 @@ function imageData(img) {
   }
 }
 
-export function prepareReportPrintSource(card) {
+export function preparePrintSource(card, width) {
   const document = card.ownerDocument;
   const css = [...document.styleSheets].map(stylesheetText).join("\n");
   const node = card.cloneNode(true);
+  const isReceipt = card.classList.contains("receipt");
   const originals = card.querySelectorAll("img");
   node.querySelectorAll("picture source").forEach(source => source.remove());
   node.querySelectorAll("img").forEach((image, index) => {
@@ -50,6 +51,15 @@ export function prepareReportPrintSource(card) {
     if (data) image.src = data;
     else image.style.visibility = "hidden";
   });
+  const sealPlaceholder = isReceipt && node.querySelector(".receipt__logo:not(img), img.receipt__logo:not([src])");
+  if (sealPlaceholder) {
+    const seal = document.createElement("div");
+    seal.className = "receipt__logo";
+    seal.style.cssText = "display:flex;align-items:center;justify-content:center;background:var(--color-primary-100);color:var(--color-primary-900);font-weight:700";
+    const school = node.querySelector(".receipt__school-name")?.textContent.trim() || "School";
+    seal.textContent = school.split(/\s+/, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+    sealPlaceholder.replaceWith(seal);
+  }
   // Keep the learner silhouette even when the icon font isn't available.
   node.querySelectorAll(".report-card__photo--placeholder .material-symbols-rounded").forEach((icon) => {
     icon.className = "report-card__pdf-person";
@@ -60,13 +70,13 @@ export function prepareReportPrintSource(card) {
 
   const mount = document.createElement("div");
   mount.setAttribute("aria-hidden", "true");
-  mount.style.cssText = "position:fixed;left:-10000px;top:0;width:840px;pointer-events:none";
+  mount.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;pointer-events:none`;
   mount.append(node);
   (card.parentElement || document.body).append(mount);
   return { node, css, remove: () => mount.remove() };
 }
 
-export function applyReportPrintStyles(clonedDoc, css) {
+export function applyPrintStyles(clonedDoc, css) {
   const style = clonedDoc.createElement("style");
   style.textContent = css + `
 .report-card, .report-card * { font-family: Arial, sans-serif !important; letter-spacing: normal !important; }

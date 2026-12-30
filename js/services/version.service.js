@@ -314,7 +314,11 @@ export function initVersionWatcher() {
   async function check() {
     try {
       const remote = await fetchServerVersion();
-      if (!stopped && remote && isAppOutdated(remote)) {
+      if (stopped || !remote) return;
+      navigator.serviceWorker?.getRegistration()
+        .then(registration => registration?.update())
+        .catch(() => {});
+      if (isAppOutdated(remote)) {
         // Authentication and approval screens must never reload themselves
         // because a background update check ran. Boot performs the single
         // controlled reload when code is stale; all routes only show an

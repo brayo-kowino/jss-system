@@ -29,7 +29,7 @@ initTheme();
 // extension, served over plain http on some LAN setup) should never
 // affect the app itself, so it's not awaited and has no effect on boot.
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js", { scope: "/app/" }).catch(() => {});
+  navigator.serviceWorker.register("/sw.js", { scope: "/app/", updateViaCache: "none" }).catch(() => {});
 }
 
 async function bootApp() {

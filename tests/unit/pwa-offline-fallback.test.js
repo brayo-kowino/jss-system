@@ -140,12 +140,31 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
 
   it("returns a fetched asset even if writing the browser cache fails", async () => {
     const request = new Request("https://eeskia.test/assets/logo.png");
-    const fetch = vi.fn(async () => new Response("logo"));
+    const fetch = vi.fn(async () => new Response("logo", { headers: { "content-type": "image/png" } }));
     const cache = { match: vi.fn(), put: vi.fn().mockRejectedValue(new Error("Cache write failed")) };
     const event = loadFetch(request, fetch, cache);
     const response = await event.respondWith.mock.calls[0][0];
     await expect(event.waitUntil.mock.calls[0][0]).resolves.toBeUndefined();
     expect(await response.text()).toBe("logo");
+  });
+
+  it("revalidates a fixed-name image and serves its latest cached copy offline", async () => {
+    const request = new Request("https://eeskia.test/assets/learning-journey.png");
+    let cached = new Response("old image");
+    const cache = {
+      match: vi.fn(async () => cached),
+      put: vi.fn(async (_request, response) => { cached = response; }),
+    };
+    const fetch = vi.fn(async () => new Response("updated image", { headers: { "content-type": "image/png" } }));
+    const online = loadFetch(request, fetch, cache);
+    expect(await (await online.respondWith.mock.calls[0][0]).text()).toBe("updated image");
+    await online.waitUntil.mock.calls[0][0];
+    expect(fetch).toHaveBeenCalledWith(request, { cache: "no-cache" });
+    expect(cache.match).not.toHaveBeenCalled();
+
+    fetch.mockRejectedValueOnce(new TypeError("Offline"));
+    const offline = loadFetch(request, fetch, cache);
+    expect(await (await offline.respondWith.mock.calls[0][0]).text()).toBe("updated image");
   });
 
   it("retries a temporary protected asset failure before returning the module", async () => {
