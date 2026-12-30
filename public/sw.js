@@ -193,6 +193,23 @@ async function cacheFirst(event, cacheName) {
   }
 }
 
+async function revalidateImage(event, url, cacheName) {
+  const { request } = event;
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response.ok && response.headers.get("content-type")?.startsWith("image/")) {
+      const copy = response.clone();
+      event.waitUntil(caches.open(cacheName).then(cache => cache.put(request, copy)).catch(() => {}));
+      return response;
+    }
+    if (response.status >= 400 && response.status < 500) return response;
+  } catch {
+    // Reuse the last image when the network is unavailable.
+  }
+  const cached = await caches.open(cacheName).then(cache => cache.match(request)).catch(() => null);
+  return cached || (isAvatarRequest(url) ? offlineAvatarFallbackResponse() : offlineImageFallbackResponse());
+}
+
 // Only versioned public school logos qualify. The upload service returns a
 // new URL when a logo changes, so a new logo never matches an old cache entry.
 function isPublicSchoolLogo(request, url) {
@@ -346,17 +363,23 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(workspaceAsset(event));
     return;
   }
-  // Content-hashed build output and local fonts - immutable, served cache-first forever.
+  const hashedAsset = url.pathname.startsWith("/assets/build/");
+  if (isImageRequest(request, url) && !hashedAsset && !BUILD_ASSETS.includes(url.pathname)) {
+    const cacheName = CORE_PRECACHE_ASSETS.includes(url.pathname) ? STATIC_CACHE : RUNTIME_CACHE;
+    event.respondWith(revalidateImage(event, url, cacheName));
+    return;
+  }
+
+  // Content-hashed build output and precached non-image assets.
   if (
     CORE_PRECACHE_ASSETS.includes(url.pathname) || BUILD_ASSETS.includes(url.pathname) || WORKSPACE_ASSETS.includes(url.pathname) ||
-    (url.pathname.startsWith("/assets/") && /-[a-zA-Z0-9_-]{6,}\.(js|css|png|woff2)$/.test(url.pathname)) ||
+    hashedAsset ||
     url.pathname.startsWith("/fonts/")
   ) {
     event.respondWith(cacheFirst(event, STATIC_CACHE));
     return;
   }
 
-  // Everything else same-origin (unhashed icons/images, site.webmanifest) -
-  // fine to serve stale-then-refresh rather than blocking on network.
+  // Refresh other managed assets in the background.
   event.respondWith(staleWhileRevalidate(event, RUNTIME_CACHE));
 });

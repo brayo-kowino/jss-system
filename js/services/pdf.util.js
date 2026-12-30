@@ -1,6 +1,6 @@
 import { flattenFilename, triggerBlobDownload } from "./file-download.js";
 import { packZipWithWorker } from "./export-worker.client.js";
-import { applyReportPrintStyles, prepareReportPrintSource } from "./report-print-source.js";
+import { applyPrintStyles, preparePrintSource } from "./report-print-source.js";
 import { newsletterPrintBands, paginateNewsletterCanvas } from "./newsletter-pagination.js";
 import { loadJsPDF, loadPdfCanvas } from "./pdf-engines.js";
 import { waitForAsset, waitForConnection } from "./connection-wait.js";
@@ -63,13 +63,14 @@ async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus }
   const { ownerDocument } = node;
   const isReport = node.classList?.contains("report-card");
   const liveImgs = [...node.querySelectorAll("img")].filter((img) => !img.closest(".no-print"));
-  await waitForPdfImages(liveImgs);
-  const report = isReport ? prepareReportPrintSource(node) : null;
-  const source = report?.node || node;
+  // The receipt can use its default seal if the uploaded logo is still loading.
+  if (!isReceipt) await waitForPdfImages(liveImgs);
+  const printSource = isReport || isReceipt ? preparePrintSource(node, targetWidth) : null;
+  const source = printSource?.node || node;
 
   // Inline available images for the canvas renderer.
   const inlinedMap = new Map();
-  for (const img of report ? [] : liveImgs) {
+  for (const img of printSource ? [] : liveImgs) {
     const src = img.currentSrc || img.src;
     if (src && !src.startsWith("data:") && img.complete && img.naturalWidth > 0) {
       try {
@@ -102,9 +103,9 @@ async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus }
     // stylesheet and ancestor context, and skip unrelated UI and pending images.
     ignoreElements: (el) => {
       if (el.contains(source) || el === ownerDocument.head) return false;
-      if (ownerDocument.head?.contains(el)) return Boolean(report);
+      if (ownerDocument.head?.contains(el)) return Boolean(printSource);
       if (!source.contains(el) || el.classList?.contains("no-print")) return true;
-      if (report) return false;
+      if (printSource) return false;
       return el.localName === "img" && !el.complete;
     },
     onclone: async (clonedDoc, clonedElement) => {
@@ -151,7 +152,7 @@ async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus }
           img.src = inlined;
         }
       });
-      if (report) applyReportPrintStyles(clonedDoc, report.css);
+      if (printSource) applyPrintStyles(clonedDoc, printSource.css);
       if (isNewsletter) newsletterBands = newsletterPrintBands(clonedElement);
     },
   };
@@ -161,7 +162,7 @@ async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus }
     canvas = await waitForAsset(signal => html2canvas(source, { ...canvasOptions, signal }));
   } finally {
     iframeContainer.remove();
-    report?.remove();
+    printSource?.remove();
   }
 
   onStatus?.("building_pdf");
@@ -187,7 +188,8 @@ async function renderPdf(node, { scale = 3, orientation = "portrait", onStatus }
 
   // ── Receipts: compact custom page (short slip, not printed on A4) ─────────
   if (isReceipt) {
-    const pdf = new jsPDF({ unit: "pt", format: [rawWidthPt, rawHeightPt], compress: true });
+    const receiptOrientation = rawWidthPt > rawHeightPt ? "landscape" : "portrait";
+    const pdf = new jsPDF({ unit: "pt", format: [rawWidthPt, rawHeightPt], orientation: receiptOrientation, compress: true });
     pdf.addImage(imgData, "JPEG", 0, 0, rawWidthPt, rawHeightPt, undefined, "FAST");
     return pdf.output("blob");
   }

@@ -1204,7 +1204,7 @@ function buildReceiptCard(payment) {
   const schoolSettings = settings || {};
 
   const logoNode = schoolSettings.logoUrl
-    ? el("img", { class: "receipt__logo", src: schoolSettings.logoUrl, alt: "School Crest" })
+    ? el("img", { class: "receipt__logo", crossorigin: "anonymous", src: schoolSettings.logoUrl, alt: "School Crest" })
     : el("div", {
         class: "receipt__logo",
         style: "display:flex; align-items:center; justify-content:center; background:var(--color-primary-100); color:var(--color-primary-700); font-weight:700; border-radius:50%; width:44px; height:44px;",
@@ -1282,8 +1282,12 @@ async function handleDownload(btn, node, payment) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   try {
     await downloadElementAsPdf(node, `receipt_${(payment.studentName || "student").replace(/\s+/g, "_")}_${payment.date}.pdf`);
-  } catch {
-    toast("Could not generate the PDF.", "error");
+  } catch (error) {
+    console.error("Fee receipt PDF generation failed:", error);
+    const message = error?.code === "pdf-build-changed"
+      ? "Eeskia has been updated. Reload to download the PDF, or use Print to save the receipt."
+      : "Couldn’t download the receipt PDF. Try again, or use Print to save a copy.";
+    toast(message, "error");
   } finally {
     restore();
   }
