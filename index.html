@@ -289,15 +289,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 .section-actions { display: flex; gap: 12px; margin-top: 27px; flex-wrap: wrap; }
 .section-actions .btn { min-height: 48px; padding: 10px 18px; border-radius: 10px; font-size: 0.9rem; }
 .section-actions .material-symbols-rounded { font-size: 19px; }
-.hero__video-toggle {
-  position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
-  display: grid; place-items: center; width: 48px; height: 48px; padding: 0;
-  border: 1px solid rgb(255 255 255 / 60%); border-radius: 50%; background: rgb(7 22 40 / 70%); color: var(--white);
-}
-.hero__video-toggle[hidden] { display: none; }
-.hero__video-toggle:hover { background: var(--navy-900); }
-.hero__video-toggle .material-symbols-rounded { font-variation-settings: 'FILL' 1, 'wght' 500; }
-
 @media (prefers-reduced-motion: no-preference) and (min-height: 620px) {
   .hero { position: sticky; top: var(--landing-header-height); }
 }
@@ -350,7 +341,6 @@ ul { margin: 0; padding: 0; list-style: none; }
   .hero__media::after { background: linear-gradient(0deg, rgb(7 22 40 / 46%), rgb(7 22 40 / 77%) 33%, rgb(7 22 40 / 69%) 67%, rgb(7 22 40 / 22%)); }
   .section-actions { gap: 8px; margin-top: 21px; }
   .section-actions .btn { padding-inline: 13px; }
-  .hero__video-toggle { width: 44px; height: 44px; bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 
 .trust-strip { padding: 11px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--white); }
@@ -668,10 +658,6 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
     <h1 id="mission-title">We build tools that help Kenyan schools support every learner.</h1>
     <p class="hero__mission-label">Our mission</p>
   </div>
-
-  <button id="heroVideoToggle" class="hero__video-toggle" type="button" aria-label="Play background video" aria-controls="heroVideo" hidden>
-    <span class="material-symbols-rounded" aria-hidden="true">play_arrow</span>
-  </button>
 </section>
 
 <div class="landing-content">
@@ -1238,39 +1224,34 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
   var hero = document.querySelector(".hero");
   var landingContent = document.querySelector(".landing-content");
   var heroVideo = document.getElementById("heroVideo");
-  var heroVideoToggle = document.getElementById("heroVideoToggle");
-  var heroVideoIcon = heroVideoToggle.querySelector(".material-symbols-rounded");
   var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   var heroInView = false;
   var heroFrame = 0;
-  var manualPlayback = null;
-  var bufferedEnough = false;
-  var bufferTimer = 0;
-
-  function updateVideoButton() {
-    heroVideoToggle.setAttribute("aria-label", heroVideo.paused ? "Play background video" : "Pause background video");
-    heroVideoIcon.textContent = heroVideo.paused ? "play_arrow" : "pause";
-  }
+  var heroVideoRequested = false;
 
   function updateHeroPlayback() {
-    var wantsPlayback = manualPlayback ?? (!reducedMotion.matches && !navigator.connection?.saveData);
-    if (!wantsPlayback || !heroInView || document.hidden) {
+    if (reducedMotion.matches || navigator.connection?.saveData || !heroInView || document.hidden) {
       heroVideo.pause();
       return;
     }
     if (heroVideo.error || !heroVideo.paused) return;
     if (!heroVideo.hasAttribute("src")) {
-      heroVideo.preload = "auto";
-      heroVideo.src = heroVideo.dataset.src;
-      heroVideo.load();
-      // Don't wait forever: some phones only buffer once playback starts.
-      bufferTimer = setTimeout(markBuffered, 8000);
+      if (heroVideoRequested) return;
+      heroVideoRequested = true;
+      // Download the full loop before playing so a slow connection cannot stall it.
+      fetch(heroVideo.dataset.src).then(function (response) {
+        if (!response.ok) throw new Error("Hero video download failed");
+        return response.blob();
+      }).then(function (video) {
+        heroVideo.src = URL.createObjectURL(video);
+        updateHeroPlayback();
+      }).catch(function () {
+        heroVideo.classList.remove("is-ready");
+      });
+      return;
     }
-    // Keep the poster up while buffering, unless the visitor pressed play.
-    if (!bufferedEnough && manualPlayback !== true) return;
     heroVideo.play().catch(function (error) {
-      if (error.name !== "AbortError") manualPlayback = false;
-      updateVideoButton();
+      if (error.name !== "AbortError") heroVideo.classList.remove("is-ready");
     });
   }
 
@@ -1278,9 +1259,6 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
     var bounds = hero.getBoundingClientRect();
     var visibleTop = Math.max(bounds.top, header.getBoundingClientRect().bottom);
     var visibleBottom = Math.min(bounds.bottom, landingContent.getBoundingClientRect().top, window.innerHeight);
-    var control = heroVideoToggle.getBoundingClientRect();
-    heroVideoToggle.inert = control.top < visibleTop || control.bottom > visibleBottom;
-
     var inView = visibleBottom - visibleTop >= bounds.height * .15;
     if (inView !== heroInView) {
       heroInView = inView;
@@ -1296,35 +1274,15 @@ html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
     });
   }
 
-  function markBuffered() {
-    if (bufferedEnough) return;
-    bufferedEnough = true;
-    clearTimeout(bufferTimer);
-    updateHeroPlayback();
-  }
-  heroVideo.addEventListener("canplaythrough", markBuffered);
-
   heroVideo.addEventListener("playing", function () { heroVideo.classList.add("is-ready"); });
-  heroVideo.addEventListener("play", updateVideoButton);
-  heroVideo.addEventListener("pause", updateVideoButton);
   heroVideo.addEventListener("error", function () {
     heroVideo.classList.remove("is-ready");
-    heroVideoToggle.hidden = true;
-  });
-  heroVideoToggle.addEventListener("click", function () {
-    manualPlayback = heroVideo.paused;
-    updateHeroPlayback();
   });
   reducedMotion.addEventListener("change", function () {
-    if (reducedMotion.matches) {
-      if (manualPlayback === true) manualPlayback = null;
-      heroVideo.classList.remove("is-ready");
-    }
-    updateHeroVisibility();
+    if (reducedMotion.matches) heroVideo.classList.remove("is-ready");
     updateHeroPlayback();
   });
   document.addEventListener("visibilitychange", updateHeroPlayback);
-  heroVideoToggle.hidden = false;
   updateHeroVisibility();
   window.addEventListener("scroll", scheduleHeroVisibility, { passive: true });
   window.addEventListener("resize", scheduleHeroVisibility);
