@@ -186,6 +186,8 @@
   var attempts = Number.isInteger(rawAttempt) ? Math.max(0, Math.min(delays.length, rawAttempt)) : 0;
   var settled = false;
   var reloading = false;
+  var waiting = false;
+  var confirmedSlow = false;
   var timer;
   var slowTimer;
   var screen = document.getElementById("boot-recovery");
@@ -245,10 +247,23 @@
   function showConnectionStatus() {
     var status = document.getElementById("splash-connection-status");
     if (settled || reloading || !screen.hidden || !status) return;
-    status.textContent = navigator.onLine === false
-      ? "Connection lost. Checking what’s available offline…"
-      : "Your connection is slow and loading can take longer than usual.";
-    status.hidden = false;
+    var offline = navigator.onLine === false;
+    var text = offline ? "Connection lost. Checking what’s available offline…"
+      : confirmedSlow ? "Still working… The connection to Eeskia is slow."
+      : "Still working…";
+    status.hidden = !waiting && !offline;
+    if (!status.hidden && status.textContent !== text) status.textContent = text;
+  }
+
+  function onProbeResult(event) {
+    if (!waiting) return;
+    confirmedSlow = event.detail?.slow === true;
+    showConnectionStatus();
+  }
+
+  function onConnectionChange() {
+    confirmedSlow = false;
+    showConnectionStatus();
   }
 
   window.__jssBootFailed = bootFailed;
@@ -257,8 +272,9 @@
     settled = true;
     clearTimeout(slowTimer);
     clearTimeout(timer);
-    window.removeEventListener("offline", showConnectionStatus);
-    window.removeEventListener("online", showConnectionStatus);
+    window.removeEventListener("connection-probe-result", onProbeResult);
+    window.removeEventListener("offline", onConnectionChange);
+    window.removeEventListener("online", onConnectionChange);
     window.removeEventListener("online", recover);
     screen.hidden = true;
     app.hidden = false;
@@ -278,10 +294,15 @@
     if (/recaptcha|google\.com|googleapis\.com/.test(src)) return;
     bootFailed();
   }, true);
-  window.addEventListener("offline", showConnectionStatus);
-  window.addEventListener("online", showConnectionStatus);
+  window.addEventListener("connection-probe-result", onProbeResult);
+  window.addEventListener("offline", onConnectionChange);
+  window.addEventListener("online", onConnectionChange);
   if (navigator.onLine === false) showConnectionStatus();
-  slowTimer = setTimeout(showConnectionStatus, 8000);
+  slowTimer = setTimeout(function () {
+    waiting = true;
+    showConnectionStatus();
+    if (navigator.onLine !== false) window.dispatchEvent(new Event("connection-suspect"));
+  }, 8000);
 })();
 </script>
 

@@ -2,6 +2,7 @@ import { waitForConnection } from "./connection-wait.js";
 
 let pending;
 let quality = "online";
+const SLOW_RESPONSE_MS = 3000;
 export const connectionQuality = () => quality;
 
 function setQuality(next) {
@@ -12,14 +13,16 @@ function setQuality(next) {
 
 function probeStatus() {
   if (!navigator.onLine) return Promise.resolve(null);
-  pending ??= waitForConnection(signal => fetch("/status", {
-    method: "HEAD", cache: "no-store", signal,
-  })).catch(() => null).finally(() => { pending = null; });
+  pending ??= waitForConnection(async signal => {
+    const started = performance.now();
+    const response = await fetch("/status", { method: "HEAD", cache: "no-store", signal });
+    return { response, elapsed: performance.now() - started };
+  }).catch(() => null).finally(() => { pending = null; });
   return pending;
 }
 
 export async function confirmOnline() {
-  return (await probeStatus())?.ok === true;
+  return (await probeStatus())?.response?.ok === true;
 }
 
 export function startConnectivityMonitor(onRecovery) {
@@ -50,8 +53,8 @@ export function startConnectivityMonitor(onRecovery) {
     const started = generation;
     const slow = setTimeout(() => {
       if (started === generation && !failures && !disconnected) setQuality("slow");
-    }, 3000);
-    const response = await probeStatus();
+    }, SLOW_RESPONSE_MS);
+    const probe = await probeStatus();
     clearTimeout(slow);
     checking = false;
     if (recheck) {
@@ -59,8 +62,12 @@ export function startConnectivityMonitor(onRecovery) {
       return verify();
     }
     if (started !== generation || !navigator.onLine) return;
+    // Waiting notices use measured responses, independent of the monitor's retry state.
+    window.dispatchEvent(new CustomEvent("connection-probe-result", {
+      detail: { slow: probe?.response?.ok === true && probe.elapsed >= SLOW_RESPONSE_MS },
+    }));
     // An HTTP error still confirms reachability. Callers report that service's error.
-    if (response) return connected();
+    if (probe?.response) return connected();
 
     failures++;
     if (failures >= 3) {

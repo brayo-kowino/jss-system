@@ -14,7 +14,7 @@ function startWatchdog({ online = true, href = "https://example.test/app/?school
   const history = { state: null, replaceState: vi.fn() };
   const navigator = { onLine: online };
   runInNewContext(watchdogScript, {
-    window: browser, document, location, history, navigator, URL, setTimeout, clearTimeout,
+    window: browser, document, location, history, navigator, URL, Event, setTimeout, clearTimeout,
   });
   return { browser, location, history, navigator, screen: document.getElementById("boot-recovery") };
 }
@@ -55,11 +55,33 @@ describe("Startup watchdog", () => {
   it("shows a waiting message and keeps booting beyond the former deadline", () => {
     const page = startWatchdog();
     vi.advanceTimersByTime(180_000);
-    expect(document.getElementById("splash-connection-status").textContent).toContain("connection is slow");
+    expect(document.getElementById("splash-connection-status").textContent).toBe("Still working…");
     expect(page.screen.hidden).toBe(true);
     expect(page.location.replace).not.toHaveBeenCalled();
     page.browser.__jssBootOk();
     expect(document.getElementById("app").hidden).toBe(false);
+  });
+
+  it("waits eight seconds and only names a slow connection after a confirmed probe result", () => {
+    const { browser, navigator } = startWatchdog();
+    const status = document.getElementById("splash-connection-status");
+    const check = vi.fn();
+    browser.addEventListener("connection-suspect", check);
+    vi.advanceTimersByTime(7999);
+    expect(status.hidden).toBe(true);
+    expect(check).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(check).toHaveBeenCalledOnce();
+    expect(status.textContent).toBe("Still working…");
+
+    browser.dispatchEvent(new CustomEvent("connection-probe-result", { detail: { slow: true } }));
+    expect(status.textContent).toContain("connection to Eeskia is slow");
+    navigator.onLine = false;
+    browser.dispatchEvent(new Event("offline"));
+    expect(status.textContent).toContain("Connection lost");
+    navigator.onLine = true;
+    browser.dispatchEvent(new Event("online"));
+    expect(status.textContent).toBe("Still working…");
   });
 
   it("waits for connectivity before spending a retry", () => {

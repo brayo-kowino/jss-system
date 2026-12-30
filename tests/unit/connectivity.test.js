@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { confirmOnline, connectionQuality, startConnectivityMonitor } from "../../js/services/connectivity.js";
+import { watchSlowOperation } from "../../js/components/slow-operation.js";
 
 let stop;
 const recovered = vi.fn();
@@ -7,7 +8,7 @@ const advance = ms => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
   vi.stubGlobal("fetch", vi.fn());
   recovered.mockClear();
   stop = startConnectivityMonitor(recovered);
@@ -106,4 +107,28 @@ it("treats an HTTP failure as a reachable server", async () => {
   await expect(confirmOnline()).resolves.toBe(false);
   await advance(180000);
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  { latency: 50, response: { ok: true }, slow: false },
+  { latency: 3500, response: { ok: false, status: 503 }, slow: false },
+  { latency: 3500, response: { ok: true }, slow: true },
+])("labels a waiting operation using the completed $latency ms probe (slow: $slow)", async ({ latency, response, slow }) => {
+  window.dispatchEvent(new Event("version-reachable"));
+  fetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(response), latency)));
+  const done = watchSlowOperation();
+  const notice = () => document.querySelector(".slow-operation-notice");
+  try {
+    await advance(7999);
+    expect(notice()).toBeNull();
+    await advance(1);
+    expect(notice().textContent).toBe("Still working…");
+    await advance(latency - 1);
+    expect(notice().textContent).toBe("Still working…");
+    await advance(1);
+    expect(notice().textContent).toBe(slow ? "Still working… The connection to Eeskia is slow." : "Still working…");
+  } finally {
+    done();
+  }
+  expect(notice()).toBeNull();
 });

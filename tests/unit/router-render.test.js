@@ -110,7 +110,7 @@ describe("Routing during startup", () => {
     const rendering = renderRoute();
     await vi.waitFor(() => expect(state.supportView).toHaveBeenCalledOnce());
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(document.querySelector(".slow-operation-notice").textContent).toContain("connection is slow");
+    expect(document.querySelector(".slow-operation-notice").textContent).toBe("Still working…");
     expect(state.inlineError).not.toHaveBeenCalled();
 
     const content = document.createElement("section");
