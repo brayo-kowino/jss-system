@@ -19,6 +19,10 @@ import {
   deleteNewsletter,
   uploadNewsletterImage,
 } from "../js/services/newsletter.service.js";
+import {
+  NEWSLETTER_LAYOUTS, NEWSLETTER_PAPERS, NEWSLETTER_PHOTO_POSITIONS,
+  newsletterLayout, newsletterMessage, newsletterPaper, newsletterPhotoPosition,
+} from "../js/services/newsletter-format.js";
 import { getSchoolSettings } from "../js/services/settings.service.js";
 import { listClasses } from "../js/services/academic.service.js";
 import { listStudents } from "../js/services/student.service.js";
@@ -26,6 +30,7 @@ import { listParents } from "../js/services/parent.service.js";
 import { calculateBalances } from "../js/services/fee.service.js";
 import { downloadElementAsPdf, prewarmPdfLibs } from "../js/services/pdf.util.js";
 import { openModal } from "../js/components/modal.js";
+import { buildNewsletterDocument, printNewsletterDocument } from "../js/components/newsletter-document.js";
 import { el, icon, toast, formatDate, busyButton, spinner } from "../js/utils.js";
 
 const CAN_MANAGE = ["admin", "principal", "deputy_principal", "academic_master", "class_teacher", "bursar", "registrar"];
@@ -526,7 +531,7 @@ function renderNewslettersTab(panel, profile) {
     el("div", { style: "display:flex; align-items:center; gap:8px;" }, [
       icon("newspaper", "text-primary"),
       el("h3", { style: "margin:0; font-size:var(--fs-sm); font-weight:700; color:var(--color-primary-900);" }, "School Newsletters"),
-      el("span", { class: "badge badge--neutral", style: "font-size:11px;" }, `${newsletters.length} Published`),
+      el("span", { class: "badge badge--neutral", style: "font-size:11px;" }, `${newsletters.filter((issue) => issue.status === "published").length} Published`),
     ]),
     canManage
       ? el("button", { class: "btn btn--primary btn--sm", onClick: () => openNewsletterForm(profile) }, [icon("add"), "New Newsletter"])
@@ -553,7 +558,8 @@ function renderNewslettersTab(panel, profile) {
           el("div", { class: "newsletter-card__title" }, nl.title),
           el("div", { class: "newsletter-card__meta" }, [
             nl.issue ? `${nl.issue} · ` : "",
-            nl.status === "published" ? `Published ${nl.publishedAt ? formatDate(nl.publishedAt) : ""}` : "Draft",
+            NEWSLETTER_LAYOUTS[newsletterLayout(nl.layout)].label,
+            nl.publishedAt ? ` · ${formatDate(nl.publishedAt)}` : "",
           ]),
         ]),
       ]),
@@ -571,123 +577,29 @@ function renderNewslettersTab(panel, profile) {
   }
 }
 
-// Renders the full templated newsletter (banner header, hero photo,
-// principal's message, content sections, footer) in place of the list,
-// with Back / Print / Download PDF actions - the same pattern used for
-// report cards and fee receipts elsewhere in the app.
 function openNewsletterViewer(panel, profile, nl) {
   panel.innerHTML = "";
+  const document = buildNewsletterDocument(nl, settings);
 
-  const bar = el("div", { class: "no-print", style: "display:flex; justify-content:space-between; margin-bottom:16px;" }, [
+  const bar = el("div", { class: "newsletter-viewer-bar no-print" }, [
     el("button", { class: "btn btn--ghost btn--sm", onClick: () => renderPanel(panel, profile) }, [icon("arrow_back"), "Back to list"]),
     el("div", { style: "display:flex; gap:8px;" }, [
-      el("button", { class: "btn btn--ghost btn--sm", onClick: () => window.print() }, [icon("print"), "Print"]),
-      el("button", { class: "btn btn--primary btn--sm", onClick: (e) => handleDownload(e.currentTarget, nl) }, [icon("download"), "Download PDF"]),
+      el("button", { class: "btn btn--ghost btn--sm", onClick: () => printNewsletterDocument(document) }, [icon("print"), "Print"]),
+      el("button", { class: "btn btn--primary btn--sm", onClick: (e) => handleDownload(e.currentTarget, document, nl.title) }, [icon("download"), "Download PDF"]),
     ]),
   ]);
-  panel.append(bar);
-  panel.append(buildNewsletterDoc(nl));
+  panel.append(bar, document);
 }
 
-async function handleDownload(button, nl) {
-  const doc_ = document.querySelector(".newsletter-doc");
-  if (!doc_) return;
+async function handleDownload(button, document, title) {
   const restore = busyButton(button, "Preparing…");
   try {
-    await downloadElementAsPdf(doc_, `${(nl.title || "newsletter").replace(/\s+/g, "_")}.pdf`);
-  } catch (err) {
+    await downloadElementAsPdf(document, `${(title || "Newsletter").trim()}.pdf`, { scale: 2 });
+  } catch {
     toast("Could not generate PDF - check your connection and try again.", "error");
   } finally {
     restore();
   }
-}
-
-// Builds the styled newsletter document itself, themed with the school's
-// brand color. Falls back to rendering `body` as a single plain section for
-// newsletters saved before the sections/hero-image layout existed.
-function buildNewsletterDoc(nl) {
-  // Use a fallback green if no theme color is set
-  const primaryColor = settings?.themeColor || "#1b5e40"; 
-  const secondaryColor = settings?.secondaryColor || "#2ea664";
-
-  // The main wrapper needs an ID so the PDF generator grabs exactly this
-  const doc_ = el("div", { 
-    class: "newsletter-doc", 
-    id: "newsletter-export-target",
-    style: `--primary:${primaryColor}; --secondary:${secondaryColor};` 
-  });
-
-  // 1. HERO SECTION (Overlapping Title & Logo)
-  const heroSection = el("div", { class: "nl-hero" });
-  
-  if (nl.heroImageUrl) {
-    heroSection.append(el("img", { class: "nl-hero-img", src: nl.heroImageUrl, alt: "Hero" }));
-  }
-
-  // Top-left branding (Logo + School Name)
-  heroSection.append(
-    el("div", { class: "nl-brand-overlay" }, [
-      settings?.logoUrl
-        ? el("img", { class: "nl-logo", src: settings.logoUrl, alt: "Logo" })
-        : el("span", { class: "material-symbols-rounded" }, "language"),
-      el("div", { class: "nl-school-name" }, settings?.schoolName || "School Name"),
-    ])
-  );
-
-  // Top-right overlapping title blocks (like the template)
-  heroSection.append(
-    el("div", { class: "nl-title-wrapper" }, [
-      el("div", { class: "nl-issue-badge" }, nl.issue || "High School"),
-      el("div", { class: "nl-title-badge" }, nl.title || "NEWSLETTER"),
-    ])
-  );
-  
-  doc_.append(heroSection);
-
-  // 2. PRINCIPAL'S MESSAGE (Solid background)
-  const message = nl.principalMessage || (!nl.sections?.length ? nl.body : "");
-  if (message) {
-    doc_.append(
-      el("div", { class: "nl-message-block" }, [
-        el("h2", { class: "nl-heading" }, "Principal's Message"),
-        el("p", { class: "nl-text" }, message),
-        el("div", { class: "nl-signoff" }, [
-          "Warm regards,",
-          el("br", {}),
-          settings?.principalName || "[Principal's Name]"
-        ])
-      ])
-    );
-  }
-
-  // 3. CONTENT SECTIONS (Split layout: Image Left, Text Right)
-  const sections = nl.sections?.length ? nl.sections : [];
-  if (sections.length) {
-    const sectionsWrap = el("div", { class: "nl-sections" });
-    for (const s of sections) {
-      sectionsWrap.append(
-        el("div", { class: `nl-section ${s.imageUrl ? "nl-section--split" : "nl-section--full"}` }, [
-          s.imageUrl ? el("div", { class: "nl-section-img-wrap" }, [
-              el("img", { class: "nl-section-img", src: s.imageUrl, alt: "" })
-          ]) : "",
-          el("div", { class: "nl-section-content" }, [
-            el("h3", { class: "nl-heading-small" }, s.title || ""),
-            el("p", { class: "nl-text" }, s.body || ""),
-          ]),
-        ])
-      );
-    }
-    doc_.append(sectionsWrap);
-  }
-
-  // 4. FOOTER
-  doc_.append(
-    el("div", { class: "nl-footer" }, [
-      [settings?.address, settings?.phone, settings?.email].filter(Boolean).join(" • ") || "",
-    ])
-  );
-
-  return doc_;
 }
 
 function actionMenuItem({ icon: iconName, label, desc, danger = false, onClick }) {
@@ -709,7 +621,7 @@ function openNewsletterActionsMenu(profile, nl) {
     actionMenuItem({
       icon: "edit",
       label: "Edit",
-      desc: "Change the title, issue or content.",
+      desc: "Update the layout, issue details or stories.",
       onClick: () => {
         close();
         openNewsletterForm(profile, nl);
@@ -771,129 +683,209 @@ function confirmDeleteNewsletter(profile, nl) {
   const close = openModal("Delete Newsletter", body);
 }
 
-// A section in the editor holds either an already-uploaded imageUrl (when
-// editing) or a pending File to upload on submit - never both at once.
 function openNewsletterForm(profile, existing = null) {
-  const isEdit = !!existing;
-  let heroFile = null;
-  let heroUrl = existing?.heroImageUrl || "";
-  const sections = existing?.sections?.length
-    ? existing.sections.map((s) => ({ title: s.title || "", body: s.body || "", imageUrl: s.imageUrl || "", file: null }))
-    : [];
-
-  const body = el("form", {});
-  body.append(
-    el("div", { class: "field" }, [
-      el("label", {}, "Title"),
-      el("input", { id: "nl-title", value: existing?.title || "", placeholder: "e.g. Mid-Term Highlights" }),
-    ]),
-    el("div", { class: "field" }, [
-      el("label", {}, "Issue / edition (optional)"),
-      el("input", { id: "nl-issue", value: existing?.issue || "", placeholder: "e.g. Term 2 2026" }),
-    ])
-  );
-
-  // --- Hero photo ---
-  const heroField = el("div", { class: "field" }, [el("label", {}, "Hero photo (top banner image, optional)")]);
-  const heroPreviewWrap = el("div", {});
-  function renderHeroPreview() {
-    heroPreviewWrap.innerHTML = "";
-    if (heroUrl) heroPreviewWrap.append(el("img", { class: "newsletter-form__thumb", src: heroUrl, alt: "" }));
+  const isEdit = Boolean(existing);
+  const makePhoto = (url = "") => ({ url, file: null, localUrl: "" });
+  const hero = makePhoto(existing?.heroImageUrl);
+  const sections = (existing?.sections || []).map((section) => ({
+    title: section.title || "", body: section.body || "",
+    photoPosition: newsletterPhotoPosition(section.photoPosition), photo: makePhoto(section.imageUrl),
+  }));
+  const objectUrls = new Set();
+  const photoUrl = (photo) => photo.localUrl || photo.url;
+  function releasePhoto(photo) {
+    if (!photo.localUrl) return;
+    URL.revokeObjectURL(photo.localUrl);
+    objectUrls.delete(photo.localUrl);
+    photo.localUrl = "";
   }
-  renderHeroPreview();
-  const heroInput = el("input", { type: "file", accept: "image/*" });
-  heroInput.addEventListener("change", () => {
-    heroFile = heroInput.files[0] || null;
-    if (heroFile) {
-      heroUrl = URL.createObjectURL(heroFile);
-      renderHeroPreview();
-    }
-  });
-  heroField.append(heroPreviewWrap, heroInput);
-  body.append(heroField);
 
-  body.append(
-    el("div", { class: "field" }, [
-      el("label", {}, "Principal's message"),
-      el("textarea", { id: "nl-message", rows: "6", placeholder: "Dear Families and Students, …" }, existing?.principalMessage || existing?.body || ""),
-    ])
-  );
+  function field(label, control) {
+    return el("div", { class: "field" }, [el("label", { for: control.id }, label), control]);
+  }
 
-  // --- Content sections ---
-  body.append(el("label", {}, "Content sections"));
-  const sectionsWrap = el("div", {});
-  body.append(sectionsWrap);
-  body.append(
-    el("button", { type: "button", class: "btn btn--tonal btn--sm", style: "margin-bottom:16px;", onClick: () => { sections.push({ title: "", body: "", imageUrl: "", file: null }); renderSections(); } }, [icon("add"), "Add section"])
-  );
+  function select(id, options, value) {
+    const control = el("select", { id }, Object.entries(options).map(([key, label]) => el("option", { value: key }, label)));
+    control.value = value;
+    return control;
+  }
+
+  function photoField(id, label, photo, placement = null) {
+    const input = el("input", { id, type: "file", accept: "image/*" });
+    const thumb = el("div", {});
+    const remove = el("button", {
+      type: "button", class: "btn btn--ghost btn--sm", "aria-label": "Remove " + label.toLowerCase(),
+      onClick: () => {
+        releasePhoto(photo);
+        photo.url = "";
+        photo.file = null;
+        input.value = "";
+        renderPhoto();
+        input.focus();
+      },
+    }, "Remove photo");
+    const renderPhoto = () => {
+      const url = photoUrl(photo);
+      thumb.replaceChildren();
+      if (url) thumb.append(el("img", { class: "newsletter-form__thumb", src: url, alt: "" }), remove);
+      if (placement) placement.hidden = !url;
+    };
+    input.addEventListener("change", () => {
+      const file = input.files[0];
+      if (!file) return;
+      releasePhoto(photo);
+      photo.file = file;
+      photo.localUrl = URL.createObjectURL(file);
+      objectUrls.add(photo.localUrl);
+      renderPhoto();
+    });
+    renderPhoto();
+    return el("div", {}, [field(label, input), thumb, placement]);
+  }
+
+  const title = el("input", { id: "nl-title", required: "", value: existing?.title || "", placeholder: "e.g. Mid-Term Highlights" });
+  const issue = el("input", { id: "nl-issue", value: existing?.issue || "", placeholder: "e.g. Term 2 2026" });
+  const message = el("textarea", { id: "nl-message", rows: "5" }, existing ? newsletterMessage(existing) : "");
+  const paper = select("nl-paper", NEWSLETTER_PAPERS, newsletterPaper(existing?.paper));
+  const layouts = el("fieldset", { class: "newsletter-layout-options" }, [
+    el("legend", {}, "Layout"),
+    el("div", { class: "newsletter-layout-grid" }, Object.entries(NEWSLETTER_LAYOUTS).map(([value, option]) =>
+      el("label", { class: "newsletter-layout-option" }, [
+        el("input", { type: "radio", name: "newsletter-layout", value, checked: value === newsletterLayout(existing?.layout) ? "" : null }),
+        el("span", { class: "newsletter-layout-card" }, [
+          el("span", { class: "newsletter-layout-sample newsletter-layout-sample--" + value, "aria-hidden": "true" }, [
+            el("i"), el("i"), el("i"), el("i"),
+          ]),
+          el("strong", {}, option.label), el("small", {}, option.description),
+        ]),
+      ]))),
+  ]);
+  const stories = el("div", {});
+  const add = el("button", {
+    type: "button", class: "btn btn--tonal btn--sm",
+    onClick: () => {
+      sections.push({ title: "", body: "", photoPosition: "left", photo: makePhoto() });
+      renderSections();
+      stories.lastElementChild.querySelector("input").focus();
+    },
+  }, [icon("add"), "Add story"]);
 
   function renderSections() {
-    sectionsWrap.innerHTML = "";
-    sections.forEach((s, i) => {
-      const box = el("div", { class: "newsletter-form__section" }, [
-        el("button", { type: "button", class: "btn btn--ghost btn--sm newsletter-form__section-remove", title: "Remove section", onClick: () => { sections.splice(i, 1); renderSections(); } }, [icon("close")]),
-        el("div", { class: "field" }, [el("label", {}, "Heading"), el("input", { value: s.title, placeholder: "e.g. Academics in Focus", onInput: (e) => (s.title = e.target.value) })]),
-        el("div", { class: "field" }, [el("label", {}, "Text"), el("textarea", { rows: "4", onInput: (e) => (s.body = e.target.value) }, s.body)]),
-      ]);
-      const photoField = el("div", { class: "field" }, [el("label", {}, "Photo (optional)")]);
-      const thumbWrap = el("div", {});
-      if (s.imageUrl) thumbWrap.append(el("img", { class: "newsletter-form__thumb", src: s.imageUrl, alt: "" }));
-      const fileInput = el("input", { type: "file", accept: "image/*" });
-      fileInput.addEventListener("change", () => {
-        s.file = fileInput.files[0] || null;
-        if (s.file) {
-          s.imageUrl = URL.createObjectURL(s.file);
-          thumbWrap.innerHTML = "";
-          thumbWrap.append(el("img", { class: "newsletter-form__thumb", src: s.imageUrl, alt: "" }));
-        }
+    stories.replaceChildren(...sections.map((section, index) => {
+      const name = "Story " + (index + 1);
+      const heading = el("input", {
+        id: "nl-story-title-" + index, value: section.title,
+        onInput: (event) => { section.title = event.target.value; },
       });
-      photoField.append(thumbWrap, fileInput);
-      box.append(photoField);
-      sectionsWrap.append(box);
-    });
+      const copy = el("textarea", {
+        id: "nl-story-copy-" + index, rows: "4", onInput: (event) => { section.body = event.target.value; },
+      }, section.body);
+      const position = select("nl-story-photo-position-" + index, NEWSLETTER_PHOTO_POSITIONS, section.photoPosition);
+      position.addEventListener("change", () => { section.photoPosition = position.value; });
+      function move(delta) {
+        const next = index + delta;
+        [sections[index], sections[next]] = [sections[next], sections[index]];
+        renderSections();
+        stories.children[next].querySelector("input").focus();
+      }
+      const action = (symbol, label, run, disabled = false) => el("button", {
+        type: "button", class: "btn btn--ghost btn--sm", title: label, "aria-label": label,
+        disabled: disabled ? "" : null, onClick: run,
+      }, icon(symbol));
+      return el("section", { class: "newsletter-form__section" }, [
+        el("div", { class: "newsletter-section-bar" }, [
+          el("strong", {}, name),
+          el("div", { class: "newsletter-section-actions" }, [
+            action("arrow_upward", "Move " + name + " up", () => move(-1), index === 0),
+            action("arrow_downward", "Move " + name + " down", () => move(1), index === sections.length - 1),
+            action("close", "Remove " + name, () => {
+              releasePhoto(section.photo);
+              sections.splice(index, 1);
+              renderSections();
+              (stories.children[index]?.querySelector("input") || add).focus();
+            }),
+          ]),
+        ]),
+        field("Heading", heading),
+        field("Story text", copy),
+        photoField("nl-story-photo-" + index, "Story photo", section.photo, field("Photo placement", position)),
+      ]);
+    }));
   }
   renderSections();
 
-  body.append(el("button", { type: "submit", class: "btn btn--primary btn--block" }, [icon(isEdit ? "save" : "add"), isEdit ? "Save changes" : "Save as draft"]));
+  const content = el("fieldset", { class: "newsletter-editor-fields" }, [
+    field("Title", title), field("Issue / edition (optional)", issue), layouts, field("Paper size", paper),
+    photoField("nl-hero-photo", "Cover photo (optional)", hero),
+    field("Principal's message", message), stories, add,
+  ]);
 
-  const close = openModal({ title: isEdit ? `Edit: ${existing.title}` : "New newsletter", body, symbol: "article", extraClass: "modal--instructions" });
+  function readDraft() {
+    const principalMessage = message.value.trim();
+    return {
+      title: title.value.trim(), issue: issue.value.trim(), body: principalMessage, principalMessage,
+      layout: layouts.querySelector(":checked").value, paper: paper.value, heroImageUrl: photoUrl(hero),
+      sections: sections.map((section) => ({
+        title: section.title.trim(), body: section.body.trim(),
+        imageUrl: photoUrl(section.photo), photoPosition: section.photoPosition,
+      })).filter((section) => section.title || section.body || section.imageUrl),
+      publishedAt: existing?.publishedAt,
+    };
+  }
 
-  body.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const restore = busyButton(e.submitter, "Saving…");
-    const title = document.getElementById("nl-title").value.trim();
-    const issue = document.getElementById("nl-issue").value.trim();
-    const principalMessage = document.getElementById("nl-message").value.trim();
-    if (!title || (!principalMessage && !sections.length)) {
-      toast("Title and either a principal's message or at least one section are required.", "error");
-      restore();
+  const preview = el("button", {
+    type: "button", class: "btn btn--tonal",
+    onClick: () => openModal({
+      title: "Newsletter preview", body: el("div", {}, buildNewsletterDocument(readDraft(), settings)), maxWidth: "880px",
+    }),
+  }, [icon("visibility"), "Preview"]);
+  const submit = el("button", { type: "submit", class: "btn btn--primary" }, [
+    icon("save"), isEdit ? "Save changes" : "Save as draft",
+  ]);
+  const form = el("form", {}, [
+    content, el("div", { class: "modal__footer" }, [preview, submit]),
+  ]);
+  const close = openModal({
+    title: isEdit ? "Edit newsletter" : "New newsletter", body: form, symbol: "article", maxWidth: "730px",
+    onClose: () => objectUrls.forEach((url) => URL.revokeObjectURL(url)),
+  });
+
+  async function uploadPhoto(photo) {
+    if (!photo.file) return;
+    photo.url = await uploadNewsletterImage(photo.file);
+    photo.file = null;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const { title, principalMessage, sections: stories } = readDraft();
+    if (!title || (!principalMessage && !stories.length)) {
+      toast("Enter a title and add a principal's message or a story.", "error");
       return;
     }
+    const restore = busyButton(submit, "Saving…");
+    content.disabled = preview.disabled = true;
     try {
-      const finalHeroUrl = heroFile ? await uploadNewsletterImage(heroFile) : heroUrl;
-      const finalSections = [];
-      for (const s of sections) {
-        if (!s.title.trim() && !s.body.trim() && !s.file && !s.imageUrl) continue;
-        finalSections.push({
-          title: s.title.trim(),
-          body: s.body.trim(),
-          imageUrl: s.file ? await uploadNewsletterImage(s.file) : s.imageUrl,
-        });
-      }
-
-      const payload = { title, issue, body: principalMessage, principalMessage, heroImageUrl: finalHeroUrl, sections: finalSections };
+      await uploadPhoto(hero);
+      for (const { photo } of sections) await uploadPhoto(photo);
+      const { publishedAt, ...payload } = readDraft();
+      payload.heroImageUrl = hero.url;
+      payload.sections = sections.map(({ title, body, photo, photoPosition }) => ({
+        title: title.trim(), body: body.trim(), imageUrl: photo.url, photoPosition,
+      })).filter((story) => story.title || story.body || story.imageUrl);
       if (isEdit) {
         await updateNewsletter(profile.uid, existing.id, payload);
-        toast("Newsletter updated.", "success");
       } else {
         await createNewsletter(profile.uid, payload);
-        toast("Newsletter saved as draft.", "success");
       }
+      toast(isEdit ? "Newsletter updated." : "Newsletter saved as draft.", "success");
       close();
       await refresh(profile);
-    } catch (err) {
-      toast(err.message || "Could not save newsletter.", "error");
+    } catch (error) {
+      toast(error.message || "Could not save newsletter.", "error");
+    } finally {
       restore();
+      content.disabled = preview.disabled = false;
     }
   });
 }

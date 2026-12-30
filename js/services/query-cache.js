@@ -1,4 +1,6 @@
 import { disconnected, offlineState, readSnapshot, removeSnapshot, saveSnapshot } from "./offline-store.js";
+import { waitForConnection } from "./connection-wait.js";
+import { showSlowOperation } from "../components/slow-operation.js";
 
 try { localStorage.removeItem("jss_last_known_aggregates"); } catch {}
 const store = new Map();
@@ -11,20 +13,11 @@ export function connectivityFailure(error) {
   return ["unavailable", "deadline-exceeded", "auth/network-request-failed"].includes(error?.code);
 }
 
-export async function bounded(promise, timeoutMs = 8000) {
-  let timer;
-  try {
-    return await Promise.race([promise, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Object.assign(new Error("Connection timed out."), { code: "deadline-exceeded" })), timeoutMs);
-    })]);
-  } finally { clearTimeout(timer); }
-}
-
 function unavailable() {
   return Object.assign(new Error("Reconnect to load this data for the first time."), { code: "unavailable" });
 }
 
-function read(key, ttl, fetchFn, timeout) {
+function read(key, ttl, fetchFn) {
   const previous = store.get(key);
   const offline = disconnected() || offlineState().suspended;
   if (!offline && previous?.expiresAt > Date.now()) return Promise.resolve({ value: previous.value, stale: false });
@@ -41,7 +34,7 @@ function read(key, ttl, fetchFn, timeout) {
     check();
     try {
       if (offline) throw unavailable();
-      const value = await bounded(Promise.resolve().then(fetchFn), timeout);
+      const value = await showSlowOperation(() => waitForConnection(() => fetchFn()));
       check();
       if (disconnected() || offlineState().suspended) throw unavailable();
       invalidated.delete(key);
@@ -60,7 +53,7 @@ function read(key, ttl, fetchFn, timeout) {
       if (!offline) globalThis.window?.dispatchEvent(new Event("connection-suspect"));
       if (previous) return { value: previous.value, stale: true };
       if (invalidated.has(key)) throw error;
-      const value = await bounded(readSnapshot(key), 3000).catch(() => undefined);
+      const value = await readSnapshot(key).catch(() => undefined);
       check();
       if (value === undefined) throw error;
       store.set(key, { value, expiresAt: 0 });
@@ -74,12 +67,12 @@ function read(key, ttl, fetchFn, timeout) {
 }
 
 export async function cached(key, ttlMs, fetchFn) {
-  return (await read(key, ttlMs, fetchFn, 6000)).value;
+  return (await read(key, ttlMs, fetchFn)).value;
 }
 
-export async function cachedWithFallback(key, fetchFn, fallback, timeoutMs = 4000, ttlMs = 0) {
+export async function cachedWithFallback(key, fetchFn, fallback, ttlMs = 0) {
   try {
-    return await read(key, ttlMs, fetchFn, timeoutMs);
+    return await read(key, ttlMs, fetchFn);
   } catch (error) {
     if (!connectivityFailure(error)) throw error;
     return { value: fallback, stale: fallback === null };

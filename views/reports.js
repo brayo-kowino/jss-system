@@ -1,7 +1,7 @@
+import { renderArrearsNotice } from "../js/components/arrears-notice.js";
 import { loadStudentPhoto } from "../js/services/student-photo.js";
-import { auth } from "../js/firebase-config.js";
 import { listClasses } from "../js/services/academic.service.js";
-import { getSchoolSettings, DEFAULT_GRADING_SCALE } from "../js/services/settings.service.js";
+import { getSchoolSettings } from "../js/services/settings.service.js";
 import {
   listResultsByPeriod,
   listResultsForStudent,
@@ -10,15 +10,15 @@ import {
   updateResultRemarks,
   reportModeLabel,
   positionScopeLabel,
-  positionScopeTag,
 } from "../js/services/grading.service.js";
-import { downloadElementAsPdf, downloadPdfsAsZip, downloadPdfsAsZipVector, renderReportVectorPdfBlob, prewarmPdfLibs } from "../js/services/pdf.util.js";
+import { downloadElementAsPdf, downloadPdfsAsZip } from "../js/services/pdf.util.js";
 import { savedModesPanel } from "../js/components/saved-modes-panel.js";
-import { el, icon, toast, formatDate, skeleton, spinner, busyButton } from "../js/utils.js";
+import { el, icon, toast, skeleton, spinner, busyButton } from "../js/utils.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
 import { isStarterPlan } from "../js/services/subscription.service.js";
 import { getTeacherByUserId, getTeacherByEmail, listTeachers } from "../js/services/teacher.service.js";
 import { getSmartTeacherRemark, getSmartPrincipalRemark } from "../js/services/smart-remarks.util.js";
+import { reportCalendar } from "../js/services/report-context.js";
 import { workspaceOption, workspacePeriod } from "../js/services/workspace-selection.js";
 import { workspaceResults } from "../js/components/workspace-results.js";
 
@@ -123,7 +123,6 @@ export { buildReportsMascotSvg } from "../js/components/mascot.js";
 
 export async function render({ profile, params = {} }) {
   reportsRequest++;
-  prewarmPdfLibs();
   if (profile.role === "subject_teacher" || NO_PORTAL_YET.includes(profile.role)) {
     return el("div", { class: "empty-state", style: "padding:var(--sp-8) var(--sp-4);" }, [
       icon("lock", "empty-state__icon", "style: font-size:48px; color:var(--color-ink-soft);"),
@@ -259,70 +258,7 @@ function renderPicker(container, bodyMount, profile, terms) {
   ]));
 }
 
-function renderArrearsNotice(amountOwed) {
-  const formattedAmount = amountOwed ? `KES ${amountOwed.toLocaleString()}` : "Contact Support";
-  
-  return el("div", { 
-    class: "card", 
-    style: "max-width: 540px; margin: 40px auto; padding: 48px 32px; text-align: center; border: 1px solid var(--color-danger-200); border-radius: 16px; box-shadow: 0 12px 32px rgba(239, 68, 68, 0.05); background: var(--color-surface);" 
-  }, [
-    
-    // Icon Container
-    el("div", { 
-      style: "width: 72px; height: 72px; margin: 0 auto 24px; background: rgba(239,68,68,0.1); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--color-danger-600);" 
-    }, [
-      icon("lock_clock", "", "style: font-size: 36px;")
-    ]),
-
-    // Heading
-    el("h2", { 
-      style: "color: var(--color-ink-hard); margin: 0 0 12px; font-size: 1.5rem; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; letter-spacing: -0.02em;" 
-    }, "Report Generation Temporarily Disabled for Your School"),
-
-    // Amount Pill
-    ...(amountOwed ? [
-      el("div", { 
-        style: "display: inline-flex; align-items: center; gap: 6px; background: var(--color-danger-50); color: var(--color-danger-700); padding: 6px 16px; border-radius: 100px; font-weight: 600; font-size: 0.95rem; margin-bottom: 24px; border: 1px solid var(--color-danger-200);" 
-      }, [
-        icon("payments", "", "style: font-size: 18px;"),
-        `Balance Due: ${formattedAmount}`
-      ])
-    ] : []),
-
-    // Description text
-    el("p", { 
-      style: "color: var(--color-ink-soft); font-size: 1.05rem; line-height: 1.6; margin: 0 auto 12px; font-family: system-ui, -apple-system, sans-serif;" 
-    }, "Your marks and assessments are securely saved. However, computing results and exporting reports requires an active subscription."),
-    
-    el("p", { 
-      style: "color: var(--color-ink-soft); font-size: 0.95rem; line-height: 1.6; margin: 0 auto 32px; max-width: 400px; font-family: system-ui, -apple-system, sans-serif;" 
-    }, "Please settle the outstanding balance to immediately restore these features."),
-
-    // Support Box
-    el("div", { 
-      style: "background: var(--color-surface-soft); padding: 16px 20px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; text-align: left; border: 1px solid var(--color-surface-hover);" 
-    }, [
-      el("div", {}, [
-        el("h4", { 
-          style: "margin: 0 0 4px; font-size: 0.9rem; color: var(--color-ink-hard); font-weight: 600; font-family: system-ui, -apple-system, sans-serif;" 
-        }, "Ready to unlock?"),
-        el("p", { 
-          style: "margin: 0; font-size: 0.85rem; color: var(--color-ink-soft); font-family: system-ui, -apple-system, sans-serif;" 
-        }, "Contact billing to restore access.")
-      ]),
-      el("a", { 
-        href: "mailto:iskify360.tech@gmail.com", 
-        class: "btn btn--sm",
-        style: "background: var(--color-surface-soft, var(--color-cream-dim)); border: 1px solid var(--color-surface-hover); color: var(--color-ink-hard); text-decoration: none; font-weight: 600;" 
-      }, [
-        icon("mail", "", "style: font-size: 16px;"), "Email Us"
-      ])
-    ])
-  ]);
-}
-
-
-async function loadList(bodyMount, profile, { scroll = false } = {}) {
+async function loadList(bodyMount, profile, { scroll = false, preserveFilters = false } = {}) {
   const request = ++reportsRequest;
   const context = { ...selection };
   if (!context.grade || !context.academicYear || !context.term) {
@@ -334,19 +270,25 @@ async function loadList(bodyMount, profile, { scroll = false } = {}) {
     const school = getCurrentSchool();
     if (school && school.canComputeOrGenerate === false) {
       bodyMount.innerHTML = "";
-      const notice = renderArrearsNotice(school.amountOwed);
+      const notice = renderArrearsNotice({
+        amountOwed: school.amountOwed,
+        title: "Report Generation Temporarily Disabled for Your School",
+        description: "Your marks and assessments are securely saved. However, computing results and exporting reports requires an active subscription.",
+      });
       bodyMount.append(notice);
       if (scroll) notice.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-  studentSearchQuery = "";
-  selectedStreamFilter = selection.stream || "All";
+  if (!preserveFilters) {
+    studentSearchQuery = "";
+    selectedStreamFilter = selection.stream || "All";
+  }
   bodyMount.innerHTML = "";
-  bodyMount.append(el("div", { class: "skeleton-rows" }, [
+  bodyMount.append(el("p", { class: "module-field-note", role: "status" }, "Checking reports for saved mark changes…"), el("div", { class: "skeleton-rows" }, [
     skeleton("", "90%"), skeleton("", "90%"), skeleton("", "90%"), skeleton("", "60%"),
   ]));
   try {
-    const results = await listResultsByPeriod({ grade: context.grade, academicYear: context.academicYear, term: context.term });
+    const results = await listResultsByPeriod({ ...context, stream: "", syncMarks: true });
     if (request !== reportsRequest) return;
     const savedModes = summarizeSavedModes(results);
     if (!savedModes.length) {
@@ -371,8 +313,9 @@ async function loadList(bodyMount, profile, { scroll = false } = {}) {
     bodyMount.append(el("div", { class: "card" }, [
       el("div", { class: "empty-state" }, [
         icon("wifi_off"),
-        el("h3", {}, "Could not load data"),
-        el("p", { class: "text-muted" }, err.message || "Please check your internet connection and try again.")
+        el("h3", {}, "Could not verify report marks"),
+        el("p", { class: "text-muted" }, err.message || "Please check your internet connection and try again."),
+        el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: () => loadList(bodyMount, profile) }, "Retry"),
       ])
     ]));
   }
@@ -412,7 +355,7 @@ function renderList(container, results, profile, bodyMount) {
         ]),
         el("span", { class: `badge ${activeMode === "average" ? "badge--success" : "badge--gold"}` }, reportModeLabel(activeMode)),
       ]),
-      el("p", { class: "text-muted text-xs", style: "margin:4px 0 0 0;" }, `${results.length} saved report card(s) available for export.`),
+      el("p", { class: "text-muted text-xs", style: "margin:4px 0 0 0;" }, `${results.length} saved report card(s) · Marks checked before export`),
     ]),
   ]);
 
@@ -578,14 +521,17 @@ function renderList(container, results, profile, bodyMount) {
 // the exact same buildCard() the single "View Report Card" flow uses, so
 // a bulk card looks identical to one downloaded individually - just the
 // history reads are grouped across the selected learners.
-async function handleBulkDownload(button, results, profile) {
-  if (!results.length) return;
-  const original = button.textContent;
-  button.disabled = true;
+async function handleBulkDownload(button, rows, profile) {
+  if (!rows.length || button.disabled) return;
+  const context = { ...selection, reportMode: activeMode };
+  const restore = busyButton(button, "Checking marks…");
+  const progress = button.lastChild;
   const offscreen = el("div", { style: "position:fixed; left:-10000px; top:0; width:900px;" });
   document.body.appendChild(offscreen);
   try {
-    button.textContent = "Fetching data…";
+    const results = await listResultsByPeriod({ ...context, syncMarks: true });
+    if (!button.isConnected) return;
+    if (!results.length) throw new Error("No saved report cards are available for this selection.");
     const prefetched = await listReportHistories(results.map(row => row.studentId));
 
     const items = results.map((r, i) => ({
@@ -597,7 +543,6 @@ async function handleBulkDownload(button, results, profile) {
           .filter((h) => (h.reportMode || "average") === (r.reportMode || "average"))
           .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
           .slice(0, 4);
-        offscreen.innerHTML = "";
         const card = await buildCard(r, priorHistory, profile);
         offscreen.appendChild(card);
         return card;
@@ -605,51 +550,55 @@ async function handleBulkDownload(button, results, profile) {
     }));
     await downloadPdfsAsZip(
       items,
-      `ReportCards_${selection.grade}${selection.stream ? "_" + selection.stream : ""}_${selection.term}_${selection.academicYear}.zip`,
-      { onProgress: (done, total) => { button.textContent = `Preparing ${done}/${total}…`; } }
+      `ReportCards_${context.grade}${context.stream ? "_" + context.stream : ""}_${context.term}_${context.academicYear}.zip`,
+      { onProgress: (done, total) => { progress.textContent = ` Preparing ${done}/${total}…`; } }
     );
     toast(`Downloaded ${results.length} report card(s).`, "success");
   } catch (err) {
     toast(err.message || "Could not generate the ZIP.", "error");
   } finally {
     offscreen.remove();
-    button.disabled = false;
-    button.textContent = original;
+    restore();
   }
 }
 
 async function openCard(bodyMount, result, profile) {
-  const existingChildren = Array.from(bodyMount.children);
-  existingChildren.forEach(c => c.style.display = "none");
-  
   const cardMount = el("div", { class: "single-card-view" });
-  bodyMount.append(cardMount);
+  bodyMount.replaceChildren(cardMount);
 
-  cardMount.append(el("div", { class: "spinner-overlay" }, [spinner("lg", "dark"), el("div", {}, "Building report card…")]));
-  const history = await listResultsForStudent(result.studentId);
-  // "History" means a genuinely different term - not another saved mode
-  // (Midterm/Endterm/Average), which now persists as a separate doc and
-  // would otherwise show up here looking like a separate past term. Kept
-  // to the same report mode as the card being viewed, so the trend is
-  // apples-to-apples (e.g. Average-to-Average). Every saved doc carries
-  // both class and overall positions now, so there's no stream-scope
-  // filter needed here - buildCard picks whichever pair matches the
-  // scope currently selected in the picker.
-  const priorHistory = history
-    .filter((h) => !(h.academicYear === result.academicYear && h.term === result.term))
-    .filter((h) => (h.reportMode || "average") === (result.reportMode || "average"))
-    .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
-    .slice(0, 4);
-
-  cardMount.innerHTML = "";
-  cardMount.append(buildActionBar(result, profile, () => {
-    cardMount.remove();
-    existingChildren.forEach(c => c.style.display = "");
-  }));
-  const card = await buildCard(result, priorHistory, profile);
-  
+  let card;
   const wrapper = el("div", { class: "report-card-wrapper", style: "width: 100%; overflow-x: auto; overflow-y: hidden; display: flex; justify-content: center;" });
-  wrapper.append(card);
+  const goBack = () => {
+    window.removeEventListener("resize", applyScale);
+    cardMount.remove();
+    loadList(bodyMount, profile, { preserveFilters: true });
+  };
+  const refreshCard = async () => {
+    const { grade, academicYear, term, studentId } = result;
+    const mode = result.reportMode || "average";
+    const rows = await listResultsByPeriod({ grade, academicYear, term, reportMode: mode, syncMarks: true });
+    const latest = rows.find(row => row.studentId === studentId);
+    if (!latest) throw new Error("This learner's saved report is no longer available.");
+    const history = await listResultsForStudent(studentId, { fresh: true });
+    // Compare with other terms in the same report mode.
+    const priorHistory = history
+      .filter((h) => !(h.academicYear === academicYear && h.term === term))
+      .filter((h) => (h.reportMode || "average") === mode)
+      .sort((a, b) => (b.academicYear + b.term).localeCompare(a.academicYear + a.term))
+      .slice(0, 4);
+    const nextCard = await buildCard(latest, priorHistory, profile);
+    if (!cardMount.isConnected) throw new Error("Reopen the report before exporting.");
+    const oldRemarks = card?.querySelectorAll("textarea");
+    nextCard.querySelectorAll("textarea").forEach((field, i) => {
+      const previous = oldRemarks?.[i];
+      if (previous && previous.value !== previous.defaultValue) field.value = previous.value;
+    });
+    result = latest;
+    card = nextCard;
+    wrapper.replaceChildren(card);
+    if (wrapper.isConnected) applyScale();
+    return { result, card };
+  };
 
   const applyScale = () => {
     if (!wrapper.isConnected) {
@@ -664,70 +613,92 @@ async function openCard(bodyMount, result, profile) {
     }
   };
   
-  window.addEventListener("resize", applyScale);
-  setTimeout(applyScale, 0);
-
-  cardMount.append(wrapper);
+  cardMount.append(el("div", { class: "spinner-overlay", role: "status" }, [spinner("lg", "dark"), "Checking report marks…"]));
+  try {
+    await refreshCard();
+    cardMount.replaceChildren(buildActionBar(profile, () => ({ result, card }), refreshCard, goBack), wrapper);
+    window.addEventListener("resize", applyScale);
+    applyScale();
+  } catch (error) {
+    if (cardMount.isConnected) cardMount.replaceChildren(workspaceResults("Could not verify report marks", error.message, {
+      action: el("button", { type: "button", class: "btn btn--outline btn--sm", onClick: goBack }, "Back to list"),
+    }));
+  }
 }
 
-function buildActionBar(result, profile, onBack) {
+function buildActionBar(profile, current, refreshCard, onBack) {
   const bar = el("div", { class: "no-print", style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;" });
+  const downloadStatus = el("p", { class: "report-card-download-status text-sm", role: "status" });
   
   bar.append(
     el("button", { class: "btn btn--ghost btn--sm", onClick: onBack }, [icon("arrow_back", "text-xs"), "Back to list"])
   );
 
   const actions = el("div", { style: "display:flex; gap:8px; align-items:center;" });
+  let checking = false;
+  const withVerifiedCard = async (event, exportCard) => {
+    if (checking) return;
+    checking = true;
+    const button = event.currentTarget;
+    const restore = busyButton(button, "Checking marks…");
+    downloadStatus.textContent = "Checking report marks…";
+    try {
+      const refreshed = await refreshCard();
+      downloadStatus.textContent = "Report marks checked.";
+      restore();
+      await exportCard(button, refreshed);
+    } catch (error) {
+      downloadStatus.textContent = error.message || "Could not verify report marks. Try again.";
+    } finally {
+      restore();
+      checking = false;
+    }
+  };
 
   const canEditTeacher = CAN_EDIT_TEACHER_REMARK.includes(profile.role);
   const canEditPrincipal = CAN_EDIT_PRINCIPAL_REMARK.includes(profile.role);
   if (canEditTeacher || canEditPrincipal) {
     const autoBtn = el("button", { class: "btn btn--outline btn--sm" }, [icon("auto_awesome", "text-xs"), "Auto-Generate Remarks"]);
     autoBtn.addEventListener("click", () => {
-      const textareas = document.querySelectorAll(".report-card__remark-box textarea");
+      const { result, card } = current();
+      const boxes = card.querySelectorAll(".report-card__remark-box");
+      const teacher = boxes[0]?.querySelector("textarea");
+      const principal = boxes[1]?.querySelector("textarea");
       const tRemark = getSmartTeacherRemark(result);
       const pRemark = getSmartPrincipalRemark(result);
-      if (textareas[0] && canEditTeacher) textareas[0].value = tRemark;
-      if (textareas[1] && canEditPrincipal) textareas[1].value = pRemark;
+      if (teacher && canEditTeacher) teacher.value = tRemark;
+      if (principal && canEditPrincipal) principal.value = pRemark;
       toast("Performance remarks generated. Click 'Save Remarks' below to persist.", "success");
     });
     actions.append(autoBtn);
   }
 
   actions.append(
-    el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: () => window.print() }, [icon("print", "text-xs"), "Print"]),
-    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => handleDownload(e.currentTarget, result) }, [icon("download", "text-xs"), "Download PDF"])
+    el("button", { class: "btn btn--ghost btn--sm hide-on-mobile", onClick: (e) => withVerifiedCard(e, () => window.print()) }, [icon("print", "text-xs"), "Print"]),
+    el("button", { class: "btn btn--primary btn--sm hide-on-mobile", onClick: (e) => withVerifiedCard(e, (button, { result, card }) => handleDownload(button, result, card, downloadStatus)) }, [icon("download", "text-xs"), "Download PDF"])
   );
 
-  bar.append(actions);
+  bar.append(actions, downloadStatus);
   return bar;
 }
 
-async function handleDownload(btn, result) {
-  const button = btn?.closest?.("button") || btn;
-  const card = document.querySelector(".report-card");
-  if (!card || !button) return;
-  const originalHTML = button.innerHTML;
-  button.disabled = true;
-  button.innerHTML = "";
-  const statusSpan = document.createElement("span");
-  statusSpan.textContent = " Loading…";
-  button.append(spinner("sm", "light"), statusSpan);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+async function handleDownload(button, result, card, status) {
+  if (button.disabled) return;
+  const restore = busyButton(button, "Preparing PDF…");
+  status.textContent = "";
   try {
-    await downloadElementAsPdf(card, `${result.fullName.replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`, {
-      onStatus: (status) => {
-        if (status === "rendering_canvas") statusSpan.textContent = " Rendering…";
-        else if (status === "building_pdf") statusSpan.textContent = " Building PDF…";
-      },
-    });
+    await downloadElementAsPdf(card, `${(result.fullName || "student").replace(/\s+/g, "_")}_${result.term}_${result.academicYear}.pdf`);
   } catch (err) {
-    console.error("PDF generation error:", err);
-    toast("Direct PDF export encountered an issue. Opening Print to Save as PDF...", "info");
-    window.print();
+    console.error("Report card PDF generation failed:", err);
+    if (err?.code === "pdf-build-changed") {
+      status.textContent = "Eeskia has been updated. Reload to use the new PDF tools, or use Print to save this report.";
+    } else if (err?.code === "pdf-engine-load") {
+      status.textContent = "Couldn’t load the PDF tools. Check your connection and click Download PDF again.";
+    } else {
+      status.textContent = "Couldn’t finish the PDF. Click Download PDF to retry, or use Print to save a copy.";
+    }
   } finally {
-    button.innerHTML = originalHTML;
-    button.disabled = false;
+    restore();
   }
 }
 
@@ -952,12 +923,14 @@ async function buildCard(result, priorHistory, profile) {
   const defaultPrincipalRemark = getSmartPrincipalRemark(result);
   const effectiveTeacherRemark = result.teacherRemark || defaultTeacherRemark;
   const effectivePrincipalRemark = result.principalRemark || defaultPrincipalRemark;
+  const calendar = reportCalendar(result, settings);
 
-  const teacherBox = remarkBox("Class Teacher Remarks", effectiveTeacherRemark, canEditTeacher, { name: classTeacherName, title: "Class Teacher" });
+  const teacherBox = remarkBox("Class Teacher Remarks", effectiveTeacherRemark, canEditTeacher,
+    { name: classTeacherName, title: "Class Teacher" }, { reportDate: calendar.signatureDate });
   const principalBox = remarkBox("Principal Remarks", effectivePrincipalRemark, canEditPrincipal, {
     name: settings.principalName,
     title: settings.principalTitle || "Principal",
-  }, { isPrincipal: true });
+  }, { isPrincipal: true, reportDate: calendar.signatureDate });
   card.append(el("div", { class: "report-card__remarks" }, [teacherBox.node, principalBox.node]));
 
   if (canEditTeacher || canEditPrincipal) {
@@ -967,11 +940,13 @@ async function buildCard(result, priorHistory, profile) {
           class: "btn btn--ghost btn--sm",
           onClick: async (e) => {
             const restore = busyButton(e.currentTarget, "Saving…");
+            const submitted = [...card.querySelectorAll("textarea")].map(field => [field, field.value]);
             try {
               await updateResultRemarks(profile.uid, result.id, {
                 ...(canEditTeacher ? { teacherRemark: teacherBox.getValue() } : {}),
                 ...(canEditPrincipal ? { principalRemark: principalBox.getValue() } : {}),
               });
+              for (const [field, value] of submitted) field.defaultValue = value;
               toast("Remarks saved.", "success");
             } catch (err) {
               toast(err.message || "Could not save remarks.", "error");
@@ -984,13 +959,9 @@ async function buildCard(result, priorHistory, profile) {
     );
   }
 
-  // Term dates
-  card.append(
-    el("div", { class: "report-card__dates" }, [
-      el("span", {}, `School Closes On: ${settings.closingDate ? formatDate(settings.closingDate) : "N/A"}`),
-      el("span", {}, `Next Term Begins: ${settings.openingDate ? formatDate(settings.openingDate) : "N/A"}`),
-    ])
-  );
+  if (calendar.notices.length) {
+    card.append(el("div", { class: "report-card__dates" }, calendar.notices.map((notice) => el("span", {}, notice))));
+  }
 
   return card;
 }
@@ -1022,7 +993,7 @@ function infoTable(rows) {
   return el("table", { class: "report-card__info-table" }, [tbody]);
 }
 
-function remarkBox(title, value, editable, signer, { isPrincipal = false } = {}) {
+function remarkBox(title, value, editable, signer, { isPrincipal = false, reportDate }) {
   const box = el("div", { class: "report-card__remark-box" });
   box.append(el("h4", {}, title));
   let control;
@@ -1033,8 +1004,6 @@ function remarkBox(title, value, editable, signer, { isPrincipal = false } = {})
     control = el("p", { class: "text-sm", style: "min-height:48px; color:var(--color-ink); margin:0;" }, value || "No remarks recorded.");
   }
   box.append(control);
-
-  const reportDate = settings?.closingDate ? formatDate(settings.closingDate) : formatDate(new Date());
 
   const sigUrl = isPrincipal ? settings?.principalSignatureUrl : settings?.teacherSignatureUrl;
   const signerName = signer?.name || (isPrincipal ? (settings?.principalName || "Principal") : "Class Teacher");
@@ -1076,20 +1045,3 @@ function remarkBox(title, value, editable, signer, { isPrincipal = false } = {})
 
   return { node: box, getValue: () => (editable ? control.value.trim() : value || ""), setValue: (v) => { if (editable) control.value = v; } };
 }
-
-export function init() {
-  prewarmPdfLibs();
-}
-
-
-
-
-
-
-
-
-
-
-
-
-

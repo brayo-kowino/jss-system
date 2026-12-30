@@ -17,21 +17,25 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromServer,
   query,
   where,
   writeBatch,
+  runTransaction,
   updateDoc,
   serverTimestamp,
 } from "./firestore.js";
-import { confirmedRows, currentRows, releaseReads } from "./navigation-reads.js";
+import { confirmedRows, currentRows, readIdentity, releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { listSubjects, slugify } from "./academic.service.js";
 import { listAssessments, getAssessmentMaxScore } from "./assessment.service.js";
 import { listMarksByAssessment } from "./marks.service.js";
 import { listStudents } from "./student.service.js";
-import { DEFAULT_GRADING_SCALE } from "./settings.service.js";
-import { getCurrentSchoolId, getCurrentSchool } from "./auth.service.js";
+import { DEFAULT_GRADING_SCALE, getSchoolSettings } from "./settings.service.js";
+import { getCurrentSchoolId, getCurrentSchool, getCurrentProfile } from "./auth.service.js";
+import { waitForConnection } from "./connection-wait.js";
+import { requireOnline } from "./offline-store.js";
 import { isStarterPlan } from "./subscription.service.js";
 import { scopedId, toDate } from "../utils.js";
 import { assessmentAppliesToGrade, stageForGrade, subjectPathwayForStage, subjectsForGrade } from "./curriculum.js";
@@ -72,7 +76,8 @@ export function gradeFor(score, gradingScale) {
 export function reportModeLabel(mode) {
   if (mode === "midterm") return "MIDTERM";
   if (mode === "endterm") return "ENDTERM";
-  return "ENDTERM AVG";
+  if (!mode || mode === "average") return "ENDTERM AVG";
+  return String(mode).replace(/[_-]+/g, " ").toUpperCase();
 }
 
 // Every compute now ranks each student in BOTH scopes at once - within
@@ -167,13 +172,21 @@ export const REPORT_MODES = ["midterm", "endterm", "average"];
  *
  * @returns {Promise<{ students: object[], subjectsUsed: object[], meta: object }>}
  */
-export async function computeClassResults({ grade, academicYear, term, gradingScale, reportMode = "average" }) {
+export async function computeClassResults(context) {
+  return computeFromSource(context, await loadGradingSource(context));
+}
+
+function timestampMillis(timestamp) {
+  return timestamp?.toMillis?.() ?? toDate(timestamp)?.getTime() ?? 0;
+}
+
+async function loadGradingSource({ grade, academicYear, term }, { savedResults = [], historical = false, reuseVerified = false } = {}) {
   if (!grade || !academicYear || !term) throw new Error("Grade, academic year, and term are required.");
 
   const [allSubjects, allAssessments, allStudents] = await Promise.all([
     listSubjects(),
-    listAssessments(),
-    listStudents(),
+    waitForConnection(() => listAssessments({ academicYear, term })),
+    historical ? [] : listStudents(false, { grade }),
   ]);
 
   const curriculumSubjects = subjectsForGrade(allSubjects, grade);
@@ -181,43 +194,47 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
   const allTermAssessments = allAssessments.filter(
     (a) => a.academicYear === academicYear && a.term === term && assessmentAppliesToGrade(a, grade, curriculumSubjects)
   );
-  // Keep both exam types available for the report's reference columns.
-  const modeType = reportMode === "midterm" ? "Midterm" : reportMode === "endterm" ? "Endterm" : "";
-  const relevantAssessments = modeType ? allTermAssessments.filter((a) => a.type === modeType) : allTermAssessments;
-
-  const roster = allStudents
-    .filter((s) => s.grade === grade && s.status === "active")
+  const enrolled = new Map(savedResults.map(row => [row.studentId, { ...row, id: row.studentId }]));
+  for (const student of allStudents) {
+    if (student.grade === grade && student.status === "active") enrolled.set(student.id, student);
+  }
+  const roster = [...enrolled.values()]
     .sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
 
+  // Every mode uses the same confirmed marks, including reference columns.
+  const rosterIds = new Set(roster.map(({ id }) => id));
+  const marksIndex = Object.create(null);
+  const marksByAssessment = await Promise.all(
+    allTermAssessments.map((a) => waitForConnection(() => listMarksByAssessment(a.id, false, {
+      fresh: true, reuseVerified, studentIds: rosterIds,
+    })))
+  );
+  const revisions = [];
+  allTermAssessments.forEach((a, i) => {
+    let latest = 0;
+    for (const mark of marksByAssessment[i]) {
+      if (!mark.subjectCode || !rosterIds.has(mark.studentId) || (mark.grade && mark.grade !== grade)) continue;
+      marksIndex[a.id] = marksIndex[a.id] || Object.create(null);
+      (marksIndex[a.id][mark.subjectCode] = marksIndex[a.id][mark.subjectCode] || []).push(mark);
+      latest = Math.max(latest, timestampMillis(mark.updatedAt ?? mark.enteredAt));
+    }
+    revisions.push([a.id, latest]);
+  });
+  revisions.sort(([a], [b]) => a.localeCompare(b));
+  return { curriculumSubjects, stage, allTermAssessments, roster, marksIndex, historical,
+    marksRevision: JSON.stringify(revisions), latestMarkAt: Math.max(0, ...revisions.map(([, latest]) => latest)) };
+}
+
+function computeFromSource({ grade, academicYear, term, gradingScale, reportMode = "average" }, source) {
+  const { curriculumSubjects, stage, allTermAssessments, roster, marksIndex, marksRevision, historical } = source;
+  const modeType = reportMode === "midterm" ? "Midterm" : reportMode === "endterm" ? "Endterm" : "";
+  const relevantAssessments = modeType ? allTermAssessments.filter((a) => a.type === modeType) : allTermAssessments;
   if (!relevantAssessments.length) {
     return { students: [], subjectsUsed: [], meta: { grade, academicYear, term, noAssessments: true } };
   }
   if (!roster.length) {
     return { students: [], subjectsUsed: [], meta: { grade, academicYear, term, noStudents: true } };
   }
-
-  // marksIndex[assessmentId][subjectCode] = [{studentId, score}]
-  // Fetched from allTermAssessments (not the reportMode-filtered
-  // relevantAssessments) so Midterm/Endterm reference marks are available
-  // for display regardless of which Report Mode is selected.
-  //
-  // One listMarksByAssessment() call per assessment (already used - and
-  // cached - by the Assessments page) instead of one listMarks() call per
-  // assessment×subject pair: a class with 5 assessments and 10 subjects
-  // used to fire 50 queries here, now it fires 5. Marks are grouped by
-  // subjectCode client-side from that single per-assessment fetch.
-  const rosterIds = new Set(roster.map(({ id }) => id));
-  const marksIndex = Object.create(null);
-  const marksByAssessment = await Promise.all(
-    allTermAssessments.map((a) => listMarksByAssessment(a.id))
-  );
-  allTermAssessments.forEach((a, i) => {
-    for (const mark of marksByAssessment[i]) {
-      if (!mark.subjectCode || !rosterIds.has(mark.studentId) || (mark.grade && mark.grade !== grade)) continue;
-      marksIndex[a.id] = marksIndex[a.id] || Object.create(null);
-      (marksIndex[a.id][mark.subjectCode] = marksIndex[a.id][mark.subjectCode] || []).push(mark);
-    }
-  });
 
   const subjectsUsed = curriculumSubjects.filter((subj) =>
     relevantAssessments.some((a) => (!a.subjects?.length || a.subjects.includes(subj.code)) && marksIndex[a.id]?.[subj.code]?.length)
@@ -401,7 +418,7 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
 
     summaries[student.id] = {
       studentId: student.id,
-      admissionNumber: student.admissionNumber,
+      admissionNumber: student.admissionNumber || "",
       kcpeNumber: student.kcpeNumber || "",
       fullName: student.fullName,
       gender: student.gender || "",
@@ -417,8 +434,8 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
       meanGrade: meanGradeInfo?.grade || null,
       meanRemark: meanGradeInfo?.remark || null,
       pathwayBreakdown,
-      classSize: roster.length,
-      streamClassSize: streamSizes[student.stream || ""] || 0,
+      classSize: historical ? Math.max(roster.length, student.classSize || 0) : roster.length,
+      streamClassSize: Math.max(streamSizes[student.stream || ""] || 0, historical ? student.streamClassSize || 0 : 0),
       hasIncompleteSubject,
     };
   }
@@ -470,7 +487,7 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
     subjectsUsed,
     meta: {
       grade, academicYear, term, classSize: roster.length,
-      reportMode,
+      reportMode, marksRevision,
       assessmentsUsed: relevantAssessments.length,
       relevantAssessments: relevantAssessments.map((a) => ({
         name: a.name, type: a.type,
@@ -486,44 +503,108 @@ export async function computeClassResults({ grade, academicYear, term, gradingSc
 
 // ---------------------------------------------------------------- Persist --
 
-export async function saveResults(userId, { grade, academicYear, term, reportMode }, students) {
+function resultFields({ grade, academicYear, term, reportMode }, s, marksRevision) {
+  return {
+    schoolId: getCurrentSchoolId(),
+    studentId: s.studentId,
+    admissionNumber: s.admissionNumber || "",
+    kcpeNumber: s.kcpeNumber || "",
+    fullName: s.fullName || "",
+    gender: s.gender || "",
+    photoUrl: isStarterPlan(getCurrentSchool()) ? "" : (s.photoUrl || ""),
+    grade,
+    stream: s.stream || "",
+    academicYear,
+    term,
+    reportMode: reportMode || "average",
+    subjects: s.subjects,
+    totalMarks: s.totalMarks,
+    totalOutOf: s.totalOutOf,
+    totalPoints: s.totalPoints,
+    meanMarks: s.meanMarks,
+    meanPoints: s.meanPoints,
+    meanGrade: s.meanGrade,
+    meanRemark: s.meanRemark,
+    pathwayBreakdown: s.pathwayBreakdown,
+    overallPosition: s.overallPosition,
+    classSize: s.classSize,
+    classPosition: s.classPosition,
+    streamClassSize: s.streamClassSize,
+    marksRevision,
+  };
+}
+
+export async function saveResults(userId, context, students, marksRevision) {
+  const { grade, academicYear, term, reportMode } = context;
+  const owner = readIdentity();
+  const source = await loadGradingSource(context);
+  if (source.marksRevision !== marksRevision || readIdentity() !== owner) {
+    throw new Error("Marks changed after this preview. Compute results again before saving.");
+  }
   const batch = writeBatch(db);
   for (const s of students) {
-    if (!s.subjects.length) continue; // nothing to save for a student with no marks yet
+    if (!s.subjects.length) continue;
     const id = resultId(academicYear, term, grade, s.studentId, reportMode);
     batch.set(doc(db, "results", id), {
-      schoolId: getCurrentSchoolId(),
-      studentId: s.studentId,
-      admissionNumber: s.admissionNumber || "",
-      kcpeNumber: s.kcpeNumber || "",
-      fullName: s.fullName || "",
-      gender: s.gender || "",
-      photoUrl: isStarterPlan(getCurrentSchool()) ? "" : (s.photoUrl || ""),
-      grade,
-      stream: s.stream || "",
-      academicYear,
-      term,
-      reportMode: reportMode || "average",
-      subjects: s.subjects,
-      totalMarks: s.totalMarks,
-      totalOutOf: s.totalOutOf,
-      totalPoints: s.totalPoints,
-      meanMarks: s.meanMarks,
-      meanPoints: s.meanPoints,
-      meanGrade: s.meanGrade,
-      meanRemark: s.meanRemark,
-      pathwayBreakdown: s.pathwayBreakdown,
-      overallPosition: s.overallPosition,
-      classSize: s.classSize,
-      classPosition: s.classPosition,
-      streamClassSize: s.streamClassSize,
-      computedBy: userId,
-      computedAt: serverTimestamp(),
+      ...resultFields(context, s, marksRevision), computedBy: userId, computedAt: serverTimestamp(),
     }, { merge: true });
   }
   await batch.commit();
   releaseReads("results");
   await logAction(userId, "compute_results", "results", `${grade}_${academicYear}_${term}`);
+}
+
+async function refreshSavedResults(context, rows, owner) {
+  if (!rows.length || getCurrentSchool()?.canComputeOrGenerate === false) return rows;
+  const profile = getCurrentProfile();
+  const settings = await getSchoolSettings();
+  const historical = String(settings.currentAcademicYear) !== context.academicYear || settings.currentTerm !== context.term;
+  const source = await loadGradingSource(context, { savedResults: rows, historical, reuseVerified: true });
+  if (readIdentity() !== owner) throw new Error("Your school session changed. Reopen saved results.");
+  const canSave = ["admin", "academic_master"].includes(profile.role);
+  const output = [];
+  for (const reportMode of new Set(rows.map(row => row.reportMode || "average"))) {
+    const saved = rows.filter(row => (row.reportMode || "average") === reportMode);
+    const stale = saved.some(row => row.marksRevision === undefined
+      ? source.latestMarkAt > timestampMillis(row.computedAt)
+      : source.marksRevision !== row.marksRevision);
+    if (!stale) {
+      output.push(...saved);
+      continue;
+    }
+    const mode = { ...context, reportMode, gradingScale: settings.gradingScale };
+    const previous = new Map(saved.map(row => [row.studentId, row]));
+    const computed = computeFromSource(mode, source).students.filter(student => student.subjects.length);
+    const computedIds = new Set(computed.map(student => student.studentId));
+    if (saved.some(row => !computedIds.has(row.studentId))) {
+      throw new Error("Saved results could not be matched to all their assessment marks. Check the assessment setup in Grading.");
+    }
+    const changes = computed.map(student => {
+      const existing = previous.get(student.studentId);
+      const id = existing?.id || resultId(context.academicYear, context.term, context.grade, student.studentId, reportMode);
+      return { existing, id, fields: resultFields(mode, student, source.marksRevision) };
+    });
+    if (canSave) {
+      const anchor = saved[0];
+      await runTransaction(db, async transaction => {
+        const live = (await transaction.get(doc(db, "results", anchor.id))).data();
+        if (readIdentity() !== owner || !live || live.marksRevision !== anchor.marksRevision ||
+            timestampMillis(live.computedAt) !== timestampMillis(anchor.computedAt)) {
+          throw Object.assign(new Error("Results changed while syncing."), { code: "results-changed" });
+        }
+        for (const { id, fields } of changes) {
+          transaction.set(doc(db, "results", id), {
+            ...fields, computedBy: profile.uid, computedAt: serverTimestamp(),
+          }, { merge: true });
+        }
+      });
+      releaseReads("results");
+      void logAction(profile.uid, "compute_results", "results", `${context.grade}_${context.academicYear}_${context.term}`);
+    }
+    output.push(...changes.filter(change => canSave || change.existing)
+      .map(({ existing, id, fields }) => ({ ...existing, ...fields, id })));
+  }
+  return output;
 }
 
 // reportMode is an optional client-side filter (not a Firestore `where`, to
@@ -535,10 +616,28 @@ export async function saveResults(userId, { grade, academicYear, term, reportMod
 // now covers every stream at once (see computeClassResults). Sorted by
 // whichever position matches what was asked for: classPosition when a
 // stream was requested, overallPosition otherwise.
-export async function listResultsByPeriod({ grade, stream, academicYear, term, reportMode }) {
+export async function listResultsByPeriod({ grade, stream, academicYear, term, reportMode, syncMarks = false }) {
   const ref = query(collection(db, "results"), where("schoolId", "==", getCurrentSchoolId()),
     where("grade", "==", grade), where("academicYear", "==", academicYear), where("term", "==", term));
-  let docs = await confirmedRows("results", ["period", grade, academicYear, term], ref);
+  let docs;
+  if (syncMarks) {
+    requireOnline();
+    const owner = readIdentity();
+    const load = async () => {
+      const snap = await waitForConnection(() => getDocsFromServer(ref));
+      requireOnline();
+      if (readIdentity() !== owner) throw new Error("Your school session changed. Reopen saved results.");
+      return refreshSavedResults({ grade, academicYear, term }, snap.docs.map(d => ({ ...d.data(), id: d.id })), owner);
+    };
+    try {
+      docs = await load();
+    } catch (error) {
+      if (error.code !== "results-changed") throw error;
+      docs = await load();
+    }
+  } else {
+    docs = await confirmedRows("results", ["period", grade, academicYear, term], ref);
+  }
   if (stream) docs = docs.filter((d) => (d.stream || "") === stream);
   if (reportMode) docs = docs.filter((d) => (d.reportMode || "average") === reportMode);
   const positionField = stream ? "classPosition" : "overallPosition";

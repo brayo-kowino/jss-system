@@ -104,7 +104,7 @@ function renderInShellScreen(profile, onBack) {
     el("div", { style: "display:inline-flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:50%; background:color-mix(in srgb, var(--color-primary-700) 8%, white); color:var(--color-primary-700); margin-bottom:16px;" }, [
       icon("lock_person", "", { style: "font-size: 32px;" })
     ]),
-    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: var(--sm-md); font-style: italic;" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? You can change your password here or reach out to support if you need assistance.` : "You can change your password here."),
+    el("p", { style: "margin: 0; color: var(--color-primary-900); font-size: var(--fs-sm); font-style: italic;" }, profile?.fullName ? `Hi ${profile.fullName}, are you suspecting that your password might be compromised? or just changing it for security reasons? You can change your password here or reach out to support if you need assistance.` : "You can change your password here."),
   ]);
 
   const card = el("div", { class: "card settings-card" });
@@ -192,23 +192,20 @@ export function init({ onDone } = {}) {
 
     const btn = form.querySelector("button[type=submit]");
     const restore = busyButton(btn, "Updating…");
-    const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("TIMEOUT")), 15000)
-    );
-
     try {
       if (mode === "forced") {
-        await Promise.race([completeForcedPasswordChange(pw1), timeout]);
+        await completeForcedPasswordChange(pw1);
         toast("Password set - welcome in! This device is registered as trusted.", "success");
         await onDone({ forced: true });
       } else {
-        await Promise.race([changeOwnPassword(curPw, pw1), timeout]);
+        await changeOwnPassword(curPw, pw1);
         toast("Password changed successfully! This device is registered as trusted.", "success");
         await onDone();
       }
     } catch (err) {
       console.error("Password change failed:", err);
       if (errorEl) errorEl.textContent = friendlyError(err);
+    } finally {
       restore();
     }
   });
@@ -224,9 +221,6 @@ export function init({ onDone } = {}) {
 
 function friendlyError(err) {
   const code = err?.code || "";
-  if (err?.message === "TIMEOUT") {
-    return "This is taking too long - check your connection, or sign out and back in and try again.";
-  }
   if (code.includes("wrong-password") || code.includes("invalid-credential") || code.includes("invalid-password")) {
     return "Your current password is incorrect. Please check and try again.";
   }

@@ -1,10 +1,10 @@
 /**
- * Smart Remarks Engine v4.0
- * Compositional NLG for JSS / CBC report cards. Zero dependencies, offline, deterministic.
+ * Smart Remarks Engine v4.1
+ * Compositional NLG for JSS / CBC report cards. Offline and deterministic.
  *
  * Voices: getSmartTeacherRemark, getSmartPrincipalRemark, getSmartSubjectRemark, getSmartParentRemark
- * Class-level: generateClassRemarks (guarantees phrase variety inside a class)
- * QA:          lintRemark (use it in tests; see smartRemarks.test.mjs)
+ * Class-level: generateClassRemarks (spreads phrases across a class)
+ * QA:          lintRemark
  *
  * INPUT (all optional except enough marks/grades to judge performance):
  *   result = {
@@ -14,52 +14,68 @@
  *     previousMeanGrade, previousMeanMarks,
  *     classPosition | overallPosition, classSize | streamClassSize,
  *     previousClassPosition | previousOverallPosition, previousClassSize | previousStreamClassSize,
- *     attendanceRate (0-100)
+ *     attendanceRate (0-100), reportMode
  *   }
  *
  * OPTIONS (all optional):
  *   {
- *     bands,              // override DEFAULT_BANDS (VERIFY against your school / KNEC table)
+ *     bands,              // override DEFAULT_BANDS to match your school's scale
  *     nameOrder,          // "firstFirst" (default) | "surnameFirst"  (used only when no preferredName/firstName)
- *     reportContext,      // "end-of-term" (default) | "mid-term"
- *     includePosition,    // default false. Rank is opt-in and only ever used positively (EE, upper ME, or improvement)
+ *     reportContext,      // override the context inferred from reportMode
+ *     includePosition,    // default false. Needs a class of 10+; EE/ME only if in the top 35%, or a 3+ place climb
  *     includeAttendance,  // default true
  *     maxWords,           // teacher default 80, principal default 60
- *     fallback,           // returned when there is not enough data (default "" so the UI can leave the box for manual entry)
+ *     fallback,           // returned when there is not enough data (default "")
  *     slotPicker          // internal hook used by generateClassRemarks
  *   }
  */
+
+import { reportRemarkContext } from "./report-context.js";
 
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
 
 /**
- * 8-level CBC bands (inclusive minimum mark). These follow the commonly published KNEC JSS table
- * as far as I know, but schools differ: VERIFY and override via options.bands if needed.
+ * 8-level bands (inclusive minimum mark), following the published KNEC KJSEA scale.
+ * If your school uses its own internal scale, pass it in options.bands.
+ * Keep this in step with the grading engine: a supplied grade takes priority over marks.
  */
 export const DEFAULT_BANDS = [
-  { code: "EE1", min: 63 },
-  { code: "EE2", min: 54 },
-  { code: "ME1", min: 45 },
-  { code: "ME2", min: 36 },
-  { code: "AE1", min: 27 },
-  { code: "AE2", min: 18 },
-  { code: "BE1", min: 9 },
+  { code: "EE1", min: 90 },
+  { code: "EE2", min: 75 },
+  { code: "ME1", min: 58 },
+  { code: "ME2", min: 41 },
+  { code: "AE1", min: 31 },
+  { code: "AE2", min: 21 },
+  { code: "BE1", min: 11 },
   { code: "BE2", min: 1 },
 ];
 
 const RANK = { BE: 0, AE: 1, ME: 2, EE: 3 };
 
+const MIN_CLASS_FOR_POSITION = 10;
+const TOP_SHARE_FOR_POSITION = 0.35;
+
 const CONTEXTS = {
-  "end-of-term": { ahead: "next term", breakWord: "the holiday" },
-  "mid-term": { ahead: "in the weeks ahead", breakWord: "the mid-term break" },
+  "end-of-term": {
+    period: "term", when: "this term", previous: "last term", attendance: "this term",
+    ahead: "next term", revision: "during the holiday",
+  },
+  "mid-term": {
+    period: "midterm assessment", when: "in this midterm assessment", previous: "the previous assessment",
+    attendance: "so far this term", ahead: "in the weeks ahead", revision: "over the coming weeks",
+  },
+  assessment: {
+    period: "assessment", when: "in this assessment", previous: "the previous assessment",
+    attendance: "so far this term", ahead: "in the weeks ahead", revision: "before the next assessment",
+  },
 };
 
-/** Synonyms are written as {token} inside templates and resolved last, so grammar can't break. */
+/** Synonyms are written as {token} inside templates and resolved after picking. */
 export const SYNONYMS = {
   effort: ["diligence", "effort", "application", "commitment"],
-  excellence: ["excellence", "outstanding mastery", "a high standard of work", "strong all-round mastery"],
+  excellence: ["excellence", "outstanding mastery", "a high standard of work"],
   commendable: ["commendable", "creditable", "admirable", "noteworthy", "encouraging"],
 };
 
@@ -99,7 +115,7 @@ export function parseSubjectMeta(rawName) {
 // Deterministic randomness
 // ---------------------------------------------------------------------------
 
-/** FNV-1a seed -> mulberry32 PRNG. Independent draws, stable for a fixed call order. */
+/** FNV-1a seed -> mulberry32 PRNG. Stable for a fixed call order. */
 export function createRng(seedStr) {
   let h = 2166136261;
   const str = String(seedStr ?? "seed");
@@ -173,8 +189,10 @@ function getOrdinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+/** Only re-cases ALL CAPS or all lowercase names, so "Ng'ang'a" and "McOdhiambo" stay as typed. */
 function titleCase(s) {
-  return s.toLowerCase().replace(/(^|[-'\s])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  return s.toLowerCase().replace(/(^[od]'|^|-)([a-z])/g, (m, a, b) => a.toUpperCase() + b.toUpperCase());
 }
 
 function joinNames(a, b) {
@@ -245,7 +263,9 @@ function resolveFirstName(result, options) {
 export function getLearnerProfile(result, options = {}) {
   if (!result || typeof result !== "object") return null;
   const bands = Array.isArray(options.bands) && options.bands.length ? options.bands : DEFAULT_BANDS;
-  const ctx = CONTEXTS[options.reportContext] || CONTEXTS["end-of-term"];
+  const inferredContext = reportRemarkContext(result.reportMode);
+  const context = Object.hasOwn(CONTEXTS, options.reportContext) ? options.reportContext : inferredContext;
+  const ctx = CONTEXTS[context];
 
   const { firstName } = resolveFirstName(result, options);
   const gender = normalizeGender(result.gender);
@@ -278,6 +298,10 @@ export function getLearnerProfile(result, options = {}) {
   const subTier = level.sub;
   const overallRank = RANK[tier];
 
+  // "Close to Exceeding Expectations" must be true on whichever scale is in use
+  const eeMins = bands.filter((b) => b.code.startsWith("EE")).map((b) => b.min);
+  const nearEE = eeMins.length > 0 && isNum(meanMarks) && meanMarks >= Math.min(...eeMins) - 5;
+
   // Previous term (optional)
   const prevLevel = resolveLevel(result.previousMeanGrade, result.previousMeanMarks, bands);
   const tierChange = prevLevel
@@ -293,7 +317,7 @@ export function getLearnerProfile(result, options = {}) {
   if (trend === "steady" && tierChange === "up") trend = "rising";
   if (trend === "steady" && tierChange === "down") trend = "dropping";
 
-  // Strengths and gaps (judged by CBC level, not raw mark gap)
+  // Strengths and gaps
   const bestSubject = count ? validSubjects[0] : null;
   const secondBest = count > 1 ? validSubjects[1] : null;
   const rawLowest = count > 1 ? validSubjects[count - 1] : null;
@@ -305,7 +329,7 @@ export function getLearnerProfile(result, options = {}) {
     !!s &&
     (
       RANK[s.tier] < overallRank ||
-      scoreSpread >= 20 ||
+      bestSubject.average - s.average >= 20 ||
       (overallRank <= 1 && bestSubject.average - s.average >= 6)
     );
   const needsAttention = isWeak(lowestSubject);
@@ -350,12 +374,13 @@ export function getLearnerProfile(result, options = {}) {
 
   const bestKey = bestSubject ? bestSubject.name.replace(/\s+/g, "").slice(0, 6) : "None";
   const id = result.admissionNumber || result.studentId || result.fullName || result.name || "0";
-  const seed = `${id}|${Math.round((meanMarks ?? 0) * 10)}|${bestKey}|${tier}${subTier}|${options.reportContext || "eot"}`;
+  const seedContext = context === "end-of-term" && options.reportContext !== context ? "eot" : context;
+  const seed = `${id}|${Math.round((meanMarks ?? 0) * 10)}|${bestKey}|${tier}${subTier}|${seedContext}`;
   const { pick, free } = createPicker(seed, options.slotPicker);
 
   return {
     firstName, pronoun, Pronoun, possessive, Possessive, objPronoun, v, ctx,
-    tier, subTier, tierChange, trend, markDelta, consistency,
+    tier, subTier, tierChange, trend, markDelta, consistency, nearEE,
     meanMarks, bestSubject, secondBest, lowestSubject, secondLowest, needsAttention,
     best: bestSubject ? bestSubject.name : null,
     strengths, strengthsPair, weak, aff, clusterAffinity,
@@ -364,12 +389,29 @@ export function getLearnerProfile(result, options = {}) {
   };
 }
 
-/** Resolve {tokens} (synonyms) last, then tidy whitespace. */
+/** Resolve {tokens} (synonyms), then tidy whitespace and the no-name fallback. */
 function finalize(p, text) {
   return text
     .replace(/\{(\w+)\}/g, (m, k) => (SYNONYMS[k] ? p.free(SYNONYMS[k]) : m))
+    .replace(/([^.!?:\s]\s+)The learner/g, "$1the learner")
     .replace(/\s{2,}/g, " ")
     .trim();
+}
+
+/**
+ * Picks from the phrases that repeat the fewest words already used in this remark,
+ * which stops things like "Outstanding results... Outstanding work...".
+ */
+function pickFresh(p, slot, pool, used) {
+  const ignore = [p.firstName, p.best, p.secondBest?.name, p.lowestSubject?.name, p.secondLowest?.name].filter(Boolean);
+  const stems = (text) => {
+    const clean = ignore.reduce((t, word) => t.split(word).join(" "), text);
+    return (clean.toLowerCase().match(/[a-z]{6,}/g) || []).map((w) => w.slice(0, 6));
+  };
+  const seen = new Set(stems(used));
+  const scores = pool.map((phrase) => stems(phrase).filter((s) => seen.has(s)).length);
+  const lowest = Math.min(...scores);
+  return finalize(p, p.pick(slot, pool.filter((_, i) => scores[i] === lowest)));
 }
 
 function assemble(p, parts, dropOrder, maxWords) {
@@ -387,9 +429,11 @@ function assemble(p, parts, dropOrder, maxWords) {
 // ---------------------------------------------------------------------------
 
 function getPositionClause(p, options) {
-  if (options.includePosition === false || p.position === null || p.total === null) return null;
-  const { position: pos, total, firstName: n, pronoun: he, Possessive: His, objPronoun: him, v } = p;
+  if (options.includePosition !== true || p.position === null || p.total === null) return null;
+  if (p.total < MIN_CLASS_FOR_POSITION) return null;
+  const { position: pos, total, pronoun: he, Possessive: His, objPronoun: him, v } = p;
   const ord = getOrdinal(pos);
+  const inTopShare = pos <= Math.ceil(total * TOP_SHARE_FOR_POSITION);
 
   if (p.positionDelta !== null && p.positionDelta >= 3 && p.trend !== "dropping") {
     return p.pick("teacher.position.up", [
@@ -397,6 +441,7 @@ function getPositionClause(p, options) {
       `This is a ${p.positionDelta}-place improvement, placing ${him} ${ord} out of ${total}.`,
     ]);
   }
+  if (!inTopShare) return null; // never print a low rank on a child's report
   if (p.tier === "EE") {
     if (pos <= 3) {
       return p.pick("teacher.position.eeTop", [
@@ -409,13 +454,13 @@ function getPositionClause(p, options) {
       `A position of ${pos} out of ${total} confirms ${p.possessive} strong results.`,
     ]);
   }
-  if (p.tier === "ME" && pos <= Math.ceil(total * 0.35)) {
+  if (p.tier === "ME") {
     return p.pick("teacher.position.me", [
       `Placed ${ord} out of ${total}, ${he} ${v("hold")} a healthy standing in the class.`,
       `${His} position of ${pos} out of ${total} is a good base to build on.`,
     ]);
   }
-  return null; // never print a low rank on a child's report
+  return null;
 }
 
 function getAttendanceClause(p, options) {
@@ -424,14 +469,14 @@ function getAttendanceClause(p, options) {
   const him = p.objPronoun;
   if (r >= 96) {
     return p.pick("teacher.attendance.high", [
-      `${p.Possessive} excellent attendance; ${r}% attendance supports steady progress.`,
+      `${p.Possessive} attendance of ${r}% is excellent and supports steady progress.`,
       `Regular ${r}% attendance has helped ${him} keep up with lessons.`,
     ]);
   }
   if (r < 80) {
     return p.pick("teacher.attendance.low", [
-      `${r}% attendance this term; catching up on any missed work will help ${him} secure better results.`,
-      `Missed lessons with ${r}% attendance may have affected some results, so catching up on missed work is recommended.`,
+      `Attendance was ${r}% ${p.ctx.attendance}, so catching up on missed work will help ${him} secure better results.`,
+      `Attendance of ${r}% may have affected some results, so catching up on missed work is recommended.`,
     ]);
   }
   return null;
@@ -442,55 +487,55 @@ function getAttendanceClause(p, options) {
 // ---------------------------------------------------------------------------
 
 function teacherOpenings(p) {
-  const { firstName: n, possessive: his, pronoun: he, v } = p;
+  const { firstName: n, possessive: his, pronoun: he, v, ctx } = p;
   const defs = {
     EE: {
       base: [
-        `${n} has achieved an outstanding result this term.`,
-        `${n} has delivered an exemplary, well-rounded performance.`,
+        `${n} has achieved an outstanding result ${ctx.when}.`,
+        `${n} has delivered an exemplary performance.`,
         `Excellent mastery of the curriculum competencies is evident in ${n}'s results.`,
-        `${n} has set a high academic standard this term.`,
-        `Exceptional {effort} is reflected in ${n}'s results this term.`,
-        `${n}'s results this term reflect {excellence}.`,
+        `${n} has set a high academic standard ${ctx.when}.`,
+        `Exceptional {effort} is reflected in ${n}'s results ${ctx.when}.`,
+        `${n}'s results ${ctx.when} reflect {excellence}.`,
       ],
       up: [
-        `${n} has moved up into the Exceeding Expectations band this term, a pleasing achievement.`,
-        `Impressive progress: ${n} has reached the Exceeding Expectations band this term.`,
+        `${n} has moved up into the Exceeding Expectations band ${ctx.when}, a pleasing achievement.`,
+        `Impressive progress: ${n} has reached the Exceeding Expectations band ${ctx.when}.`,
       ],
       rising: [
-        `${n} has built further on a strong performance, with higher results than last term.`,
-        `${n}'s average is higher than last term, which is excellent to see.`,
+        `${n} has built further on a strong performance, with higher results than ${ctx.previous}.`,
+        `${n}'s average is higher than ${ctx.previous}, which is excellent to see.`,
       ],
       dropping: [
-        `${n} remains in the Exceeding Expectations band, though ${his} average is slightly lower than last term.`,
-        `A very good term for ${n}, with an average slightly below last term's peak.`,
+        `${n} remains in the Exceeding Expectations band, though ${his} average is slightly lower than ${ctx.previous}.`,
+        `A very good ${ctx.period} for ${n}, with an average slightly below ${ctx.previous}'s peak.`,
       ],
     },
     ME: {
       base: [
-        `${n} has produced a solid performance this term.`,
-        `${n} has posted encouraging results this term.`,
+        `${n} has produced a solid performance ${ctx.when}.`,
+        `${n} has posted encouraging results ${ctx.when}.`,
         `${n} shows a good grasp of the core curriculum competencies.`,
         `${n}'s results show {commendable} effort across most learning areas.`,
         `${n} has maintained a respectable standing across the learning areas.`,
-        `${n} has had a constructive term, with steady progress in the competencies assessed.`,
+        `${n} has had a constructive ${ctx.period}, with steady progress in the competencies assessed.`,
       ],
       up: [
-        `${n} has moved up into the Meeting Expectations band this term, which is encouraging.`,
-        `Encouraging progress: ${n} is now meeting expectations, up from last term.`,
+        `${n} has moved up into the Meeting Expectations band ${ctx.when}, which is encouraging.`,
+        `Encouraging progress: ${n} is now meeting expectations, up from ${ctx.previous}.`,
       ],
       rising: [
-        `${n} has improved noticeably on last term's results.`,
-        `Encouraging progress: ${n}'s average is higher than last term.`,
+        `${n} has improved noticeably on ${ctx.previous}'s results.`,
+        `Encouraging progress: ${n}'s average is higher than ${ctx.previous}.`,
       ],
       dropping: [
-        `${n}'s average is slightly lower than last term, though ${he} ${v("remain")} within the Meeting Expectations band.`,
-        `A slight dip from last term's average, but ${n} is still meeting expectations overall.`,
+        `${n}'s average is slightly lower than ${ctx.previous}, though ${he} ${v("remain")} within the Meeting Expectations band.`,
+        `A slight dip from ${ctx.previous}'s average, but ${n} is still meeting expectations overall.`,
       ],
     },
     AE: {
       base: [
-        `${n} has made a fair effort this term and has clear room to grow.`,
+        `${n} has made a fair effort ${ctx.when} and has clear room to grow.`,
         `${n} shows promise but has posted mixed results across the learning areas.`,
         `${n} is building towards the expected level and needs more consistent practice to get there.`,
         `With more regular practice, ${n} can reach the expected competency level.`,
@@ -498,29 +543,29 @@ function teacherOpenings(p) {
       ],
       up: [`${n} has moved up into the Approaching Expectations band, showing clear progress.`],
       rising: [
-        `Signs of improvement are visible; ${n} is gradually closing the gaps seen last term.`,
-        `${n} has improved on last term's results, and this is a good base to build on.`,
+        `Signs of improvement are visible; ${n} is gradually closing earlier learning gaps.`,
+        `${n} has improved on ${ctx.previous}'s results, and this is a good base to build on.`,
       ],
       dropping: [
-        `${n}'s results are lower than last term, and extra support is needed to get back on track.`,
-        `${n} has slipped slightly since last term, and a renewed revision routine will help.`,
+        `${n}'s results are lower than ${ctx.previous}, and extra support is needed to get back on track.`,
+        `${n} has slipped slightly since ${ctx.previous}, and a renewed revision routine will help.`,
       ],
     },
     BE: {
       base: [
         `${n} is still building the foundational competencies for this level and needs focused remedial support.`,
-        `This has been a challenging term for ${n}, and targeted support will help ${p.objPronoun} progress.`,
+        `This has been a challenging ${ctx.period} for ${n}, and targeted support will help ${p.objPronoun} progress.`,
         `${n}'s results are currently below the expected level, and a focused support plan is needed.`,
         `${n} needs closer guidance and remedial support to strengthen foundational skills in the learning areas assessed.`,
         `${n} will benefit from structured, step-by-step support to build confidence and skills.`,
       ],
       rising: [
-        `${n} has shown some improvement this term, which gives a good base to build on.`,
+        `${n} has shown some improvement ${ctx.when}, which gives a good base to build on.`,
         `There are early signs of progress for ${n}, and steady support will help this continue.`,
       ],
       dropping: [
-        `${n}'s results have dropped since last term, and prompt support is needed.`,
-        `${n} has found this term harder than the last, and extra support should begin early.`,
+        `${n}'s results have dropped since ${ctx.previous}, and prompt support is needed.`,
+        `${n} has found this ${ctx.period} harder than ${ctx.previous}, and extra support should begin early.`,
       ],
     },
   };
@@ -532,7 +577,7 @@ function teacherOpenings(p) {
 }
 
 function teacherDiagnostics(p) {
-  const { firstName: n, Pronoun: He, pronoun: he, possessive: his, Possessive: His, objPronoun: him, v } = p;
+  const { Pronoun: He, pronoun: he, possessive: his, Possessive: His, objPronoun: him, v, ctx } = p;
   const S = p.strengths;
   const W = p.weak;
   const aff = p.aff;
@@ -566,7 +611,7 @@ function teacherDiagnostics(p) {
     ME: {
       att: [
         `${His} results in ${S} are encouraging; extra practice in ${W} will help raise ${his} overall level.`,
-        `While ${his} scores in ${S} are good, ${W} pulled down ${his} average this term.`,
+        `While ${his} scores in ${S} are good, ${W} pulled down ${his} average ${ctx.when}.`,
         `${He} ${v("perform")} comfortably in ${S}; regular practice in ${W}, with teacher support, is recommended.`,
         `${S} ${pair ? "show" : "shows"} real strength, and focusing on ${W} next will help unlock the next performance band.`,
       ],
@@ -615,14 +660,16 @@ function teacherClosings(p) {
     return [
       `Keep up this excellent standard ${ctx.ahead}.`,
       `Continue aiming high and taking on more challenging tasks.`,
-      `A strong example of consistent effort; keep it up!`,
+      `Well done, and keep it up!`,
       `Extension work and wider reading will help ${him} keep growing ${ctx.ahead}.`,
     ];
   }
   if (p.tier === "ME") {
     const band =
       p.subTier === 1
-        ? `${n} is close to the Exceeding Expectations band; a little more focus will get ${him} there ${ctx.ahead}.`
+        ? p.nearEE
+          ? `${n} is close to the Exceeding Expectations band; a little more focus will get ${him} there ${ctx.ahead}.`
+          : `Steady revision will help ${n} work towards the Exceeding Expectations band.`
         : `Consistent revision will help ${n} move towards the upper part of the Meeting Expectations band ${ctx.ahead}.`;
     return [
       band,
@@ -635,7 +682,7 @@ function teacherClosings(p) {
     return [
       `Regular practice at home and consultation with subject teachers will bring clear improvement.`,
       `Checking homework regularly and taking an active part in lessons are recommended.`,
-      `Focused revision during ${ctx.breakWord} will help bridge the learning gaps.`,
+      `Focused revision ${ctx.revision} will help bridge the learning gaps.`,
       `With steady practice, moving into the Meeting Expectations band is achievable.`,
     ];
   }
@@ -654,9 +701,9 @@ export function getSmartTeacherRemark(result, options = {}) {
 
   const op = teacherOpenings(p);
   const dg = teacherDiagnostics(p);
-  const opening = p.pick(`teacher.opening.${p.tier}.${op.key}`, op.pool);
-  const diagnostic = p.pick(`teacher.diagnostic.${p.tier}.${dg.key}`, dg.pool);
-  const closing = p.pick(`teacher.closing.${p.tier}`, teacherClosings(p));
+  const opening = finalize(p, p.pick(`teacher.opening.${p.tier}.${op.key}`, op.pool));
+  const diagnostic = pickFresh(p, `teacher.diagnostic.${p.tier}.${dg.key}`, dg.pool, opening);
+  const closing = pickFresh(p, `teacher.closing.${p.tier}`, teacherClosings(p), `${opening} ${diagnostic}`);
   const attendance = getAttendanceClause(p, options);
   const position = getPositionClause(p, options);
 
@@ -681,35 +728,35 @@ export function getSmartTeacherRemark(result, options = {}) {
 export function getSmartPrincipalRemark(result, options = {}) {
   const p = getLearnerProfile(result, options);
   if (!p) return options.fallback ?? "";
-  const { firstName: n, pronoun: he, possessive: his, ctx } = p;
+  const { firstName: n, pronoun: he, ctx } = p;
   const best = p.best;
 
   const openings = {
     EE: [
       `Excellent achievement!`,
-      `Outstanding results this term.`,
-      `Exemplary performance this term.`,
+      `Outstanding results ${ctx.when}.`,
+      `Exemplary performance ${ctx.when}.`,
       `Distinguished academic progress.`,
       `Superb results across the curriculum.`,
     ],
     ME: [
-      `Commendable results this term.`,
+      `Commendable results ${ctx.when}.`,
       `A solid and encouraging performance.`,
       `Good progress across the learning areas.`,
       `An encouraging set of results.`,
       `Steady, satisfactory progress.`,
     ],
     AE: [
-      `Fair results this term, with room to grow.`,
+      `Fair results ${ctx.when}, with room to grow.`,
       `A fair attempt, and ${n} is capable of more.`,
       `Progress is evident in places, with more to achieve.`,
       `Moderate results that can improve with regular practice.`,
     ],
     BE: [
-      `Unsatisfactory results are currently below the expected level.`,
-      `Unsatisfactory results this term show that extra support is needed.`,
-      `${n} needs focused support to reach the expected benchmark.`,
-      `Concerning results show support is needed to help ${n} progress.`,
+      `Results are currently below the expected level.`,
+      `These results show that extra support is needed.`,
+      `${n} needs focused support to reach the expected level.`,
+      `With the right support, ${n} can make progress from here.`,
     ],
   };
 
@@ -741,15 +788,15 @@ export function getSmartPrincipalRemark(result, options = {}) {
   const directives = {
     EE: [
       `${n} is warmly commended for this excellent performance.`,
-      `Congratulations to ${n} on a term of excellent results; keep up the momentum ${ctx.ahead}.`,
-      `The school is proud of ${n}'s results; keep up the good work ${ctx.ahead}.`,
+      `Congratulations to ${n}; keep up the momentum ${ctx.ahead}.`,
+      `The school is proud of ${n}; keep up the good work ${ctx.ahead}.`,
       `${n} is encouraged to keep aiming high and to support classmates where possible.`,
     ],
     ME: [
-      `With a little more focus in the weaker areas, ${n} can reach the top band.`,
+      `With a little more focus in the weaker areas, ${n} can reach a higher level.`,
       `${n} is encouraged to keep going and aim higher ${ctx.ahead}.`,
-      `Regular revision and higher personal targets will help ${n} reach even better results.`,
-      `Sustained effort will help ${n} move into the Exceeding Expectations band.`,
+      `Regular revision and higher personal targets will help ${n} do even better.`,
+      `Sustained effort will help ${n} move closer to the Exceeding Expectations band.`,
     ],
     AE: [
       `${n} can achieve more with regular study at home and focused practice in the weaker subjects.`,
@@ -765,11 +812,16 @@ export function getSmartPrincipalRemark(result, options = {}) {
     ],
   };
 
-  const part1 = p.pick(`principal.opening.${p.tier}`, openings[p.tier]);
-  const anchor = anchors ? p.pick(`principal.anchor.${p.tier}`, anchors[p.tier]) : "";
-  const part2 = p.pick(`principal.directive.${p.tier}`, directives[p.tier]);
+  const opening = finalize(p, p.pick(`principal.opening.${p.tier}`, openings[p.tier]));
+  const anchor = anchors ? pickFresh(p, `principal.anchor.${p.tier}`, anchors[p.tier], opening) : "";
+  const directive = pickFresh(p, `principal.directive.${p.tier}`, directives[p.tier], `${opening} ${anchor}`);
 
-  return assemble(p, [["opening", part1], ["anchor", anchor], ["directive", part2]], ["anchor"], options.maxWords || 60);
+  return assemble(
+    p,
+    [["opening", opening], ["anchor", anchor], ["directive", directive]],
+    ["anchor"],
+    options.maxWords || 60
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -790,8 +842,8 @@ export function getSmartSubjectRemark(result, subjectResult, options = {}) {
     EE: [
       `Excellent grasp of the key concepts in ${s}.`,
       `Thorough understanding and strong results in ${s}.`,
-      `Outstanding work demonstrates mastery and analytical competence in ${s}.`,
-      `Exemplary mastery and outstanding analytical competence in ${s}.`,
+      `Very good mastery of ${s}.`,
+      `Impressive work in ${s}; keep it up.`,
     ],
     ME: [
       `Good understanding of the key strands of ${s}.`,
@@ -809,7 +861,7 @@ export function getSmartSubjectRemark(result, subjectResult, options = {}) {
       `Needs remedial support to build the basic concepts in ${s}.`,
       `Step-by-step guidance and regular review in ${s} are recommended.`,
       `Foundational concepts in ${s} should be reviewed with teacher guidance.`,
-      `Struggles remain while building basic skills in ${s}; extra support will help.`,
+      `Still building the basic skills in ${s}; extra support will help.`,
     ],
   };
   return pick(`subject.${lvl.tier}`, pools[lvl.tier]);
@@ -824,26 +876,27 @@ export function getSmartParentRemark(result, options = {}) {
   if (!p) return options.fallback ?? "";
   const { firstName: n, possessive: his, objPronoun: him, ctx } = p;
   const strongIn = p.best ? `with particularly strong results in ${p.best}` : `with strong results across the learning areas`;
+  const meStrongIn = p.best ? `with the best results in ${p.best}` : `with steady results across the learning areas`;
   const W = p.needsAttention ? p.lowestSubject.name : null;
 
   const pools = {
     EE: [
-      `${n} has had an excellent term, ${strongIn}. At home, you can keep ${his} curiosity alive with interesting books and problem-solving activities.`,
-      `Congratulations on ${n}'s excellent results this term, ${strongIn}. Praising ${his} effort and keeping a balance between study, rest and play will help ${him} stay motivated.`,
+      `${n} has had an excellent ${ctx.period}, ${strongIn}. At home, you can keep ${his} curiosity alive with interesting books and problem-solving activities.`,
+      `Congratulations on ${n}'s excellent results ${ctx.when}, ${strongIn}. Praising ${his} effort and keeping a balance between study, rest and play will help ${him} stay motivated.`,
       `${n} has performed with great distinction. Celebrate ${his} achievement, and keep providing quiet study time and access to books and learning resources at home.`,
     ],
     ME: [
-      `${n} has had a solid term, ${strongIn}.${W ? ` Setting aside about 30 minutes a day to revise ${W} at home will help ${him} move up.` : ` A regular evening revision routine will help ${him} reach even higher results.`}`,
-      `We are pleased with ${n}'s steady progress, ${strongIn}.${W ? ` You can help by checking ${his} homework in ${W} and encouraging short daily practice.` : ` Reviewing assignments together and offering encouragement will build ${his} confidence.`}`,
-      `${n} is meeting expectations, ${strongIn}.${W ? ` Working together to monitor practice in ${W} at home will make a noticeable difference.` : ` A regular revision routine at home and your continued encouragement will help keep ${his} progress going.`}`,
+      `${n} has had a solid ${ctx.period}, ${meStrongIn}.${W ? ` Setting aside about 30 minutes a day to revise ${W} at home will help ${him} move up.` : ` A regular evening revision routine will help ${him} reach even higher results.`}`,
+      `We are pleased with ${n}'s steady progress, ${meStrongIn}.${W ? ` You can help by checking ${his} homework in ${W} and encouraging short daily practice.` : ` Reviewing assignments together and offering encouragement will build ${his} confidence.`}`,
+      `${n} is meeting expectations, ${meStrongIn}.${W ? ` Working together to monitor practice in ${W} at home will make a noticeable difference.` : ` A regular revision routine at home and your continued encouragement will help keep ${his} progress going.`}`,
     ],
     AE: [
       `${n} shows promise${p.best ? `, especially in ${p.best}` : ""}, but needs more support${W ? ` in ${W}` : ""}. A quiet, regular home study timetable and checking that homework is completed will help.`,
-      `${n} has made a fair effort this term. To help ${him} reach ${his} potential, please encourage daily revision and regular reading${W ? `, with extra practice in ${W}` : ""}, and limit distractions during study time.`,
+      `${n} has made a fair effort ${ctx.when}. To help ${him} reach ${his} potential, please encourage daily revision and regular reading${W ? `, with extra practice in ${W}` : ""}, and limit distractions during study time.`,
       `There is clear room for ${n} to improve, and with support at home this is achievable. Encouraging ${him} to review class notes daily and to ask teachers about difficult topics will build confidence ${ctx.ahead}.`,
     ],
     BE: [
-      `${n} found this term challenging and needs extra support. We kindly invite you to meet us so that we can agree on a support plan together, and to encourage short daily study sessions at home.`,
+      `${n} found this ${ctx.period} challenging and needs extra support. We kindly invite you to meet us so that we can agree on a support plan together, and to encourage short daily study sessions at home.`,
       `We want the best for ${n}. The results show that foundational skills need strengthening. Daily reading and number practice at home, together with support sessions at school, will help.`,
       `${n} will benefit from close support from both home and school to rebuild confidence in the core competencies. Please work with ${his} teachers to follow up on homework and offer steady encouragement.`,
     ],
@@ -852,7 +905,7 @@ export function getSmartParentRemark(result, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Class-level generation (no repeated phrase in a slot until the pool is used up)
+// Class-level generation
 // ---------------------------------------------------------------------------
 
 /**
@@ -895,11 +948,11 @@ export function lintRemark(text) {
   const t = String(text ?? "");
   if (/\$\{/.test(t)) issues.push("unresolved template placeholder");
   if (/\{\w+\}/.test(t)) issues.push("unresolved synonym token");
-  if (/undefined|NaN|null/.test(t)) issues.push("undefined/NaN/null in text");
+  if (/\b(undefined|NaN|null)\b/.test(t)) issues.push("undefined/NaN/null in text");
   if (/\b(\w+)\s+\1\b/i.test(t)) issues.push("repeated word");
   if (/\b(\w+) (?:and|or) \1\b/i.test(t)) issues.push("same word on both sides of and/or");
   if (/\s{2,}/.test(t)) issues.push("double space");
-  if (/\b[Tt]hey (?:is|has|\w+[^s\W]s)\b/.test(t) || /\b[Tt]hey (?:excels|shows|performs|needs|demonstrates|does)\b/.test(t)) {
+  if (/\b[Tt]hey (?:is|has|does|excels|shows|performs|needs|demonstrates|holds|remains)\b/.test(t)) {
     issues.push("possible singular verb after 'they'");
   }
   if (/\d+\.\d{2,}%/.test(t)) issues.push("unrounded percentage");

@@ -1,5 +1,5 @@
 import { openModal } from "../js/components/modal.js";
-import { listAlumni, listAlumniCertificates, issueAlumniCertificate, CERTIFICATE_TYPES } from "../js/services/alumni.service.js";
+import { listAlumni, listAlumniCertificates, issueAlumniCertificate, learnerIdentifier, CERTIFICATE_TYPES } from "../js/services/alumni.service.js";
 import { downloadAlumniCertificate, downloadSavedAlumniReport, formatCertificateDate } from "../js/services/alumni-pdf.js";
 import { getCurrentSchool } from "../js/services/auth.service.js";
 import { listResultsForStudent, reportModeLabel } from "../js/services/grading.service.js";
@@ -8,6 +8,8 @@ import { busyButton, el, icon, toast } from "../js/utils.js";
 
 const PAGE_SIZE = 50;
 const UNKNOWN_YEAR = "__unknown";
+const CONDUCT_OPTIONS = ["Excellent", "Very Good", "Good", "Satisfactory"];
+const REMARKS_LIMIT = 180;
 
 function button(label, onClick, primary = false) {
   return el("button", { type: "button", class: `btn btn--sm btn--${primary ? "primary" : "ghost"}`, onClick }, label);
@@ -33,7 +35,7 @@ async function download(button, work) {
 
 function openDocuments(graduate, trigger) {
   const body = el("div", { class: "alumni-documents" });
-  const status = el("p", { role: "status", class: "text-sm" });
+  const status = el("p", { role: "status", class: "text-sm", tabindex: "-1" });
   const view = el("div", { class: "alumni-documents" });
   body.append(status, view);
   const close = openModal({
@@ -50,7 +52,7 @@ function openDocuments(graduate, trigger) {
   title.focus();
   modal.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
-    const controls = [...modal.querySelectorAll("button:not(:disabled)")];
+    const controls = [...modal.querySelectorAll("button:not(:disabled), select:not(:disabled), textarea:not(:disabled)")];
     const focused = controls.indexOf(document.activeElement);
     if (event.shiftKey ? focused <= 0 : focused === controls.length - 1) {
       event.preventDefault();
@@ -80,7 +82,17 @@ function openDocuments(graduate, trigger) {
     const certificateList = Object.entries(CERTIFICATE_TYPES).map(([type, label]) => {
       const issued = certificates?.find((item) => item.type === type);
       const action = issued
-        ? button("Reprint PDF", (event) => download(event.currentTarget, () => downloadAlumniCertificate(issued)))
+        ? button("Reprint PDF", (event) => download(event.currentTarget, async () => {
+          const hasSavedBranding = Object.hasOwn(issued, "logoUrl");
+          const school = hasSavedBranding ? undefined
+            : await getSchoolSettings(undefined, true).catch(() => getSchoolSettings()).catch(() => undefined);
+          // Older snapshots predate the learner identifier. Supplement their printout from the graduate record.
+          const printRecord = Object.hasOwn(issued, "learnerIdentifier") ? issued : {
+            ...issued, learnerIdentifier: learnerIdentifier(graduate),
+            admissionDate: issued.admissionDate ?? graduate.admissionDate,
+          };
+          await downloadAlumniCertificate(printRecord, school);
+        }))
         : button("Review & Issue", () => reviewCertificate(type));
       action.setAttribute("aria-label", (issued ? "Reprint " : "Review and issue ") + label);
       return recordRow(label, issued ? `${issued.number} · ${formatCertificateDate(issued.issuedAt)}` : "Available to issue", action);
@@ -119,39 +131,65 @@ function openDocuments(graduate, trigger) {
   function reviewCertificate(type) {
     status.textContent = "";
     const reviewTitle = heading(CERTIFICATE_TYPES[type]);
+    const identifier = String(learnerIdentifier(graduate)).trim();
+    const leavingDate = graduate.graduatedAt ||
+      [...(graduate.statusHistory || [])].reverse().find(({ status }) => status === "graduated")?.at;
     const fields = [
       ["Learner", graduate.fullName],
-      ["Admission number", graduate.admissionNumber],
+      identifier ? ["Assessment number / UPI", identifier] : ["Admission number", graduate.admissionNumber],
+      ["Enrollment date", formatCertificateDate(graduate.admissionDate, "")],
       ["Class at graduation", [graduate.grade, graduate.stream].filter(Boolean).join(" · ")],
-      ["Graduation year", graduate.graduationYear],
+      ["Date left", formatCertificateDate(leavingDate, "")],
     ];
-    const back = button("Back to Documents", () => { showDocuments(); view.querySelector("h4").focus(); });
+    const conduct = el("select", { id: "certificate-conduct" }, [
+      el("option", { value: "" }, "Leave out"),
+      ...CONDUCT_OPTIONS.map((value) => el("option", { value }, value)),
+    ]);
+    const remarks = el("textarea", {
+      id: "certificate-remarks", rows: "3", maxlength: String(REMARKS_LIMIT),
+      "aria-describedby": "certificate-remarks-count",
+      placeholder: "Optional short comment from the Head Teacher",
+    });
+    const count = el("small", { id: "certificate-remarks-count", class: "text-muted" }, `0 of ${REMARKS_LIMIT} characters`);
+    remarks.addEventListener("input", () => {
+      count.textContent = `${remarks.value.length} of ${REMARKS_LIMIT} characters`;
+    });
+    const back = button("Back to Documents", () => {
+      status.textContent = "";
+      showDocuments();
+      view.querySelector("h4").focus();
+    });
     const issue = button("Issue Certificate", async () => {
       const restore = busyButton(issue, "Issuing…");
-      back.disabled = true;
+      back.disabled = conduct.disabled = remarks.disabled = true;
       status.textContent = "";
       try {
-        const certificate = await issueAlumniCertificate(graduate, type);
+        const certificate = await issueAlumniCertificate(graduate, type, {
+          conduct: conduct.value, remarks: remarks.value.replace(/\s+/g, " ").trim(),
+        });
         if (!body.isConnected) return;
         certificates = [...certificates.filter(({ type: current }) => current !== type), certificate];
         showDocuments();
         status.textContent = `Certificate ${certificate.number} is ready to download and sign.`;
-        status.tabIndex = -1;
         status.focus();
       } catch (error) {
+        if (!body.isConnected) return;
         status.textContent = error.code === "permission-denied"
-          ? "Your account couldn’t issue this certificate. Ask your school administrator to check access."
+          ? "Firestore rejected the certificate save. Your conduct and remarks are still here. You can retry or ask your school administrator for help."
           : error.message || "Couldn’t issue the certificate. Please try again.";
+        status.focus();
       } finally {
         restore();
-        back.disabled = false;
+        back.disabled = conduct.disabled = remarks.disabled = false;
       }
     }, true);
     view.replaceChildren(
       reviewTitle,
       el("dl", { class: "alumni-certificate-review" }, fields.map(([label, value]) =>
         el("div", {}, [el("dt", {}, label), el("dd", {}, value == null || value === "" ? "Not recorded" : String(value))]))),
-      el("p", { class: "text-sm" }, "Confirm the details before issuing. Reprints use this saved record. Sign and stamp the printed certificate."),
+      el("div", { class: "field" }, [el("label", { for: conduct.id }, "Conduct"), conduct]),
+      el("div", { class: "field" }, [el("label", { for: remarks.id }, "Remarks"), remarks, count]),
+      el("p", { class: "text-sm" }, "Confirm everything before issuing. It cannot be changed here afterwards, and reprints use this saved record. Sign and stamp the printed certificate."),
       el("div", { class: "alumni-document-actions" }, [back, issue]),
     );
     reviewTitle.focus();

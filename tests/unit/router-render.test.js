@@ -4,6 +4,9 @@ const state = vi.hoisted(() => ({
   profile: vi.fn(), school: vi.fn(), refreshSchool: vi.fn(), gate: vi.fn(), mountShell: vi.fn(),
   supportView: vi.fn(), dashboardView: vi.fn(), dashboardInit: vi.fn(), fatalError: vi.fn(),
   assetSession: vi.fn(), inlineError: vi.fn(), reportError: vi.fn(),
+  reportRenderer: vi.fn(),
+  reportMode: "midterm",
+  reportScore: 74,
 }));
 
 vi.mock("../../js/services/auth.service.js", () => ({
@@ -16,7 +19,36 @@ vi.mock("../../js/components/shell.js", () => ({ renderShell: state.mountShell, 
 vi.mock("../../js/components/auth-gate.js", () => ({
   renderApprovalGate: vi.fn(), renderTwoFactorGate: vi.fn(), renderDeviceLimitGate: vi.fn(), renderRegistrationErrorGate: vi.fn(),
 }));
-vi.mock("../../js/services/subscription.service.js", () => ({ getSubscriptionState: () => ({ active: true }) }));
+vi.mock("../../js/services/subscription.service.js", () => ({
+  getSubscriptionState: () => ({ active: true }),
+  isStarterPlan: () => true,
+}));
+vi.mock("../../js/services/student-photo.js", () => ({ loadStudentPhoto: vi.fn() }));
+vi.mock("../../js/services/academic.service.js", () => ({
+  listClasses: async () => [{ grade: "Grade 7", streams: [] }],
+}));
+vi.mock("../../js/services/settings.service.js", () => ({
+  getSchoolSettings: async () => ({
+    schoolName: "Example Academy", currentAcademicYear: "2027", currentTerm: "Term 1",
+    closingDate: "2027-04-02", openingDate: "2027-04-12",
+  }),
+}));
+vi.mock("../../js/services/teacher.service.js", () => ({ listTeachers: async () => [] }));
+vi.mock("../../js/services/grading.service.js", () => ({
+  REPORT_MODES: ["midterm", "endterm", "average"],
+  listResultsByPeriod: async () => [{
+    fullName: "Sample Learner", studentId: "learner", admissionNumber: "008", grade: "Grade 7",
+    term: "Term 1", academicYear: "2027", reportMode: state.reportMode, overallPosition: 1, classSize: 1,
+    computedAt: "2027-02-12",
+    meanMarks: state.reportScore, meanGrade: "ME1", totalMarks: state.reportScore, totalOutOf: 100, totalPoints: 6,
+    subjects: [{ code: "MATH", name: "Mathematics", average: state.reportScore, grade: "ME1", points: 6, position: 1 }],
+  }],
+  listResultsForStudent: async () => [],
+  listReportHistories: async (ids) => ids.map(() => []),
+  summarizeSavedModes: () => [{ reportMode: state.reportMode, count: 1, latestComputedAt: 0 }],
+  reportModeLabel: mode => mode.toUpperCase(),
+  positionScopeLabel: () => "Overall Position",
+}));
 vi.mock("../../js/services/workspace-asset-session.js", () => ({ ensureWorkspaceAssetSession: state.assetSession }));
 vi.mock("../../js/error-handler.js", () => ({
   showFatalError: state.fatalError, renderInlineError: state.inlineError, reportError: state.reportError,
@@ -24,6 +56,9 @@ vi.mock("../../js/error-handler.js", () => ({
 vi.mock("../../views/login.js", () => ({ render: () => document.createElement("form") }));
 vi.mock("../../views/support.js", () => ({ render: state.supportView, init: undefined }));
 vi.mock("../../views/dashboard.js", () => ({ render: state.dashboardView, init: state.dashboardInit }));
+vi.mock("html2canvas-pro", () => ({
+  default: state.reportRenderer,
+}));
 
 import { renderRoute } from "../../js/router.js";
 import { renderRegistrationErrorGate } from "../../js/components/auth-gate.js";
@@ -31,6 +66,13 @@ import { stopShellListeners } from "../../js/components/shell.js";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  state.reportMode = "midterm";
+  state.reportScore = 74;
+  state.reportRenderer.mockImplementation(async () => ({
+    width: 2520,
+    height: 3300,
+    toBlob: done => done(new Blob(["canvas image"], { type: "image/jpeg" })),
+  }));
   history.replaceState(null, "", "/app/#/support");
   document.body.innerHTML = '<div id="app"></div>';
   state.profile.mockReturnValue({ uid: "staff", role: "admin", schoolId: "school" });
@@ -53,11 +95,129 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Routing during startup", () => {
+  it("keeps a slow view pending with a status message past the old render deadline", async () => {
+    vi.useFakeTimers();
+    state.school.mockReturnValue({ id: "school" });
+    let finish;
+    state.supportView.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const rendering = renderRoute();
+    await vi.waitFor(() => expect(state.supportView).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(document.querySelector(".slow-operation-notice").textContent).toContain("connection is slow");
+    expect(state.inlineError).not.toHaveBeenCalled();
+
+    const content = document.createElement("section");
+    content.textContent = "Support tickets";
+    finish(content);
+    await rendering;
+    expect(document.querySelector("main").textContent).toBe("Support tickets");
+    expect(document.querySelector(".slow-operation-notice")).toBeNull();
+  });
+
+  it.each(["midterm", "endterm"])("opens a %s report with the matching calendar and downloads its PDF", async (mode) => {
+    state.reportMode = mode;
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    await renderRoute();
+    expect(state.inlineError).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody")?.textContent).toContain("Sample Learner"));
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")?.textContent).toContain("Example Academy"));
+    const card = document.querySelector(".report-card");
+    if (mode === "midterm") {
+      expect(card.querySelector(".report-card__dates")).toBeNull();
+      expect(card.querySelector(".report-card__sign-line").textContent).toContain("12 Feb 2027");
+      [...document.querySelectorAll(".single-card-view button")]
+        .find(button => button.textContent.includes("Auto-Generate Remarks")).click();
+      const remarks = [...card.querySelectorAll("textarea")].map((field) => field.value).join(" ");
+      expect(remarks).not.toMatch(/next term|last term|holiday/i);
+    } else {
+      expect(card.querySelector(".report-card__dates").textContent).toContain("School Closes On: 02 Apr 2027");
+      expect(card.querySelector(".report-card__dates").textContent).toContain("Next Term Begins: 12 Apr 2027");
+    }
+    [...document.querySelectorAll(".single-card-view button")]
+      .find(button => button.textContent.includes("Download PDF")).click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
+    const bytes = await createUrl.mock.calls[0][0].arrayBuffer();
+    expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
+
+  it("re-enables the PDF action after a render failure and downloads on retry", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    state.reportRenderer.mockRejectedValueOnce(new Error("The document renderer timed out."));
+    history.replaceState(null, "", "/app/#/reports");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    await renderRoute();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody button")).toBeTruthy());
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")).toBeTruthy());
+    const button = [...document.querySelectorAll(".single-card-view button")]
+      .find((element) => element.textContent.includes("Download PDF"));
+    button.click();
+    expect(button.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector(".report-card-download-status").textContent).toContain("retry"));
+    expect(button.disabled).toBe(false);
+    expect(document.querySelectorAll(".report-card")).toHaveLength(1);
+    expect(download).not.toHaveBeenCalled();
+
+    button.click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
+    expect(button.disabled).toBe(false);
+    expect(document.querySelector(".report-card-download-status").textContent).toBe("");
+    expect(state.reportRenderer).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks for a correction before printing an open card and keeps the remark draft", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const print = vi.fn(() => {
+      const card = document.querySelector(".report-card");
+      expect(card.textContent).toContain("89.00%");
+      expect(card.querySelector("textarea").value).toBe("Draft teacher remark");
+    });
+    vi.stubGlobal("print", print);
+
+    await renderRoute();
+    await vi.waitFor(() => expect(document.querySelector(".reports-table tbody button")).toBeTruthy());
+    document.querySelector(".reports-table tbody button").click();
+    await vi.waitFor(() => expect(document.querySelector(".report-card")?.textContent).toContain("74.00%"));
+    document.querySelector(".report-card textarea").value = "Draft teacher remark";
+    state.reportScore = 89;
+    [...document.querySelectorAll(".single-card-view button")]
+      .find(button => button.textContent.endsWith("Print")).click();
+    await vi.waitFor(() => expect(print).toHaveBeenCalledOnce());
+    expect(print.mock.results[0].type).toBe("return");
+  });
+
+  it("restores the ZIP icon element after downloading the class reports", async () => {
+    state.school.mockReturnValue({ id: "school" });
+    history.replaceState(null, "", "/app/#/reports");
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await renderRoute();
+    const findZip = () => [...document.querySelectorAll("button")].find((item) => item.textContent.endsWith("Download All (ZIP)"));
+    await vi.waitFor(() => expect(findZip()).toBeTruthy());
+    const button = findZip();
+    button.click();
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 8000 });
+    expect(createUrl.mock.calls[0][0].type).toBe("application/zip");
+    expect(button.querySelector(".material-symbols-rounded")?.textContent).toBe("folder_zip");
+    expect(button.disabled).toBe(false);
+  });
+
   it("forwards a legacy platform ticket link without mounting the school shell", async () => {
     const redirect = vi.spyOn(location, "replace").mockImplementation(() => {});
     history.replaceState(null, "", "/app/#/platform-tickets?ticket=case-42");

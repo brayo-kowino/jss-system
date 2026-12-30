@@ -207,7 +207,7 @@ export function buildMascotSvg({ type = "academics", width = 165, height = 150, 
           </g>
         ` : ""}
 
-        <!-- Graduation Cap (Mortarboard) -->
+        <!-- Graduation Cap -->
         <g transform="rotate(-5 110 58)">
           <rect x="95" y="56" width="30" height="13" rx="4" fill="var(--color-primary-900)" />
           <polygon points="110,36 154,50 110,61 66,50" fill="var(--color-gold)" stroke="var(--color-primary-900)" stroke-width="1.5" />

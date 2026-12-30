@@ -174,7 +174,7 @@ function decodeJwtJson(b64url: string): any {
 // expired, wrong-project, or fails signature verification - the subscription
 // endpoints need the caller's uid to look up their role/schoolId from their
 // own users/{uid} doc, not just proof that *someone* is signed in.
-export async function verifyFirebaseIdToken(idToken: string, { workspace = false } = {}): Promise<string | null> {
+export async function verifyFirebaseIdToken(idToken: string, { workspace = false, requiredRole = "" } = {}): Promise<string | null> {
   if (!idToken) return null;
   const parts = idToken.split(".");
   if (parts.length !== 3) return null;
@@ -222,6 +222,7 @@ export async function verifyFirebaseIdToken(idToken: string, { workspace = false
     profileRequest,
     workspace ? getFirebaseAccount(accessToken, payload.sub) : null,
   ]);
+  if (requiredRole && profile?.role !== requiredRole) return null;
   if (workspace && (
     profile?.mustChangePassword || !account || account.disabled ||
     !(Number(account.validSince || 0) <= payload.auth_time) || payload.exp <= Date.now() / 1000

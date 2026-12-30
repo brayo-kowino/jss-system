@@ -12,6 +12,11 @@ export const CERTIFICATE_TYPES = {
   graduation: "Graduation Certificate",
 };
 
+export function learnerIdentifier(learner) {
+  const assessment = learner.kcpeNumber ?? "";
+  return assessment === "" ? learner.upi ?? "" : assessment;
+}
+
 function officeSchool() {
   const schoolId = getCurrentSchoolId();
   if (!schoolId || !ALUMNI_ROLES.includes(getCurrentProfile()?.role)) {
@@ -80,7 +85,7 @@ export async function listAlumniCertificates(studentId) {
   return certificates.filter((snapshot) => snapshot.exists()).map((snapshot) => snapshot.data());
 }
 
-export async function issueAlumniCertificate(graduate, type) {
+export async function issueAlumniCertificate(graduate, type, { conduct = "", remarks = "" } = {}) {
   const schoolId = officeSchool();
   const issuer = getCurrentProfile();
   if (!Object.hasOwn(CERTIFICATE_TYPES, type)) throw new Error("Choose a certificate type.");
@@ -101,17 +106,30 @@ export async function issueAlumniCertificate(graduate, type) {
       throw new Error("This graduate record is no longer available. Refresh Alumni and try again.");
     }
     if (!source.fullName) throw new Error("Add the learner’s full name before issuing a certificate.");
+    const identifier = learnerIdentifier(source);
     if (source.fullName !== graduate.fullName || (source.admissionNumber ?? "") !== (graduate.admissionNumber ?? "") ||
+        identifier !== learnerIdentifier(graduate) ||
+        toDate(source.admissionDate)?.valueOf() !== toDate(graduate.admissionDate)?.valueOf() ||
         (source.grade ?? "") !== (graduate.grade ?? "") || (source.stream ?? "") !== (graduate.stream ?? "") ||
         (source.graduationYear ?? "") !== (graduate.graduationYear ?? "")) {
       throw new Error("The learner’s details changed after you opened the certificate. Refresh Alumni and review them again.");
     }
     const schoolName = school.schoolName || school.name || "";
     if (!schoolName) throw new Error("Set the school name in School Settings before issuing a certificate.");
+    const graduation = [...(source.statusHistory || [])].reverse().find(({ status }) => status === "graduated");
     transaction.set(reference, {
       studentId, alumniId: alumniId || "", type, schoolName,
-      fullName: source.fullName, admissionNumber: source.admissionNumber ?? "",
+      fullName: source.fullName, admissionNumber: source.admissionNumber ?? "", learnerIdentifier: identifier,
       grade: source.grade ?? "", stream: source.stream ?? "", graduationYear: source.graduationYear ?? "",
+      logoUrl: school.logoUrl || school.logo || "",
+      address: school.address || "",
+      motto: school.motto || "",
+      principalName: school.principalName || "",
+      principalTitle: school.principalTitle || "Principal",
+      admissionDate: source.admissionDate || null,
+      leavingDate: source.graduatedAt || graduation?.at || null,
+      conduct: String(conduct).trim().slice(0, 40),
+      remarks: String(remarks).trim().slice(0, 180),
       number: (type === "leaving" ? "LC-" : "GC-") + auditRef.id.toUpperCase(),
       issuedBy: issuer.uid, issuedAt: serverTimestamp(),
     });

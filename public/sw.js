@@ -125,14 +125,12 @@ function isNavigationRequest(request) {
 }
 
 async function networkFirst(request, cacheName) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
   try {
-    const response = await fetch(request, { signal: controller.signal });
+    const response = await fetch(request);
     if (response.status < 500) return response;
   } catch {
     // A network outage must never replace or evict the last complete build.
-  } finally { clearTimeout(timer); }
+  }
   const cache = await caches.open(cacheName);
   return (await cache.match(APP_SHELL_URL, { ignoreVary: true })) || offlineFirstVisitResponse();
 }
@@ -175,13 +173,14 @@ function offlineImageFallbackResponse() {
   });
 }
 
-async function cacheFirst(request, cacheName) {
+async function cacheFirst(event, cacheName) {
+  const { request } = event;
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request, { ignoreVary: true, ignoreSearch: true });
   if (cached) return cached;
   try {
     const response = await fetch(request);
-    if (response && response.ok) cache.put(request, response.clone());
+    if (response?.ok) event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
     return response;
   } catch (err) {
     const url = new URL(request.url);
@@ -191,6 +190,31 @@ async function cacheFirst(request, cacheName) {
         : offlineImageFallbackResponse();
     }
     throw err;
+  }
+}
+
+// Only versioned public school logos qualify. The upload service returns a
+// new URL when a logo changes, so a new logo never matches an old cache entry.
+function isPublicSchoolLogo(request, url) {
+  return request.destination === "image" && !url.search &&
+    /^\/xtselsxh\/image\/upload\/v\d+\/schools\/[\w-]+\/logo\/[\w-]+\.(png|jpe?g|webp|gif|svg|avif|ico)$/i.test(url.pathname);
+}
+
+async function schoolLogo(event) {
+  const { request } = event;
+  const cache = await caches.open(RUNTIME_CACHE).catch(() => null);
+  const cached = await cache?.match(request).catch(() => null);
+  if (cached) return cached;
+  try {
+    // CORS lets us check the response before storing it, even when the image
+    // element made a no-cors request.
+    const response = await fetch(request, { mode: "cors", credentials: "omit", redirect: "error" });
+    if (cache && response.ok && response.headers.get("content-type")?.startsWith("image/")) {
+      event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+    }
+    return response;
+  } catch {
+    return fetch(request, { cache: "no-store" }).catch(offlineImageFallbackResponse);
   }
 }
 
@@ -215,17 +239,21 @@ async function workspaceAsset(event) {
   return response;
 }
 
-async function staleWhileRevalidate(request, cacheName) {
+async function staleWhileRevalidate(event, cacheName) {
+  const { request } = event;
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request, { ignoreVary: true, ignoreSearch: true });
   const networkPromise = fetch(request)
     .then((response) => {
-      if (response && response.ok) cache.put(request, response.clone());
+      if (response?.ok) event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
       return response;
     })
     .catch(() => null);
 
-  if (cached) return cached;
+  if (cached) {
+    event.waitUntil(networkPromise);
+    return cached;
+  }
   const networkResponse = await networkPromise;
   if (networkResponse) return networkResponse;
 
@@ -272,15 +300,17 @@ self.addEventListener("fetch", (event) => {
   // Cloudinary, subscription functions) goes straight to the network.
   if (url.origin !== self.location.origin) {
     if (url.hostname === "res.cloudinary.com") {
-      event.respondWith(fetch(request, { cache: "no-store" }).catch(() => offlineAvatarFallbackResponse()));
+      event.respondWith(isPublicSchoolLogo(request, url)
+        ? schoolLogo(event)
+        : fetch(request, { cache: "no-store" }).catch(offlineAvatarFallbackResponse));
       return;
     }
     if (BUILD_ASSETS.includes(url.href)) {
-      event.respondWith(cacheFirst(request, STATIC_CACHE));
+      event.respondWith(cacheFirst(event, STATIC_CACHE));
       return;
     }
     if (CACHEABLE_CROSS_ORIGIN_HOSTS.has(url.hostname) && (url.pathname.startsWith("/firebasejs/") || url.pathname.startsWith("/npm/"))) {
-      event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
+      event.respondWith(staleWhileRevalidate(event, RUNTIME_CACHE));
     }
     return;
   }
@@ -322,11 +352,11 @@ self.addEventListener("fetch", (event) => {
     (url.pathname.startsWith("/assets/") && /-[a-zA-Z0-9_-]{6,}\.(js|css|png|woff2)$/.test(url.pathname)) ||
     url.pathname.startsWith("/fonts/")
   ) {
-    event.respondWith(cacheFirst(request, STATIC_CACHE));
+    event.respondWith(cacheFirst(event, STATIC_CACHE));
     return;
   }
 
   // Everything else same-origin (unhashed icons/images, site.webmanifest) -
   // fine to serve stale-then-refresh rather than blocking on network.
-  event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
+  event.respondWith(staleWhileRevalidate(event, RUNTIME_CACHE));
 });

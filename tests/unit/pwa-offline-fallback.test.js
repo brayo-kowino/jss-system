@@ -55,7 +55,7 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
     expect(content).toContain("cdn.jsdelivr.net");
   });
 
-  function loadProtectedAsset(fetch, cache) {
+  function loadFetch(request, fetch, cache) {
     const origin = "https://eeskia.test";
     const handlers = new Map();
     runInNewContext(readFileSync(swPath, "utf8"), {
@@ -67,13 +67,86 @@ describe("PWA Offline Assets & Service Worker Precache", () => {
       fetch, URL, Response,
     });
     const event = {
-      request: new Request(origin + "/assets/build/dashboard-fixture.js"),
+      request,
       respondWith: vi.fn(),
       waitUntil: vi.fn(),
     };
     handlers.get("fetch")(event);
     return event;
   }
+
+  function loadProtectedAsset(fetch, cache) {
+    return loadFetch(new Request("https://eeskia.test/assets/build/dashboard-fixture.js"), fetch, cache);
+  }
+
+  it("keeps waiting for a slow app navigation and uses the cached shell on a failed request", async () => {
+    vi.useFakeTimers();
+    try {
+      let respond;
+      const fetch = vi.fn(() => new Promise(resolve => { respond = resolve; }));
+      const cache = { match: vi.fn(async () => new Response("cached shell")) };
+      const request = new Request("https://eeskia.test/app/", { headers: { accept: "text/html" } });
+      const result = loadFetch(request, fetch, cache).respondWith.mock.calls[0][0];
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(cache.match).not.toHaveBeenCalled();
+      respond(new Response("network shell"));
+      expect(await (await result).text()).toBe("network shell");
+
+      fetch.mockRejectedValueOnce(new TypeError("Network disconnected"));
+      const fallback = loadFetch(request, fetch, cache).respondWith.mock.calls[0][0];
+      expect(await (await fallback).text()).toBe("cached shell");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function cloudinaryImage(path) {
+    const request = new Request("https://res.cloudinary.com/xtselsxh/image/" + path);
+    Object.defineProperty(request, "destination", { value: "image" });
+    return request;
+  }
+
+  it("reuses a public school logo until its versioned URL changes", async () => {
+    const images = new Map();
+    const cache = {
+      match: async (request) => images.get(request.url),
+      put: async (request, response) => images.set(request.url, response),
+    };
+    const fetch = vi.fn(async () => new Response("logo", { headers: { "content-type": "image/png" } }));
+    const original = cloudinaryImage("upload/v123/schools/S/logo/seal.png");
+    const first = loadFetch(original, fetch, cache);
+    await first.respondWith.mock.calls[0][0];
+    await first.waitUntil.mock.calls[0][0];
+
+    const repeat = loadFetch(original, fetch, cache);
+    await repeat.respondWith.mock.calls[0][0];
+    expect(fetch).toHaveBeenCalledOnce();
+
+    const replacement = cloudinaryImage("upload/v124/schools/S/logo/seal.png");
+    const updated = loadFetch(replacement, fetch, cache);
+    await updated.respondWith.mock.calls[0][0];
+    expect(fetch).toHaveBeenLastCalledWith(replacement, expect.objectContaining({ credentials: "omit" }));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not store Cloudinary student photos", async () => {
+    const cache = { match: vi.fn(), put: vi.fn() };
+    const fetch = vi.fn(async () => new Response("image", { headers: { "content-type": "image/jpeg" } }));
+    const photo = cloudinaryImage("authenticated/v123/schools/S/students/learner/photo.jpg");
+    await loadFetch(photo, fetch, cache).respondWith.mock.calls[0][0];
+    expect(fetch).toHaveBeenCalledWith(photo, { cache: "no-store" });
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("returns a fetched asset even if writing the browser cache fails", async () => {
+    const request = new Request("https://eeskia.test/assets/logo.png");
+    const fetch = vi.fn(async () => new Response("logo"));
+    const cache = { match: vi.fn(), put: vi.fn().mockRejectedValue(new Error("Cache write failed")) };
+    const event = loadFetch(request, fetch, cache);
+    const response = await event.respondWith.mock.calls[0][0];
+    await expect(event.waitUntil.mock.calls[0][0]).resolves.toBeUndefined();
+    expect(await response.text()).toBe("logo");
+  });
 
   it("retries a temporary protected asset failure before returning the module", async () => {
     const fetch = vi.fn()

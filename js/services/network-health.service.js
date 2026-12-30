@@ -12,6 +12,7 @@
 
 import { offlineState, disconnected } from "./offline-store.js";
 import { connectionQuality } from "./connectivity.js";
+import { waitForConnection } from "./connection-wait.js";
 
 export const OFFLINE_NUDGE_AFTER_MS = 30 * 60 * 1000; // 30 minutes
 export const LAST_ONLINE_KEY = "jss_last_online_at";
@@ -126,21 +127,19 @@ export async function triggerSyncCheck() {
   currentState.status = "syncing";
   currentState.isSyncing = true;
   notify();
-  let timer;
   let success = false;
   try {
-    const wait = async () => {
+    await waitForConnection(async () => {
       const [{ waitForPendingWrites }, cfg] = await Promise.all([
         import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"),
         import("../firebase-config.js"),
       ]);
       await waitForPendingWrites(cfg.db);
-    };
-    await Promise.race([wait(), new Promise((_, reject) => { timer = setTimeout(reject, 4000); })]);
+    });
     success = !disconnected() && !offlineState().pending && !offlineState().suspended && !window.__eeskiaEmergencyLockdown;
   } catch {
     // No acknowledgement. Keep the previous successful timestamp.
-  } finally { clearTimeout(timer); }
+  }
   if (id !== checkId) return { success: false, lastSyncedAt: currentState.lastSyncedAt };
   if (success) {
     currentState.lastSyncedAt = Date.now();

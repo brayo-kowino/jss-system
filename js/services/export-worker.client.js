@@ -3,6 +3,9 @@
 // fallback when Web Workers are unavailable, disabled, or in test environments.
 // ==========================================================================
 
+import { showSlowOperation } from "../components/slow-operation.js";
+import { waitForAsset } from "./connection-wait.js";
+
 let workerInstance = null;
 let msgId = 0;
 const pendingCallbacks = new Map();
@@ -20,11 +23,12 @@ function getWorker() {
   if (!isWorkerSupported()) return null;
   if (!workerInstance) {
     try {
-      workerInstance = new Worker(
+      const worker = new Worker(
         new URL("../workers/export.worker.js", import.meta.url),
         { type: "module" }
       );
-      workerInstance.onmessage = (e) => {
+      workerInstance = worker;
+      worker.onmessage = (e) => {
         const { id, type, buffer, rawTable, error, percent, currentFile } = e.data || {};
         const callbacks = pendingCallbacks.get(id);
         if (!callbacks) return;
@@ -39,8 +43,15 @@ function getWorker() {
           callbacks.reject(new Error(error || "Worker operation failed"));
         }
       };
-      workerInstance.onerror = (err) => {
-        console.warn("Export worker error, will fall back to main thread:", err);
+      worker.onerror = (err) => {
+        if (worker !== workerInstance) return;
+        err.preventDefault();
+        worker.terminate();
+        workerInstance = null;
+        for (const callbacks of pendingCallbacks.values()) {
+          callbacks.reject(new Error(err.message || "Export worker did not start."));
+        }
+        pendingCallbacks.clear();
       };
     } catch (err) {
       console.warn("Failed to instantiate Export worker, falling back:", err);
@@ -58,7 +69,11 @@ function getWorker() {
  * @param {Function} [onProgress] - callback({ percent, currentFile })
  * @returns {Promise<Blob>}
  */
-export async function packZipWithWorker(files, onProgress) {
+export function packZipWithWorker(files, onProgress) {
+  return showSlowOperation(() => packZip(files, onProgress));
+}
+
+async function packZip(files, onProgress) {
   const worker = getWorker();
   if (worker) {
     try {
@@ -73,6 +88,7 @@ export async function packZipWithWorker(files, onProgress) {
           return { name: f.name, data };
         })
       );
+      if (worker !== workerInstance) throw new Error("Export worker did not start.");
 
       const transferables = serializableFiles.map((f) => f.data);
       const id = ++msgId;
@@ -92,14 +108,14 @@ export async function packZipWithWorker(files, onProgress) {
           },
           transferables
         );
-      });
+      }).finally(() => pendingCallbacks.delete(id));
     } catch (err) {
       console.warn("Worker zip packing failed, falling back to main thread:", err);
     }
   }
 
   // Main thread fallback
-  const JSZip = await import("jszip").then((m) => m.default || m);
+  const JSZip = await waitForAsset(() => import("jszip")).then((m) => m.default || m);
   const zip = new JSZip();
   for (const f of files) {
     zip.file(f.name, f.data);

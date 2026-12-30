@@ -98,6 +98,7 @@
 
   --ease: cubic-bezier(.4, 0, .2, 1);
   --container: 1240px;
+  --landing-header-height: 65px;
 }
 
 * { box-sizing: border-box; }
@@ -194,14 +195,12 @@ ul { margin: 0; padding: 0; list-style: none; }
   transition: box-shadow 220ms var(--ease), border-color 220ms var(--ease), background 220ms var(--ease);
 }
 .site-header.is-scrolled { background: rgba(255, 255, 255, 0.96); box-shadow: var(--shadow-sm); }
-.nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding-block: 7px; }
+.nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(var(--landing-header-height) - 1px); padding-block: 7px; }
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand__mark { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); padding: 4px; background: var(--navy-900); }
-.brand__mark img { width: 100%; height: 100%; object-fit: contain; filter: invert(1) brightness(2); }
-.brand__word { font-family: var(--font-display); font-size: 1.4rem; font-weight: 700; color: var(--navy-900); }
-.nav > .brand { flex-shrink: 0; gap: 8px; }
-.nav .brand__mark { width: 36px; height: 36px; flex-shrink: 0; }
-.nav .brand__word { font-size: 1.3rem; }
+.brand__mark { flex: none; filter: drop-shadow(0 2px 3px rgba(11, 37, 69, .24)); }
+.brand__word { font: 800 1.4rem/1 var(--font-body); letter-spacing: -.055em; color: var(--navy-900); }
+.nav > .brand { flex-shrink: 0; }
+.site-footer .brand__word { color: var(--white); }
 
 .nav__links { display: flex; align-items: center; gap: 4px; }
 .nav__links a, .nav__action-link { padding: 10px 12px; border-radius: 8px; color: var(--ink); font-size: 0.84rem; font-weight: 800; line-height: 1.3; white-space: nowrap; transition: background 180ms var(--ease), color 180ms var(--ease); }
@@ -251,56 +250,107 @@ ul { margin: 0; padding: 0; list-style: none; }
   .nav__links { transition: none; }
 }
 
+#main { scroll-margin-top: var(--landing-header-height); }
+.landing-content { position: relative; z-index: 1; background: var(--cream); }
+
 .hero {
-  padding: clamp(30px, 4.2vw, 54px) 0 clamp(32px, 4.2vw, 56px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: clamp(545px, 74svh, 760px);
+  padding-block: clamp(84px, 9vw, 126px);
   overflow: clip;
+  background: #0b2037;
+  color: var(--white);
+}
+.hero__media, .hero__media img, .hero__media video, .hero__media::after { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero__media { z-index: -1; pointer-events: none; }
+.hero__media img, .hero__media video { display: block; object-fit: cover; object-position: center; }
+.hero__media video { opacity: 0; }
+.hero__media video.is-ready { opacity: 1; }
+.hero__media::after {
+  content: "";
   background:
-    radial-gradient(ellipse at 82% 22%, rgba(30,111,181,0.12), transparent 48%),
-    linear-gradient(120deg, var(--cream), #f9f6ed 53%, #f3f6fa);
+    radial-gradient(ellipse at center, rgb(7 22 40 / 77%), rgb(7 22 40 / 50%) 57%, rgb(7 22 40 / 19%)),
+    linear-gradient(0deg, rgb(7 22 40 / 45%), rgb(7 22 40 / 13%) 40%, rgb(7 22 40 / 12%));
 }
-.hero__grid { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: clamp(26px, 4vw, 52px); align-items: center; }
-.hero-in-left { animation: fadeInLeft 800ms var(--ease) both; }
-.hero-in-right { animation: fadeInRight 800ms var(--ease) 150ms both; }
-@keyframes fadeInLeft { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes fadeInRight { from { opacity: 0; transform: translateX(40px) } to { opacity: 1; transform: translateX(0) } }
-@media (prefers-reduced-motion: reduce) { .hero-in-left, .hero-in-right { animation: none; } }
-.hero .eyebrow { color: var(--navy-700); margin-bottom: 10px; }
-.hero h1 { font: 800 clamp(2.3rem, 4.4vw, 3.65rem)/1.07 var(--font-body); letter-spacing: -.055em; text-wrap: balance; }
-.hero h1 em.underlined {font-style: normal; color: var(--navy-700); text-decoration: underline; text-decoration-color: #d4af37; text-decoration-thickness: 4px; text-underline-offset: 6px; }
-.hero p.lead { margin-top: 14px; font-size: clamp(1rem, 1.4vw, 1.12rem); color: var(--ink-soft); max-width: 43ch; }
-.hero__ctas { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
-.hero__ctas .btn { min-height: 46px; padding: 10px 15px; border-radius: 10px; font-size: 0.88rem; }
-.hero__ctas .material-symbols-rounded { font-size: 18px; }
-.hero__trust { display: flex; gap: 8px 24px; margin-top: 20px; flex-wrap: wrap; }
-.hero__trust .num { font-family: var(--font-display); font-size: 1.32rem; color: var(--navy-900); font-weight: 700; line-height: 1.2; }
-.hero__trust .lbl { font-size: 0.76rem; color: var(--ink-soft); margin-top: 2px; font-weight: 700; }
-
-.mock { position: relative; }
-.mock__chrome { background: var(--white); border-radius: 16px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); overflow: hidden; }
-.mock__bar { display: flex; align-items: center; gap: 7px; padding: 9px 13px; background: var(--navy-900); color: var(--white); font-size: 0.78rem; font-weight: 800; }
-.mock__bar .material-symbols-rounded { color: var(--gold-soft); font-size: 17px; }
-.mock__img { display: block; width: 100%; height: auto; }
-
-.float-chip {
-  position: absolute; inset: auto 14px -14px auto; background: var(--white); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-md);
-  padding: 8px 12px; display: flex; align-items: center; gap: 8px; animation: floaty 4s ease-in-out infinite;
+.hero__content { width: 100%; text-align: center; }
+.hero h1 {
+  max-width: 20ch; margin-inline: auto; color: var(--white);
+  font: 800 clamp(2.35rem, 5.55vw, 5.1rem)/1.055 var(--font-body); letter-spacing: -.055em;
+  text-wrap: balance; text-shadow: 0 3px 32px rgb(5 16 31 / 36%);
 }
-.float-chip .ic { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 17px; background: var(--gold-soft); color: #614A11; }
-.float-chip strong { display: block; color: var(--navy-900); font-size: 0.85rem; line-height: 1.2; }
-.float-chip span.lbl { color: var(--ink-soft); font-size: 0.7rem; font-weight: 700; }
-@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
-@media (prefers-reduced-motion: reduce) { .float-chip { animation: none; } }
+.hero__mission-label {
+  margin-top: clamp(16px, 2.2vw, 26px); color: #f6ce78;
+  font: 800 clamp(1rem, 1.55vw, 1.25rem)/1.35 var(--font-body); letter-spacing: .035em;
+  text-shadow: 0 2px 16px rgb(5 16 31 / 58%);
+}
+.section-actions { display: flex; gap: 12px; margin-top: 27px; flex-wrap: wrap; }
+.section-actions .btn { min-height: 48px; padding: 10px 18px; border-radius: 10px; font-size: 0.9rem; }
+.section-actions .material-symbols-rounded { font-size: 19px; }
+.hero__video-toggle {
+  position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
+  display: grid; place-items: center; width: 48px; height: 48px; padding: 0;
+  border: 1px solid rgb(255 255 255 / 60%); border-radius: 50%; background: rgb(7 22 40 / 70%); color: var(--white);
+}
+.hero__video-toggle[hidden] { display: none; }
+.hero__video-toggle:hover { background: var(--navy-900); }
+.hero__video-toggle .material-symbols-rounded { font-variation-settings: 'FILL' 1, 'wght' 500; }
 
-@media (max-width: 760px) {
-  .hero__grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .hero h1 { font-size: clamp(2rem, 8vw, 3rem); }
-  .hero__trust { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
-  .hero .hero__ctas .btn { padding-inline: 12px; }
-  .float-chip { display: none; }
+@media (prefers-reduced-motion: no-preference) and (min-height: 620px) {
+  .hero { position: sticky; top: var(--landing-header-height); }
 }
 
-@media (max-width: 350px) {
-  .hero .hero__ctas .btn { width: 100%; }
+.product-intro {
+  padding-block: clamp(54px, 7.4vw, 104px);
+  background: radial-gradient(ellipse at 78% 45%, #224c72 0%, #122f4e 45%, #0b2037 78%);
+  color: #d8e5f1;
+}
+.product-intro__grid { display: grid; grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); gap: clamp(30px, 5vw, 68px); align-items: center; }
+.product-intro .eyebrow { color: #f2cc78; }
+.product-intro h2 { margin-top: 12px; color: var(--white); font: 800 clamp(2rem, 3.6vw, 3.15rem)/1.08 var(--font-body); letter-spacing: -.05em; text-wrap: balance; }
+.product-intro__lead { margin-top: 16px; max-width: 44ch; }
+.product-intro__link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 12px; color: #ffe5ac; font-weight: 800; }
+.product-intro__link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.product-intro__link .material-symbols-rounded { font-size: 18px; }
+.product-intro__stats { display: flex; flex-wrap: wrap; gap: 12px clamp(18px, 3vw, 34px); margin: 18px 0 0; padding-top: 18px; border-top: 1px solid rgb(216 229 241 / 26%); }
+.product-intro__stat { display: flex; flex-direction: column-reverse; }
+.product-intro__stat dt { color: #d8e5f1; font-size: .8rem; font-weight: 700; }
+.product-intro__stat dd { margin: 0; color: #ffe5ac; font: 800 1.5rem/1.2 var(--font-body); font-variant-numeric: tabular-nums; }
+.product-preview {
+  min-width: 0; margin: 0; padding: clamp(7px, 1.15vw, 14px);
+  background: linear-gradient(150deg, rgb(200 223 247 / 18%), rgb(200 223 247 / 5%));
+  border: 1px solid rgb(200 223 247 / 28%); border-radius: 21px;
+  box-shadow: 0 20px 56px rgb(4 15 29 / 28%);
+}
+.product-preview__caption { display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; margin: 11px 4px 2px; color: #d8e5f1; font-size: .82rem; }
+.product-preview__caption strong { color: var(--white); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero__content { animation: mission-arrive 760ms var(--ease) both; }
+  .product-preview.reveal { transform: translateY(32px) scale(.985); transition-duration: 740ms; transition-delay: 110ms; }
+  .product-preview.reveal.is-visible { transform: none; }
+  .product-intro .reveal:focus-within { opacity: 1; transform: none; transition: none; }
+  .product-intro__link .material-symbols-rounded { transition: transform 220ms var(--ease); }
+  .product-intro__link:is(:hover, :focus-visible) .material-symbols-rounded { transform: translateX(4px); }
+}
+@keyframes mission-arrive {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 800px) {
+  .product-intro__grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .hero { min-height: clamp(435px, 63svh, 580px); padding-block: 72px; }
+  .hero h1 { font-size: clamp(2.25rem, 9.8vw, 3.25rem); }
+  .hero__media img, .hero__media video { object-position: 58% center; }
+  .hero__media::after { background: linear-gradient(0deg, rgb(7 22 40 / 46%), rgb(7 22 40 / 77%) 33%, rgb(7 22 40 / 69%) 67%, rgb(7 22 40 / 22%)); }
+  .section-actions { gap: 8px; margin-top: 21px; }
+  .section-actions .btn { padding-inline: 13px; }
+  .hero__video-toggle { width: 44px; height: 44px; bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 
 .trust-strip { padding: 11px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--white); }
@@ -325,56 +375,80 @@ ul { margin: 0; padding: 0; list-style: none; }
 .feature-card h3 { font-size: 1.12rem; }
 .feature-card p { margin-top: 8px; color: var(--ink-soft); font-size: 0.95rem; }
 
-.tour-row { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(22px, 4vw, 44px); align-items: center; padding: 24px 0; border-bottom: 1px solid var(--line); }
-.section-head + .tour-row { padding-top: 0; }
-.tour-row:last-child { border-bottom: none; padding-bottom: 0; }
-.tour-row:nth-child(even) .tour-row__art { order: 2; }
-.tour-row h3 { font-size: 1.55rem; margin-top: 8px; }
-.tour-row p { color: var(--ink-soft); margin-top: 12px; font-size: 1.02rem; }
-.tour-row__list { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
-.tour-row__list li { display: flex; gap: 10px; align-items: flex-start; font-size: 0.98rem; color: var(--ink); font-weight: 600; }
-.tour-row__list .chk { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--blue-100); color: var(--navy-700); display: flex; align-items: center; justify-content: center; margin-top: 1px; font-size: 13px; }
+.product-tour { padding-block: clamp(50px, 7vw, 96px); background: linear-gradient(155deg, #f7f1e8, #ecf2f8); }
+.product-tour .section-head { margin-bottom: clamp(22px, 3vw, 36px); }
+.product-tour .eyebrow { color: #765a18; }
+.product-tour h2 { font: 800 clamp(2.15rem, 4.25vw, 3.6rem)/1.05 var(--font-body); letter-spacing: -.055em; }
+.tour-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 2.3vw, 30px); }
+.tour-card {
+  min-width: 0; padding: clamp(9px, 1.3vw, 16px);
+  border: 1px solid #dce5ec; border-radius: 8px; background: var(--white); box-shadow: var(--shadow-sm);
+}
+.tour-card__copy { padding: 15px 6px 5px; }
+.tour-card h3 { font: 800 clamp(1.14rem, 2.25vw, 1.5rem)/1.15 var(--font-body); letter-spacing: -.032em; }
+.tour-card p { margin-top: 6px; color: var(--ink-soft); font-size: .95rem; line-height: 1.45; }
+.tour-card__preview {
+  --preview-inset: clamp(13px, 2.4vw, 30px);
+  position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden;
+  border-radius: 13px; background: linear-gradient(145deg, #e8f0f8, #d8e5f2);
+  color: var(--navy-900); cursor: zoom-in;
+}
+.tour-card--warm .tour-card__preview { background: linear-gradient(145deg, #fbf3e1, #eee0c7); }
+.tour-card__preview img {
+  position: absolute; inset: var(--preview-inset);
+  width: calc(100% - var(--preview-inset) * 2); height: calc(100% - var(--preview-inset) * 2);
+  object-fit: contain; filter: drop-shadow(0 6px 10px rgb(11 37 69 / 15%));
+}
+.tour-card--portrait img {
+  inset: var(--preview-inset) auto auto 50%; translate: -50% 0;
+  width: 76%; max-width: 410px; height: auto;
+}
+.tour-card__zoom {
+  position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: 50%; background: var(--white); box-shadow: var(--shadow-sm);
+}
+.tour-card__zoom .material-symbols-rounded { font-size: 21px; }
+.tour-card__preview:is(:hover, :focus-visible) .tour-card__zoom { background: var(--navy-900); color: var(--white); }
 
-@media (max-width: 860px) {
-  .tour-row { grid-template-columns: 1fr; gap: 26px; }
-  .tour-row:nth-child(even) .tour-row__art { order: 0; }
+.tour-preview {
+  width: min(1040px, calc(100% - 24px)); max-height: calc(100% - 24px);
+  padding: 0; border: 1px solid var(--line); border-radius: 17px;
+  background: #eaf0f6; color: var(--navy-900); box-shadow: var(--shadow-lg); overscroll-behavior: contain;
+}
+.tour-preview::backdrop { background: rgb(7 22 40 / 76%); }
+html:has(.tour-preview[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.tour-preview__header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 9px clamp(12px, 2.7vw, 24px); background: var(--white); border-bottom: 1px solid var(--line);
+}
+.tour-preview__header h2 { font: 800 clamp(1rem, 3vw, 1.3rem)/1.2 var(--font-body); letter-spacing: -.02em; }
+.tour-preview__close {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--white); color: var(--navy-900);
+}
+.tour-preview__close:hover { background: var(--blue-100); }
+.tour-preview__pages { display: grid; gap: 16px; padding: clamp(10px, 2.8vw, 26px); }
+.tour-preview__pages img { width: 100%; height: auto; margin-inline: auto; border: 1px solid var(--line); background: var(--white); }
+.tour-preview__pages--portrait img { max-width: 760px; }
+
+@media (max-width: 640px) {
+  .tour-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-card__preview img { transition: transform 440ms var(--ease); }
+  .tour-card__preview:is(:hover, :focus-visible) img { transform: scale(1.035); }
+  .tour-card.reveal:focus-within { opacity: 1; transform: none; transition: none; }
+  @media (min-width: 641px) {
+    .tour-card.reveal:nth-child(even) { transition-delay: 100ms; }
+  }
 }
 
-.art-card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 20px; transition: transform 260ms var(--ease); }
-.art-card:hover { transform: translateY(-4px) rotate(-0.4deg); }
-.art-card__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-.art-card__head span.tag { font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); font-weight: 800; }
-.art-card__head h4 { font-family: var(--font-body); font-size: 1.02rem; color: var(--navy-900); font-weight: 700; }
-
-.bar-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 0.88rem; color: var(--ink); font-weight: 600; }
-.bar-row:last-child { border-bottom: none; }
-.bar-row .track { flex: 1; height: 8px; background: var(--cream-dim); border-radius: 999px; overflow: hidden; }
-.bar-row .fill { height: 100%; background: var(--navy-700); border-radius: 999px; }
-.pill { padding: 3px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; }
-.pill--green { background: #DEF0E2; color: var(--green); }
-.pill--gold { background: var(--gold-soft); color: #7A5E12; }
-.pill--red { background: #F7DEDC; color: #B3261E; }
-
-.grid-cal { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-.grid-cal .cell { background: var(--cream-dim); border-radius: 6px; padding: 8px 6px; text-align: center; font-size: 0.74rem; color: var(--ink-soft); font-weight: 700; }
-.grid-cal .cell strong { display: block; color: var(--navy-900); font-size: 0.88rem; margin-bottom: 3px; }
-.grid-cal .cell.active { background: var(--navy-700); color: var(--white); }
-.grid-cal .cell.active strong { color: var(--white); }
-
-.report-mini { border: 2px solid var(--navy-900); border-radius: 8px; padding: 16px; }
-.report-mini__top { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 10px; }
-.report-mini__top strong { font-family: var(--font-display); color: var(--navy-900); }
-.report-mini table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.report-mini td { padding: 6px 4px; border-bottom: 1px solid var(--line); color: var(--ink); font-weight: 600; }
-.report-mini td:last-child { text-align: right; font-weight: 800; color: var(--navy-700); }
-
-.dash-showcase { position: relative; border-radius: var(--radius-lg); overflow: visible; box-shadow: var(--shadow-lg); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.dash-showcase img { width: 100%; display: block; border-radius: var(--radius-lg); }
+.dash-showcase { position: relative; border-radius: 14px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); }
+.dash-showcase img { width: 100%; height: auto; display: block; border-radius: inherit; }
 .hotspot {
   position: absolute; width: 28px; height: 28px; border-radius: 50%;
   background: var(--gold); border: 3px solid var(--white);
-  box-shadow: 0 0 0 rgba(201,162,39,0.5), var(--shadow-sm);
-  animation: pulse 2.4s ease-out infinite; cursor: pointer;
+  box-shadow: var(--shadow-sm); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   color: var(--navy-900); padding: 0; transform: translate(-50%, -50%);
   transition: transform 200ms var(--ease), background 200ms var(--ease);
@@ -387,7 +461,10 @@ ul { margin: 0; padding: 0; list-style: none; }
   70% { box-shadow: 0 0 0 14px rgba(201,162,39,0), var(--shadow-sm); }
   100% { box-shadow: 0 0 0 0 rgba(201,162,39,0), var(--shadow-sm); }
 }
-@media (prefers-reduced-motion: reduce) { .hotspot { animation: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .product-preview.is-visible .hotspot { animation: pulse 2s ease-out 520ms 2; }
+  .product-preview.is-visible .hotspot:nth-of-type(even) { animation-delay: 760ms; }
+}
 .hotspot .tip {
   position: absolute; bottom: 130%; left: 50%; transform: translateX(-50%) translateY(6px);
   background: var(--navy-900); color: var(--white); padding: 9px 13px; border-radius: 8px;
@@ -520,7 +597,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .cta-band::before { content: ""; position: absolute; inset: 0; background: radial-gradient(40% 60% at 85% 20%, rgba(201,162,39,0.25), transparent 70%); }
 .cta-band h2 { color: var(--white); font-size: clamp(1.7rem, 3vw, 2.3rem); position: relative; }
 .cta-band p { color: #B9C9DC; margin-top: 12px; position: relative; font-size: 1.05rem; }
-.cta-band .hero__ctas { justify-content: center; position: relative; margin-top: 18px; }
+.cta-band .section-actions { justify-content: center; position: relative; margin-top: 18px; }
 
 .site-footer { background: var(--navy-900); color: #B9C9DC; padding: 36px 0 18px; }
 .footer-grid { display: grid; grid-template-columns: 1.1fr .9fr 1.35fr 1fr; gap: 30px; }
@@ -539,36 +616,36 @@ ul { margin: 0; padding: 0; list-style: none; }
 .footer-social a { min-height: 36px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; transition: background 200ms var(--ease), border-color 200ms var(--ease); }
 .footer-social a:hover { background: var(--gold); border-color: var(--gold); color: var(--navy-900); }
 
-.count { font-variant-numeric: tabular-nums; }
 </style>
 </head>
-<body>
+<body id="top">
 <a href="#main" class="skip-link">Skip to main content</a>
 
 <header class="site-header" id="siteHeader">
   <div class="container nav">
     <a href="#top" class="brand" aria-label="Eeskia home">
-      <span class="brand__mark"><img src="assets/logo.png" alt="" /></span>
+      <img class="brand__mark" src="/assets/eeskia-mark.svg" width="38" height="38" alt="" />
       <span class="brand__word">Eeskia</span>
     </a>
 
     <nav class="nav__links" id="navLinks" aria-label="Main navigation">
       <a href="#features">Features</a>
-      <a href="#tour">Product tour</a>
       <a href="#dashboard">Dashboard</a>
       <a href="#pricing">Pricing</a>
+      <a href="#get-started">Get started</a>
       <a href="#why" class="nav__mobile">Why us</a>
       <a href="#contact" class="nav__mobile">Contact</a>
       <a href="results/" class="nav__mobile nav__utility">Check results</a>
+      <a href="support.html" class="nav__mobile nav__utility">Support</a>
       <a href="app/" class="nav__mobile nav__utility"><span class="material-symbols-rounded" aria-hidden="true">login</span> Log in</a>
       <a href="#demo" class="nav__mobile nav__demo">Request a demo</a>
     </nav>
 
     <div class="nav__actions">
       <a href="results/" class="nav__action-link"><span class="material-symbols-rounded" aria-hidden="true">fact_check</span> Check results</a>
+      <a href="support/" class="nav__action-link nav__support"><span class="material-symbols-rounded" aria-hidden="true">support_agent</span> Support</a>
       <a href="app/" class="nav__action-link nav__login">Log in</a>
-      <a href="admin/" class="nav__action-link nav__admin btn btn--outline-navy gold">Admin</a>
-      <a href="#demo" class="btn btn--gold btn--sm">Request a demo</a>
+      <a href="admin-sign-in/" class="nav__action-link nav__admin btn btn--outline-navy gold">Admin</a>
       <button class="nav__toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="navLinks">
         <span class="material-symbols-rounded" aria-hidden="true">menu</span>
         <span id="navToggleLabel">Menu</span>
@@ -580,37 +657,80 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 <main id="main">
 
-<section class="hero" id="top">
-  <div class="container hero__grid">
-    <div class="hero-in-left">
-      <h1>CBC curriculum <em class="underlined">and school operations</em></h1>
-      <p class="lead">Track student progress, manage school operations, and generate comprehensive reports all in one place.</p>
-      <div class="hero__ctas">
-        <a href="#demo" class="btn btn--navy">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
-        <a href="#dashboard" class="btn btn--outline-navy">View dashboard</a>
-      </div>
-      <div class="hero__trust">
-        <div>
-          <div class="num"><span class="count" data-target="7">0</span>+</div>
-          <div class="lbl">Schools</div>
-        </div>
-        <div>
-          <div class="num"><span class="count" data-target="2000">0</span>+</div>
-          <div class="lbl">Students</div>
-        </div>
-        <div>
-          <div class="num"><span class="count" data-target="99">0</span>%</div>
-          <div class="lbl">Term uptime</div>
-        </div>
-      </div>
-    </div>
+<section class="hero" aria-labelledby="mission-title">
+  <div class="hero__media" aria-hidden="true">
+    <!-- Classroom footage by Alena Darmel, https://www.pexels.com/video/children-using-laptops-7730006/ -->
+    <img src="/assets/eeskia-classroom-poster.webp" width="1280" height="720" fetchpriority="high" alt="" />
+    <video id="heroVideo" data-src="/assets/eeskia-classroom.mp4" preload="none" muted loop playsinline></video>
+  </div>
 
-    <div class="mock hero-in-right">
-      <div class="mock__chrome">
-        <div class="mock__bar"><span class="material-symbols-rounded" aria-hidden="true">space_dashboard</span> Eeskia dashboard</div>
-        <img class="mock__img" src="assets/eeskia-hero-image.png" width="1366" height="768" fetchpriority="high" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
-      </div>
+  <div class="container hero__content">
+    <h1 id="mission-title">We build tools that help Kenyan schools support every learner.</h1>
+    <p class="hero__mission-label">Our mission</p>
+  </div>
+
+  <button id="heroVideoToggle" class="hero__video-toggle" type="button" aria-label="Play background video" aria-controls="heroVideo" hidden>
+    <span class="material-symbols-rounded" aria-hidden="true">play_arrow</span>
+  </button>
+</section>
+
+<div class="landing-content">
+<section class="section product-intro" id="dashboard" aria-labelledby="product-intro-title">
+  <div class="container product-intro__grid">
+    <div data-reveal>
+      <span class="eyebrow">The Eeskia platform</span>
+      <h2 id="product-intro-title">CBC grading and school operations</h2>
+      <p class="product-intro__lead">Track learner progress and generate report cards, then manage fees, attendance and timetables from the same dashboard.</p>
+      <a class="product-intro__link" href="#tour">See the key features <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
+      <dl class="product-intro__stats">
+        <div class="product-intro__stat"><dt>Schools</dt><dd>7+</dd></div>
+        <div class="product-intro__stat"><dt>Students</dt><dd>2,000+</dd></div>
+        <div class="product-intro__stat"><dt>Term uptime</dt><dd>99%</dd></div>
+      </dl>
     </div>
+    <figure class="product-preview" data-reveal>
+      <div class="dash-showcase">
+        <img src="assets/eeskia-hero-image.png" width="1366" height="768" loading="lazy" decoding="async" alt="Eeskia dashboard showing student enrollment, attendance and term revenue" />
+        <button class="hotspot" style="top:34%;left:30%;" aria-label="Active students">
+          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+          <span class="tip"><span class="tip__label">Active students</span>Live count of every enrolled student, updated the moment admissions change</span>
+        </button>
+
+        <button class="hotspot" style="top:34%;left:50%;" aria-label="Active staff">
+          <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+          <span class="tip"><span class="tip__label">Active staff</span>Every teacher and support staff account currently active on the system</span>
+        </button>
+
+        <button class="hotspot" style="top:34%;left:69%;" aria-label="Attendance today">
+          <span class="material-symbols-rounded" aria-hidden="true">fact_check</span>
+          <span class="tip"><span class="tip__label">Attendance today</span>Updates the moment roll call is marked in any class</span>
+        </button>
+
+        <button class="hotspot hotspot--edge-r" style="top:34%;left:88%;" aria-label="Term revenue">
+          <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+          <span class="tip"><span class="tip__label">Term revenue</span>Fees collected so far this term, across every student</span>
+        </button>
+
+        <button class="hotspot" style="top:70%;left:33%;" aria-label="Quick insights">
+          <span class="material-symbols-rounded" aria-hidden="true">tips_and_updates</span>
+          <span class="tip"><span class="tip__label">Quick insights</span>Auto-generated notes on fee balances, attendance, enrollment and locked assessments</span>
+        </button>
+
+        <button class="hotspot" style="top:72%;left:59%;" aria-label="Students by grade">
+          <span class="material-symbols-rounded" aria-hidden="true">donut_large</span>
+          <span class="tip"><span class="tip__label">Students by grade</span>Enrollment breakdown across every grade, at a glance</span>
+        </button>
+
+        <button class="hotspot hotspot--edge-r" style="top:70%;left:85%;" aria-label="Revenue trend">
+          <span class="material-symbols-rounded" aria-hidden="true">trending_up</span>
+          <span class="tip"><span class="tip__label">Revenue trend</span>Visualizes the financial performance of the school over time</span>
+        </button>
+      </div>
+      <figcaption class="product-preview__caption">
+        <strong>Your school's dashboard</strong>
+        <span>Select a marker to explore.</span>
+      </figcaption>
+    </figure>
   </div>
 </section>
 
@@ -624,7 +744,6 @@ ul { margin: 0; padding: 0; list-style: none; }
   <div class="container">
     <div class="section-head reveal">
       <span class="eyebrow">What's inside</span>
-      <h2>CBC grading and school operations</h2>
     </div>
 
     <div class="features-grid">
@@ -672,186 +791,76 @@ ul { margin: 0; padding: 0; list-style: none; }
   </div>
 </section>
 
-<section class="section section--dim" id="tour">
+<section class="section product-tour" id="tour" aria-labelledby="tour-title">
   <div class="container">
-    <div class="section-head reveal">
-      <span class="eyebrow">Product tour</span>
-      <h2>This is how it works</h2>
+    <div class="section-head" data-reveal>
+      <span class="eyebrow">Key documents</span>
     </div>
 
-    <div class="tour-row">
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Grade 8, Term 2 report card</h4>
-            <span class="tag">CBC</span>
-          </div>
-          <div class="report-mini">
-            <div class="report-mini__top">
-              <strong>Amina Wanjiru</strong>
-              <span style="color:var(--ink-soft);font-size:0.8rem;">Adm. 0142</span>
-            </div>
-            <table>
-              <tr><td>Mathematics</td><td>Exceeding</td></tr>
-              <tr><td>English</td><td>Meeting</td></tr>
-              <tr><td>Integrated Science</td><td>Exceeding</td></tr>
-              <tr><td>Kiswahili</td><td>Approaching</td></tr>
-            </table>
-          </div>
+    <div class="tour-grid">
+      <article class="tour-card tour-card--portrait" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/cbc-report-card.webp" aria-label="Enlarge CBC report card" aria-haspopup="dialog">
+          <img src="/assets/tour/cbc-report-card-preview.webp" width="900" height="1026" loading="lazy" decoding="async" alt="CBC report card with subject results, pathway scores and teacher remarks" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>CBC report cards</h3>
+          <p>Turn assessments into report cards ready to share with families.</p>
         </div>
-      </div>
-      <div class="reveal">
-        <span class="eyebrow">Grading</span>
-        <h3>Report cards that match the CBC rubric</h3>
-        <p>Teachers enter competency levels once. Eeskia calculates the rest and generates a clean report card for every learner, ready for parents' day.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Rubric-based scoring, not raw percentages</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Class and stream averages, calculated automatically</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Printable and shareable report cards</li>
-        </ul>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="reveal">
-        <span class="eyebrow">Attendance</span>
-        <h3>Roll call in under a minute</h3>
-        <p>Class teachers mark attendance from their phone or laptop. Admins see attendance trends across the whole school without asking anyone for a spreadsheet.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> One tap per student, built for speed</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Automatic alerts for repeated absence</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Weekly and termly attendance reports</li>
-        </ul>
-      </div>
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Grade 7, this week</h4>
-            <span class="tag">Attendance</span>
-          </div>
-          <div class="grid-cal">
-            <div class="cell"><strong>Mon</strong>98%</div>
-            <div class="cell"><strong>Tue</strong>96%</div>
-            <div class="cell active"><strong>Wed</strong>95%</div>
-            <div class="cell"><strong>Thu</strong>97%</div>
-            <div class="cell"><strong>Fri</strong>94%</div>
-          </div>
-          <div style="margin-top:14px;display:flex;flex-direction:column;gap:6px;">
-            <div class="bar-row"><span style="width:70px;">Present</span><span class="track"><span class="fill" style="width:95%;"></span></span><span class="pill pill--green">95%</span></div>
-            <div class="bar-row"><span style="width:70px;">Late</span><span class="track"><span class="fill" style="width:3%;"></span></span><span class="pill pill--gold">3%</span></div>
-            <div class="bar-row"><span style="width:70px;">Absent</span><span class="track"><span class="fill" style="width:2%;"></span></span><span class="pill pill--red">2%</span></div>
-          </div>
+      <article class="tour-card tour-card--portrait tour-card--warm" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/end-term-communications.webp" aria-label="Enlarge end-of-term communications" aria-haspopup="dialog">
+          <img src="/assets/tour/end-term-communications-preview.webp" width="900" height="1026" loading="lazy" decoding="async" alt="End-of-term newsletter with a note from the principal and academic updates" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>End-of-term communications</h3>
+          <p>Share school news, term dates and reminders in one newsletter.</p>
         </div>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Fee statement</h4>
-            <span class="tag">Fees</span>
-          </div>
-          <div class="bar-row"><span style="width:110px;">Term fee</span><span class="track"><span class="fill" style="width:100%;"></span></span><span style="width:80px;text-align:right;">18,000</span></div>
-          <div class="bar-row"><span style="width:110px;">Paid</span><span class="track"><span class="fill" style="width:70%;background:var(--green);"></span></span><span style="width:80px;text-align:right;">12,600</span></div>
-          <div class="bar-row"><span style="width:110px;">Balance</span><span class="track"><span class="fill" style="width:30%;background:#B3261E;"></span></span><span style="width:80px;text-align:right;">5,400</span></div>
+      <article class="tour-card" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/master-timetable.webp" data-continued="/assets/tour/master-timetable-continued.webp" aria-label="Enlarge master timetable" aria-haspopup="dialog">
+          <img src="/assets/tour/master-timetable-preview.webp" width="900" height="568" loading="lazy" decoding="async" alt="Master timetable showing lessons across classes from Monday to Wednesday" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>Master timetable</h3>
+          <p>See the whole school’s weekly schedule in one place.</p>
         </div>
-      </div>
-      <div class="reveal">
-        <span class="eyebrow">Fees</span>
-        <h3>Know exactly who owes what</h3>
-        <p>Every payment is logged against a student's account the moment it's recorded. Bursars get a real-time balance sheet instead of a stack of receipt books.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Per-student, per-term fee statements</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Outstanding balances visible school-wide</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Parents see their own balance in real time</li>
-        </ul>
-      </div>
-    </div>
+      </article>
 
-    <div class="tour-row">
-      <div class="reveal">
-        <span class="eyebrow">Timetable</span>
-        <h3>A timetable that never double-books a teacher</h3>
-        <p>Build the school timetable once. Eeskia flags clashes before they happen, and every class and teacher sees only their own schedule.</p>
-        <ul class="tour-row__list">
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Clash detection across classes and teachers</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Per-class and per-teacher views</li>
-          <li><span class="chk"><span class="material-symbols-rounded" aria-hidden="true">check</span></span> Updates reflect everywhere, instantly</li>
-        </ul>
-      </div>
-      <div class="tour-row__art reveal">
-        <div class="art-card">
-          <div class="art-card__head">
-            <h4>Monday, Grade 7 Blue</h4>
-            <span class="tag">Timetable</span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div class="bar-row"><span style="width:70px;">8:00</span><span style="flex:1;">Mathematics</span><span class="pill pill--green">Rm 4</span></div>
-            <div class="bar-row"><span style="width:70px;">9:00</span><span style="flex:1;">English</span><span class="pill pill--green">Rm 4</span></div>
-            <div class="bar-row"><span style="width:70px;">10:00</span><span style="flex:1;">Break</span><span class="pill pill--gold">-</span></div>
-            <div class="bar-row"><span style="width:70px;">10:20</span><span style="flex:1;">Integrated Science</span><span class="pill pill--green">Lab 1</span></div>
-          </div>
+      <article class="tour-card tour-card--warm" data-reveal>
+        <a class="tour-card__preview" href="/assets/tour/school-leaving-certificate.webp" aria-label="Enlarge school leaving certificate" aria-haspopup="dialog">
+          <img src="/assets/tour/school-leaving-certificate-preview.webp" width="900" height="632" loading="lazy" decoding="async" alt="Printed school leaving certificate with graduation and conduct fields" />
+          <span class="tour-card__zoom" aria-hidden="true"><span class="material-symbols-rounded">zoom_in</span></span>
+        </a>
+        <div class="tour-card__copy">
+          <h3>School leaving certificates</h3>
+          <p>Generate a printable certificate when a learner leaves school.</p>
         </div>
-      </div>
+      </article>
     </div>
   </div>
 </section>
 
-<section class="section" id="dashboard">
-  <div class="container">
-    <div class="section-head reveal">
-      <span class="eyebrow">The dashboard</span>
-      <h2>See your whole school at a glance</h2>
-      <p>Select a marker to learn what each dashboard widget shows.</p>
-    </div>
-
-    <div class="dash-showcase reveal">
-      <img src="assets/eeskia-hero-image.png" alt="Eeskia dashboard with active students, staff, attendance, term revenue, quick insights, enrollment by grade and live activity widgets" />
-
-      <button class="hotspot" style="top:34%;left:30%;" aria-label="Active students">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span class="tip"><span class="tip__label">Active students</span>Live count of every enrolled student, updated the moment admissions change</span>
+<dialog class="tour-preview" id="tour-preview" aria-labelledby="tour-preview-title">
+  <div class="tour-preview__header">
+    <h2 id="tour-preview-title">Document preview</h2>
+    <form method="dialog">
+      <button class="tour-preview__close" type="submit" aria-label="Close preview" autofocus>
+        <span class="material-symbols-rounded" aria-hidden="true">close</span>
       </button>
-
-      <button class="hotspot" style="top:34%;left:50%;" aria-label="Active staff">
-        <span class="material-symbols-rounded" aria-hidden="true">badge</span>
-        <span class="tip"><span class="tip__label">Active staff</span>Every teacher and support staff account currently active on the system</span>
-      </button>
-
-      <button class="hotspot" style="top:34%;left:69%;" aria-label="Attendance today">
-        <span class="material-symbols-rounded" aria-hidden="true">fact_check</span>
-        <span class="tip"><span class="tip__label">Attendance today</span>Updates the moment roll call is marked in any class</span>
-      </button>
-
-      <button class="hotspot hotspot--edge-r" style="top:34%;left:88%;" aria-label="Term revenue">
-        <span class="material-symbols-rounded" aria-hidden="true">payments</span>
-        <span class="tip"><span class="tip__label">Term revenue</span>Fees collected so far this term, across every student</span>
-      </button>
-
-      <button class="hotspot" style="top:70%;left:33%;" aria-label="Quick insights">
-        <span class="material-symbols-rounded" aria-hidden="true">tips_and_updates</span>
-        <span class="tip"><span class="tip__label">Quick insights</span>Auto-generated notes on fee balances, attendance, enrollment and locked assessments</span>
-      </button>
-
-      <button class="hotspot" style="top:72%;left:59%;" aria-label="Students by grade">
-        <span class="material-symbols-rounded" aria-hidden="true">donut_large</span>
-        <span class="tip"><span class="tip__label">Students by grade</span>Enrollment breakdown across every grade, at a glance</span>
-      </button>
-
-      <button class="hotspot hotspot--edge-r" style="top:70%;left:85%;" aria-label="Revenue trend">
-        <span class="material-symbols-rounded" aria-hidden="true">trending_up</span>
-        <span class="tip"><span class="tip__label">Revenue trend</span>Visualizes the financial performance of the school over time</span>
-      </button>
-    </div>
+    </form>
   </div>
-</section>
+  <div class="tour-preview__pages"></div>
+</dialog>
 
 <section class="section section--dim" id="why">
   <div class="container">
     <div class="section-head reveal">
       <span class="eyebrow">Why choose us</span>
-      <h2>Built for schools, not adapted for them</h2>
     </div>
 
     <div class="why-grid">
@@ -1019,7 +1028,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 </section>
 
 <section class="section section--dim" id="demo">
-  <div class="container" id="contact">
+  <div class="container" id="get-started">
     <div class="section-head reveal">
       <span class="eyebrow">Get started</span>
       <h2>Request a free demo</h2>
@@ -1096,7 +1105,7 @@ ul { margin: 0; padding: 0; list-style: none; }
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">call</span></span>
-          <div><strong>Phone</strong><a href="tel:+254702495776">+254 107195545</a></div>
+          <div><strong>Phone</strong><a href="tel:+254107195545">+254 107195545</a></div>
         </div>
         <div class="contact-line">
           <span class="ic"><span class="material-symbols-rounded" aria-hidden="true">chat</span></span>
@@ -1119,13 +1128,14 @@ ul { margin: 0; padding: 0; list-style: none; }
   <div class="container reveal">
     <h2>Ready to see Eeskia running for your school</h2>
     <p>Book a free demo. No commitment, no card details, just a clear look at how it works.</p>
-    <div class="hero__ctas">
+    <div class="section-actions">
       <a href="#demo" class="btn btn--gold">Request a free demo</a>
       <a href="#pricing" class="btn btn--outline">See pricing</a>
     </div>
   </div>
 </div>
 
+</div>
 </main>
 
 <footer class="site-footer" id="siteFooter">
@@ -1133,8 +1143,8 @@ ul { margin: 0; padding: 0; list-style: none; }
     <div class="footer-grid">
       <div class="footer-brand">
         <div class="brand">
-          <span class="brand__mark"><img src="assets/logo.png" alt="" /></span>
-          <span class="brand__word" style="color:var(--white);">Eeskia</span>
+          <img class="brand__mark" src="/assets/eeskia-mark.svg" width="40" height="40" alt="" />
+          <span class="brand__word">Eeskia</span>
         </div>
         <p>See it All. Run it Well.</p>
         <p><a href="https://iskify360.tech/">A product by Iskify360 <span class="material-symbols-rounded" aria-hidden="true" style="font-size:1em;">arrow_outward</span></a></p>
@@ -1143,7 +1153,6 @@ ul { margin: 0; padding: 0; list-style: none; }
         <h5>Product</h5>
         <ul>
           <li><a href="#features">Features</a></li>
-          <li><a href="#tour">Product tour</a></li>
           <li><a href="#dashboard">Dashboard</a></li>
           <li><a href="#pricing">Pricing</a></li>
           <li><a href="app/">Log in</a></li>
@@ -1153,7 +1162,7 @@ ul { margin: 0; padding: 0; list-style: none; }
         <h5>Contact</h5>
         <ul>
           <li><a href="mailto:iskify360.tech@gmail.com"><span class="material-symbols-rounded" aria-hidden="true">mail</span> iskify360.tech@gmail.com</a></li>
-          <li><a href="tel:+254 107195545"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 107195545</a></li>
+          <li><a href="tel:+254107195545"><span class="material-symbols-rounded" aria-hidden="true">call</span> +254 107195545</a></li>
           <li><a href="https://wa.me/254702495776"><span class="material-symbols-rounded" aria-hidden="true">chat</span> WhatsApp</a></li>
           <li><a href="#contact"><span class="material-symbols-rounded" aria-hidden="true">location_on</span> Juja, Kenya</a></li>
         </ul>
@@ -1226,6 +1235,100 @@ ul { margin: 0; padding: 0; list-style: none; }
     setMenuOpen(false);
   });
 
+  var hero = document.querySelector(".hero");
+  var landingContent = document.querySelector(".landing-content");
+  var heroVideo = document.getElementById("heroVideo");
+  var heroVideoToggle = document.getElementById("heroVideoToggle");
+  var heroVideoIcon = heroVideoToggle.querySelector(".material-symbols-rounded");
+  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var heroInView = false;
+  var heroFrame = 0;
+  var manualPlayback = null;
+  var bufferedEnough = false;
+  var bufferTimer = 0;
+
+  function updateVideoButton() {
+    heroVideoToggle.setAttribute("aria-label", heroVideo.paused ? "Play background video" : "Pause background video");
+    heroVideoIcon.textContent = heroVideo.paused ? "play_arrow" : "pause";
+  }
+
+  function updateHeroPlayback() {
+    var wantsPlayback = manualPlayback ?? (!reducedMotion.matches && !navigator.connection?.saveData);
+    if (!wantsPlayback || !heroInView || document.hidden) {
+      heroVideo.pause();
+      return;
+    }
+    if (heroVideo.error || !heroVideo.paused) return;
+    if (!heroVideo.hasAttribute("src")) {
+      heroVideo.preload = "auto";
+      heroVideo.src = heroVideo.dataset.src;
+      heroVideo.load();
+      // Don't wait forever: some phones only buffer once playback starts.
+      bufferTimer = setTimeout(markBuffered, 8000);
+    }
+    // Keep the poster up while buffering, unless the visitor pressed play.
+    if (!bufferedEnough && manualPlayback !== true) return;
+    heroVideo.play().catch(function (error) {
+      if (error.name !== "AbortError") manualPlayback = false;
+      updateVideoButton();
+    });
+  }
+
+  function updateHeroVisibility() {
+    var bounds = hero.getBoundingClientRect();
+    var visibleTop = Math.max(bounds.top, header.getBoundingClientRect().bottom);
+    var visibleBottom = Math.min(bounds.bottom, landingContent.getBoundingClientRect().top, window.innerHeight);
+    var control = heroVideoToggle.getBoundingClientRect();
+    heroVideoToggle.inert = control.top < visibleTop || control.bottom > visibleBottom;
+
+    var inView = visibleBottom - visibleTop >= bounds.height * .15;
+    if (inView !== heroInView) {
+      heroInView = inView;
+      updateHeroPlayback();
+    }
+  }
+
+  function scheduleHeroVisibility() {
+    if (heroFrame) return;
+    heroFrame = requestAnimationFrame(function () {
+      heroFrame = 0;
+      updateHeroVisibility();
+    });
+  }
+
+  function markBuffered() {
+    if (bufferedEnough) return;
+    bufferedEnough = true;
+    clearTimeout(bufferTimer);
+    updateHeroPlayback();
+  }
+  heroVideo.addEventListener("canplaythrough", markBuffered);
+
+  heroVideo.addEventListener("playing", function () { heroVideo.classList.add("is-ready"); });
+  heroVideo.addEventListener("play", updateVideoButton);
+  heroVideo.addEventListener("pause", updateVideoButton);
+  heroVideo.addEventListener("error", function () {
+    heroVideo.classList.remove("is-ready");
+    heroVideoToggle.hidden = true;
+  });
+  heroVideoToggle.addEventListener("click", function () {
+    manualPlayback = heroVideo.paused;
+    updateHeroPlayback();
+  });
+  reducedMotion.addEventListener("change", function () {
+    if (reducedMotion.matches) {
+      if (manualPlayback === true) manualPlayback = null;
+      heroVideo.classList.remove("is-ready");
+    }
+    updateHeroVisibility();
+    updateHeroPlayback();
+  });
+  document.addEventListener("visibilitychange", updateHeroPlayback);
+  heroVideoToggle.hidden = false;
+  updateHeroVisibility();
+  window.addEventListener("scroll", scheduleHeroVisibility, { passive: true });
+  window.addEventListener("resize", scheduleHeroVisibility);
+
   var dashboard = document.querySelector(".dash-showcase");
   var hotspots = dashboard.querySelectorAll(".hotspot");
   hotspots.forEach(function (hotspot, index) {
@@ -1244,48 +1347,49 @@ ul { margin: 0; padding: 0; list-style: none; }
     });
   });
 
-  var revealEls = document.querySelectorAll(".reveal");
+  var tour = document.getElementById("tour");
+  var tourPreview = document.getElementById("tour-preview");
+  if (typeof tourPreview.showModal === "function") {
+    var tourTitle = document.getElementById("tour-preview-title");
+    var tourPages = tourPreview.querySelector(".tour-preview__pages");
+    tour.addEventListener("click", function (event) {
+      var link = event.target.closest(".tour-card__preview");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+
+      event.preventDefault();
+      var card = link.closest(".tour-card");
+      tourTitle.textContent = card.querySelector("h3").textContent;
+      tourPages.classList.toggle("tour-preview__pages--portrait", card.classList.contains("tour-card--portrait"));
+
+      var image = document.createElement("img");
+      image.src = link.href;
+      image.alt = link.querySelector("img").alt;
+      tourPages.replaceChildren(image);
+      if (link.dataset.continued) {
+        var nextPage = document.createElement("img");
+        nextPage.src = link.dataset.continued;
+        nextPage.alt = "Master timetable showing lessons across classes on Thursday and Friday";
+        tourPages.append(nextPage);
+      }
+
+      tourPreview.showModal();
+      tourPreview.scrollTop = 0;
+    });
+  }
+
+  var revealEls = document.querySelectorAll(".reveal, [data-reveal]");
   if ("IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) { entry.target.classList.add("is-visible"); io.unobserve(entry.target); }
       });
     }, { threshold: 0.12 });
-    revealEls.forEach(function (el) { io.observe(el); });
+    revealEls.forEach(function (el) {
+      el.classList.add("reveal");
+      io.observe(el);
+    });
   } else {
     revealEls.forEach(function (el) { el.classList.add("is-visible"); });
-  }
-
-  var counters = document.querySelectorAll(".count");
-  var countersDone = false;
-  function runCounters() {
-    if (countersDone) return;
-    countersDone = true;
-    counters.forEach(function (el) {
-      var target = parseInt(el.getAttribute("data-target"), 10) || 0;
-      var start = 0;
-      var duration = 1200;
-      var startTime = null;
-      function step(ts) {
-        if (!startTime) startTime = ts;
-        var progress = Math.min((ts - startTime) / duration, 1);
-        var value = Math.floor(start + (target - start) * (1 - Math.pow(1 - progress, 3)));
-        el.textContent = value.toLocaleString();
-        if (progress < 1) requestAnimationFrame(step);
-      }
-      requestAnimationFrame(step);
-    });
-  }
-  var trustEl = document.querySelector(".hero__trust");
-  if (trustEl && "IntersectionObserver" in window) {
-    var trustIo = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) { runCounters(); trustIo.disconnect(); }
-      });
-    }, { threshold: 0.4 });
-    trustIo.observe(trustEl);
-  } else {
-    runCounters();
   }
 
   document.querySelectorAll(".faq-item").forEach(function (item) {

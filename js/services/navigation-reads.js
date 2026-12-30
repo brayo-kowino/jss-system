@@ -4,6 +4,8 @@
 import { onSnapshot } from "./firestore.js";
 import { getCurrentProfile, getCurrentSchoolId } from "./auth.service.js";
 import { requireOnline } from "./offline-store.js";
+import { offlineError } from "./connection-wait.js";
+import { watchSlowOperation } from "../components/slow-operation.js";
 
 const pool = new Map();
 const RETAIN_MS = 45000;
@@ -27,18 +29,19 @@ function close(entry, error = cancelled()) {
   entry.reject?.(error);
 }
 
-export function releaseReads(group) {
+export function releaseReads(group, error) {
   for (const entry of pool.values()) {
-    if (!group || group === entry.group) close(entry);
+    if (!group || group === entry.group) close(entry, error);
   }
 }
 
 if (typeof window !== "undefined") {
-  for (const event of ["offline", "read-cache-reset", "eeskia-platform-lockdown", "workspace-expired"]) {
+  window.addEventListener("offline", () => releaseReads(undefined, offlineError()));
+  for (const event of ["read-cache-reset", "eeskia-platform-lockdown", "workspace-expired"]) {
     window.addEventListener(event, () => releaseReads());
   }
   window.addEventListener("workspace-change", () => {
-    try { requireOnline(); } catch { releaseReads(); }
+    try { requireOnline(); } catch (error) { releaseReads(undefined, error); }
   });
 }
 
@@ -51,9 +54,8 @@ function pending(entry) {
 
 function retain(entry) {
   clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => close(entry, Object.assign(new Error("Reconnect to refresh this page."), {
-    code: "deadline-exceeded",
-  })), entry.snapshot ? RETAIN_MS : 10000);
+  if (entry.waiters) return;
+  entry.timer = setTimeout(() => close(entry), RETAIN_MS);
   entry.timer.unref?.();
 }
 
@@ -70,7 +72,6 @@ export async function confirmedRead(group, parts, reference, { refresh = false }
     entry = { group, key, owner, parts };
     pool.set(key, entry);
     pending(entry);
-    retain(entry);
     try {
       entry.stop = onSnapshot(reference, { includeMetadataChanges: true }, snap => {
         if (pool.get(key) !== entry) return;
@@ -88,16 +89,19 @@ export async function confirmedRead(group, parts, reference, { refresh = false }
   }
   if (pool.get(key) !== entry) { entry.stop?.(); await entry.ready; throw cancelled(); }
   entry.waiters = (entry.waiters || 0) + 1;
+  clearTimeout(entry.timer);
+  const finishWaiting = entry.snapshot ? null : watchSlowOperation();
   try {
     while (!entry.snapshot && pool.get(key) === entry) await entry.ready;
     requireOnline();
     if (pool.get(key) !== entry || owner !== readIdentity()) throw cancelled();
     pool.delete(key);
     pool.set(key, entry);
-    retain(entry);
     return entry.snapshot;
   } finally {
+    finishWaiting?.();
     entry.waiters--;
+    if (!entry.waiters && pool.get(key) === entry) retain(entry);
     for (const item of pool.values()) {
       if (pool.size <= MAX_IDLE) break;
       if (!item.waiters && item.snapshot) close(item);

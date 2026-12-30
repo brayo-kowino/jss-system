@@ -48,14 +48,14 @@ it("skips the boot probe when the version check succeeds", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("shares one slow request and accepts a response after ten seconds", async () => {
-  fetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true }), 10000)));
+it("shares one slow request and accepts a response after a minute", async () => {
+  fetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true }), 60000)));
   await advance(3000);
   const check = confirmOnline();
-  await advance(4000);
+  await advance(55000);
   expect(connectionQuality()).toBe("slow");
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
-  await advance(6000);
+  await advance(5000);
   expect(await check).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(connectionQuality()).toBe("online");
@@ -69,7 +69,7 @@ it("backs off, announces offline once after three failures and stops on recovery
   await advance(3000);
   expect(connectionQuality()).toBe("slow");
   await advance(5000);
-  expect(connectionQuality()).toBe("reconnecting");
+  expect(connectionQuality()).toBe("slow");
   expect(offline).not.toHaveBeenCalled();
   await advance(10000);
   expect(connectionQuality()).toBe("offline");
@@ -88,15 +88,22 @@ it("backs off, announces offline once after three failures and stops on recovery
   expect(fetch).toHaveBeenCalledTimes(7);
 });
 
-it("ignores a late timeout after a successful version response", async () => {
-  fetch.mockImplementation((url, { signal }) => new Promise((_, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason));
-  }));
+it("ignores a late probe failure after a successful version response", async () => {
+  let fail;
+  fetch.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
   await advance(6000);
   window.dispatchEvent(new Event("version-reachable"));
-  await advance(12000);
-  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+  fail(new TypeError("Failed to fetch"));
   await advance(60000);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(connectionQuality()).toBe("online");
+});
+
+it("treats an HTTP failure as a reachable server", async () => {
+  fetch.mockResolvedValue({ ok: false, status: 503 });
+  await advance(3000);
+  expect(connectionQuality()).toBe("online");
+  await expect(confirmOnline()).resolves.toBe(false);
+  await advance(180000);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

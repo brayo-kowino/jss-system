@@ -8,24 +8,17 @@
 // ============================================================================
 
 import { connectionQuality } from "./connectivity.js";
-
-function timeoutPromise(promise, ms, fallbackValue = null) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((resolve) => { timer = setTimeout(() => resolve(fallbackValue), ms); }),
-  ]).finally(() => clearTimeout(timer));
-}
+import { waitForAsset } from "./connection-wait.js";
 
 export async function waitForTextFonts() {
-  if (document.fonts) await timeoutPromise(document.fonts.ready, 1500).catch(() => {});
+  if (document.fonts) await waitForAsset(() => document.fonts.ready).catch(() => {});
 }
 
 // FontFaceSet.ready also resolves after failed downloads. Require an actual
 // loaded face so a fallback text font never paints Material ligature names.
 export async function loadIcons() {
   try {
-    const faces = await document.fonts.load('24px "Material Symbols Rounded"', "visibility dashboard");
+    const faces = await waitForAsset(() => document.fonts.load('24px "Material Symbols Rounded"', "visibility dashboard"));
     return faces.some(face => face.status === "loaded");
   } catch {
     return false;
@@ -44,7 +37,7 @@ export async function preloadFonts() {
       document.fonts.load('600 18px "Lora"'),
       document.fonts.load('700 18px "Lora"'),
     ];
-    await timeoutPromise(Promise.allSettled(fontLoads), 5000);
+    await waitForAsset(() => Promise.allSettled(fontLoads));
 
     // 2. Offscreen rendering warm-up to force browser text rasterizer to compile ligatures into GPU cache
     const testWrap = document.createElement("div");
@@ -75,7 +68,7 @@ async function preloadImages() {
         img.src = src;
       })
   );
-  await timeoutPromise(Promise.allSettled(loads), 3000);
+  await waitForAsset(() => Promise.allSettled(loads)).catch(() => {});
 }
 
 async function preloadHeavyModules() {
@@ -86,7 +79,7 @@ async function preloadHeavyModules() {
     import("chart.js").catch(() => null),
     import("xlsx/xlsx.mjs").catch(() => null),
   ];
-  await timeoutPromise(Promise.allSettled(loads), 8000);
+  await Promise.allSettled(loads);
   try {
     const { prewarmPdfLibs } = await import("./pdf.util.js");
     prewarmPdfLibs();
@@ -102,7 +95,7 @@ async function preloadCoreServices() {
     import("./fee.service.js").catch(() => null),
     import("../router.js").catch(() => null),
   ];
-  await timeoutPromise(Promise.allSettled(loads), 6000);
+  await Promise.allSettled(loads);
 }
 
 export async function preloadSplashBasics(onProgress) {

@@ -3,7 +3,7 @@ import { listAllPlatformTickets, listErrorLogs } from "../services/support.servi
 import { getSubscriptionState } from "../services/subscription.service.js";
 import { confirmOnline } from "../services/connectivity.js";
 import { fetchMaintenanceStatus } from "../services/maintenance.service.js";
-import { bounded } from "../services/query-cache.js";
+import { waitForConnection } from "../services/connection-wait.js";
 import { busyButton, el, icon, toDate } from "../utils.js";
 
 const date = new Intl.DateTimeFormat("en-KE", { day: "numeric", month: "short", timeZone: "Africa/Nairobi" });
@@ -54,9 +54,9 @@ async function firestoreCheck() {
 
 async function readOperations() {
   const [web, firestore, errors] = await Promise.allSettled([
-    bounded(confirmOnline(), 8000),
-    bounded(firestoreCheck(), 8000),
-    bounded(listErrorLogs(), 8000),
+    confirmOnline(),
+    waitForConnection(firestoreCheck),
+    waitForConnection(listErrorLogs),
   ]);
   return {
     web: web.status === "fulfilled" && web.value,

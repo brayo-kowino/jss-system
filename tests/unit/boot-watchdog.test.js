@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const html = readFileSync("app/index.html", "utf8");
 const watchdogScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-  .find(([, script]) => script.includes("window.__jssBootPing = armTimer"))[1];
+  .find(([, script]) => script.includes("window.__jssBootFailed = bootFailed"))[1];
 const recoveryMarkup = html.match(/<section class="boot-recovery"[\s\S]*?<\/section>/)[0];
 
 function startWatchdog({ online = true, href = "https://example.test/app/?school=test#/login" } = {}) {
-  document.body.innerHTML = '<main id="app"></main>' + recoveryMarkup;
+  document.body.innerHTML = '<main id="app"></main><div id="splash-connection-status" hidden></div>' + recoveryMarkup;
   const browser = new EventTarget();
   const location = { href, replace: vi.fn() };
   const history = { state: null, replaceState: vi.fn() };
@@ -52,12 +52,14 @@ describe("Startup watchdog", () => {
     expect(new URL(exhausted.location.replace.mock.calls[0][0]).searchParams.get("_boot_retry")).toBe("0");
   });
 
-  it("starts recovery when the boot watchdog expires", () => {
+  it("shows a waiting message and keeps booting beyond the former deadline", () => {
     const page = startWatchdog();
-    vi.advanceTimersByTime(90_000);
-    expect(page.screen.hidden).toBe(false);
-    vi.advanceTimersByTime(1000);
-    expect(page.location.replace).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(180_000);
+    expect(document.getElementById("splash-connection-status").textContent).toContain("connection is slow");
+    expect(page.screen.hidden).toBe(true);
+    expect(page.location.replace).not.toHaveBeenCalled();
+    page.browser.__jssBootOk();
+    expect(document.getElementById("app").hidden).toBe(false);
   });
 
   it("waits for connectivity before spending a retry", () => {

@@ -3,6 +3,7 @@ import { checkVersionAtBoot, initVersionWatcher } from "./services/version.servi
 import { disconnected, offlineState, pauseWorkspace } from "./services/offline-store.js";
 import { initTheme } from "./theme.js";
 import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
+import { waitForAsset } from "./services/connection-wait.js";
 // Attaches the beforeinstallprompt listener as a side effect of import -
 // needs to happen this early since the event can fire before the router
 // or shell exist yet. See that module for why.
@@ -31,10 +32,6 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js", { scope: "/app/" }).catch(() => {});
 }
 
-// Tells the early inline boot-watchdog in index.html that JS is alive and
-// running, so it can stand down its "taking too long" fallback timer.
-window.__jssBootPing?.();
-
 async function bootApp() {
   try {
     // Check with the server if our code bundle is truly up to date.
@@ -51,7 +48,7 @@ async function bootApp() {
     initVersionWatcher();
 
     window.__jssUpdateSplashProgress?.(30, "Loading fonts & icons…");
-    const { loadIcons, preloadFonts, waitForTextFonts, preloadPrivateEngines } = await import("./services/asset-preloader.js");
+    const { loadIcons, preloadFonts, waitForTextFonts, preloadPrivateEngines } = await waitForAsset(() => import("./services/asset-preloader.js"));
     const fontsReady = Promise.all([loadIcons(), preloadFonts()]).then(([loaded]) => {
       if (loaded) {
         document.documentElement.removeAttribute("data-icons-pending");
@@ -64,12 +61,12 @@ async function bootApp() {
       { initMaintenanceWatchdog, stopMaintenanceWatchdog },
       { startRouter, renderRoute, navigate, getDefaultRoute },
       iconsReady,
-    ] = await Promise.all([
+    ] = await waitForAsset(() => Promise.all([
       import("./services/auth.service.js"),
       import("./services/maintenance.service.js"),
       import("./router.js"),
       fontsReady,
-    ]);
+    ]));
 
     if (!iconsReady) {
       window.__jssBootFailed?.();

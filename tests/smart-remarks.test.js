@@ -7,6 +7,21 @@ import {
 } from "../js/services/smart-remarks.util.js";
 
 describe("Smart Remarks Engine v3.0", () => {
+  it.each([["midterm", "this midterm assessment"], ["cat", "this assessment"]])(
+    "uses assessment wording for %s remarks",
+    (reportMode, expectedWording) => {
+      const comments = [];
+      for (const [meanGrade, meanMarks] of [["EE1", 91], ["ME1", 65], ["AE1", 44], ["BE1", 18]]) {
+        for (let index = 0; index < 12; index++) {
+          const result = { fullName: "Sample Learner", studentId: String(index), meanGrade, meanMarks, reportMode };
+          comments.push(getSmartTeacherRemark(result), getSmartPrincipalRemark(result), getSmartParentRemark(result));
+        }
+      }
+      expect(comments.join(" ")).toContain(expectedWording);
+      expect(comments.join(" ")).not.toMatch(/next term|last term|holiday|mid-term break/i);
+    },
+  );
+
   it("generates personalized remarks for high achievers (EE tier)", () => {
     const student = {
       fullName: "Brian Omondi",

@@ -1,179 +1,202 @@
-/* --- Base Newsletter Layout --- */
 .newsletter-doc {
+  --nl-ink: #172739;
+  --nl-muted: #536172;
+  --nl-line: #dce2e8;
+  --nl-serif: Georgia, "Times New Roman", serif;
+  box-sizing: border-box;
   width: 100%;
-  max-width: 800px;
+  max-width: 794px;
   margin: 0 auto;
-  background: #ffffff;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-  overflow: hidden;
-  position: relative;
+  padding: clamp(20px, 5vw, 52px);
+  background: #fff;
+  color: var(--nl-ink);
+  color-scheme: light;
+  font: 15px/1.65 var(--font-body, "Segoe UI", sans-serif);
+  box-shadow: 0 12px 36px rgb(16 33 53 / 9%);
+  border: 1px solid var(--nl-line);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 
-/* --- Hero Section --- */
-.nl-hero {
-  position: relative;
-  width: 100%;
-  height: 350px;
-  background: #e0e0e0;
+.newsletter-doc :is(h1, h2, p, ul) { margin: 0; }
+.newsletter-doc :is(h1, h2) { color: var(--nl-ink); letter-spacing: normal; }
+.nl-paper--letter { max-width: 816px; }
+
+.nl-letterhead {
+  border-top: 4px solid var(--nl-brand);
+  border-bottom: 1px solid var(--nl-line);
+  padding: 16px 0;
 }
 
-.nl-hero-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.nl-brand-overlay {
-  position: absolute;
-  top: 20px;
-  left: 20px;
+.nl-identity { display: flex; align-items: center; gap: 14px; }
+.nl-logo { width: 52px; height: 52px; object-fit: contain; flex: none; }
+.nl-school-name { font: bold 1.23rem/1.24 var(--nl-serif); }
+.nl-motto { color: var(--nl-muted); font-size: .77rem; font-style: italic; }
+.newsletter-doc .nl-contacts {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  color: white;
-  z-index: 10;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  padding: 0;
+  margin-top: 10px;
+  list-style: none;
+  color: var(--nl-muted);
+  font-size: .71rem;
 }
 
-.nl-logo {
-  height: 40px;
-  width: auto;
-  border-radius: 50%;
-  background: transparent;
-  padding: 4px;
-}
-
-.nl-school-name {
-  font-size: 20px;
-  font-weight: 700;
-  text-shadow: 1px 1px 4px rgba(0,0,0,0.8);
-}
-
-/* Overlapping Title Badges */
-.nl-title-wrapper {
-  position: absolute;
-  top: 30px;
-  right: 10%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  z-index: 10;
-}
-
-.nl-issue-badge {
-  background-color: var(--primary, #1b5e40);
-  border-bottom: 2px solid var(--secondary, #2ea664);
-  color: white;
-  padding: 8px 24px;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: 1px;
-}
-
-.nl-title-badge {
-  background-color: var(--primary, #1b5e40);
-  color: white;
-  padding: 12px 24px;
-  font-size: 36px;
-  font-weight: 800;
-  letter-spacing: 2px;
-  text-transform: uppercase;
-}
-
-/* --- Principal's Message --- */
-.nl-message-block {
-  background-color: var(--primary, #1b5e40);
-  color: white;
-  padding: 40px;
-}
-
-.nl-heading {
-  margin: 0 0 16px 0;
-  font-size: 28px;
-  font-weight: 700;
-  color: white;
-}
-
-.nl-text {
-  font-size: 15px;
-  line-height: 1.6;
-  margin: 0 0 16px 0;
-}
-
-.nl-signoff {
-  margin-top: 24px;
-  font-weight: 600;
-  font-size: 16px;
-  border-left: 4px solid var(--secondary, #2ea664);
-  padding-left: 12px;
-}
-
-/* --- Content Sections --- */
-.nl-sections {
-  display: flex;
-  flex-direction: column;
-}
-
-.nl-section {
-  display: flex;
-  background-color: #f8f9fa; /* Very light grey */
+.nl-masthead { position: relative; padding: 24px 0 22px; }
+.nl-edition { color: var(--nl-muted); font-size: .72rem; font-weight: 700; letter-spacing: .06em; }
+.newsletter-doc .nl-title {
+  font: bold clamp(1.8rem, 6.9cqi, 3.4rem)/1.07 var(--nl-serif);
   margin-top: 4px;
 }
 
-.nl-section--split {
-  flex-direction: row;
+.nl-cover, .nl-story-photo { display: block; width: 100%; object-fit: cover; object-position: center; }
+.nl-cover { aspect-ratio: 2.7; max-height: 280px; margin-bottom: 24px; border-radius: 3px; }
+.nl-story-photo { aspect-ratio: 1.52; max-height: 260px; border-radius: 3px; }
+.nl-story--wide .nl-story-photo { aspect-ratio: 2.65; }
+
+.nl-message, .nl-story { margin: 0 0 20px; }
+.nl-message {
+  background: #f3f6f9;
+  border-left: 3px solid var(--nl-accent);
+  padding: 16px 20px;
 }
-
-.nl-section--full {
-  flex-direction: column;
+.nl-story { border-top: 1px solid var(--nl-line); padding-top: 17px; }
+.nl-story-photo + .nl-story-copy { margin-top: 12px; }
+.newsletter-doc .nl-story-title {
+  font: bold 1.33rem/1.2 var(--nl-serif);
+  margin-bottom: 7px;
 }
-
-.nl-section-img-wrap {
-  flex: 0 0 45%;
-  min-height: 250px;
-}
-
-.nl-section-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.nl-section-content {
-  flex: 1;
-  padding: 40px;
-  background-color: var(--primary, #1b5e40);
-  color: white;
-}
-
-.nl-heading-small {
-  margin: 0 0 12px 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: white;
-}
-
-/* --- List cards --- */
-.newsletter-card__thumb { width: 72px; height: 72px; border-radius: var(--radius-md); object-fit: cover; flex-shrink: 0; }
-
-.newsletter-form__thumb {
-  width: 100%;
-  max-height: 200px;
-  object-fit: cover;
-  border-radius: 8px;
-  margin-bottom: 12px;
-  border: 1px solid #dce3e8; 
-  background-color: #f4f6f5;
-}
-
-/* --- Footer --- */
+.newsletter-doc .nl-story-title:last-child { margin-bottom: 0; }
+.nl-copy { white-space: pre-wrap; }
+.newsletter-doc .nl-signoff { margin-top: 9px; font-size: .82rem; font-weight: 700; }
 .nl-footer {
-  background-color: #113a28; /* Even darker green */
-  color: white;
-  text-align: center;
-  padding: 20px;
-  font-size: 14px;
-  letter-spacing: 1px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 18px;
+  color: var(--nl-muted);
+  font-size: .72rem;
+  padding-top: 10px;
+  border-top: 2px solid var(--nl-brand);
+}
+.nl-footer:empty { display: none; }
+
+.nl-layout--magazine .nl-letterhead { border-top-width: 1px; }
+.nl-layout--magazine .nl-masthead { padding-block: 28px 21px; }
+.nl-layout--magazine .nl-title { font-size: clamp(2rem, 8.6cqi, 4.4rem); letter-spacing: -.045em; }
+.nl-layout--magazine .nl-cover { aspect-ratio: 2.12; max-height: 330px; }
+.nl-layout--magazine .nl-message { border-left-width: 0; border-top: 3px solid var(--nl-accent); background: #f7f5f0; }
+
+.nl-layout--bulletin { font-size: 14px; }
+.nl-layout--bulletin .nl-letterhead { padding-block: 11px; }
+.nl-layout--bulletin .nl-logo { width: 40px; height: 40px; }
+.nl-layout--bulletin .nl-masthead {
+  margin-block: 14px;
+  padding: 14px 16px;
+  border-left: 4px solid var(--nl-brand);
+  background: #f0f4f8;
+}
+.nl-layout--bulletin .nl-title { font: 750 clamp(1.5rem, 5.8cqi, 2.7rem)/1.12 var(--font-body, "Segoe UI", sans-serif); }
+.nl-layout--bulletin .nl-cover { aspect-ratio: 3.35; max-height: 200px; margin-bottom: 14px; }
+.nl-layout--bulletin :is(.nl-message, .nl-story) { margin-bottom: 14px; }
+.nl-layout--bulletin .nl-story { padding-top: 12px; }
+.nl-layout--bulletin .nl-story-title { font: 700 1.05rem/1.3 var(--font-body, "Segoe UI", sans-serif); }
+
+@container (min-width: 455px) {
+  .nl-layout--letterhead .nl-identity { justify-content: center; text-align: left; }
+  .nl-layout--letterhead .nl-contacts { justify-content: center; }
+  .nl-story--left, .nl-story--right {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 19px;
+    align-items: start;
+  }
+  .nl-story--right { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .nl-story--right .nl-story-photo { grid-column: 2; grid-row: 1; }
+  .nl-story--right .nl-story-copy { grid-column: 1; grid-row: 1; }
+  :is(.nl-story--left, .nl-story--right) .nl-story-copy { margin-top: 0; }
+}
+
+.newsletter-viewer-bar, .newsletter-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.newsletter-viewer-bar > div, .newsletter-section-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.newsletter-card__thumb { width: 56px; height: 56px; border-radius: var(--radius-md); object-fit: cover; flex-shrink: 0; }
+.newsletter-layout-options {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0 0 15px;
+}
+.newsletter-layout-options legend { margin-bottom: 7px; font-weight: 700; }
+.newsletter-layout-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); gap: 8px; }
+.newsletter-layout-option { display: grid; position: relative; cursor: pointer; color: var(--color-ink); }
+.newsletter-layout-option input { position: absolute; top: 9px; right: 9px; margin: 0; accent-color: var(--color-primary-700); }
+.newsletter-layout-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.newsletter-layout-option input:checked + .newsletter-layout-card {
+  border-color: var(--color-primary-600);
+  box-shadow: inset 0 0 0 1px var(--color-primary-600);
+}
+.newsletter-layout-option input:focus-visible + .newsletter-layout-card { outline: 2px solid var(--color-primary-600); outline-offset: 2px; }
+.newsletter-layout-card small { color: var(--color-ink-soft); line-height: 1.32; }
+.newsletter-layout-sample {
+  display: grid;
+  gap: 4px;
+  width: 52px;
+  padding: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 3px;
+}
+.newsletter-layout-sample i { height: 2px; background: var(--color-line); }
+.newsletter-layout-sample i:first-child { width: 75%; height: 4px; background: var(--color-primary-600); }
+.newsletter-layout-sample--letterhead i:first-child { justify-self: center; }
+.newsletter-layout-sample--magazine i:nth-child(2) { height: 11px; background: var(--color-primary-100); }
+.newsletter-layout-sample--bulletin i:nth-child(2) { width: 60%; background: var(--color-primary-600); }
+.newsletter-editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.newsletter-editor-fields [hidden] { display: none; }
+.newsletter-form__section {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.newsletter-section-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.newsletter-form__thumb { display: block; width: 100%; max-height: 145px; object-fit: contain; margin-bottom: 8px; background: var(--color-surface-alt); border-radius: 5px; }
+.nl-print-root { display: none; }
+
+@page newsletter-a4 { size: A4 portrait; margin: 13mm; }
+@page newsletter-letter { size: Letter portrait; margin: 13mm; }
+@media print {
+  body.newsletter-printing > :not(.nl-print-root) { display: none !important; }
+  body.newsletter-printing { display: block !important; margin: 0 !important; }
+  .nl-print-root { display: block; }
+  body.newsletter-printing .nl-print-root,
+  body.newsletter-printing .nl-print-root * { visibility: visible; }
+  .nl-print-root .newsletter-doc {
+    page: newsletter-a4;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    print-color-adjust: exact;
+  }
+  .nl-print-root .nl-paper--letter { page: newsletter-letter; }
+  .nl-print-root :is(.nl-header, .nl-cover, .nl-story-photo, .nl-footer) { break-inside: avoid; }
+  .nl-print-root :is(h1, h2) { break-after: avoid; }
+  .nl-print-root .nl-copy { orphans: 2; widows: 2; }
 }

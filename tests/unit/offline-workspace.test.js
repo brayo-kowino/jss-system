@@ -136,6 +136,30 @@ it("requires explicit consent, a matching session, active account and valid dead
   await expect(auth.login("test@example.org", "test")).rejects.toThrow(/Reconnect/);
 });
 
+it("replaces saved school settings after a confirmed change", async () => {
+  await auth.login("test@example.org", "test", true);
+  await fake.change(user);
+  const listen = fake.listeners.get("schools/S");
+  const key = "school_settings:S";
+  await cache.cached(key, 60000, async () => school);
+
+  const changed = { ...school, schoolName: "New Name", currentTerm: "Term 2", themeId: "custom", principalSignatureUrl: "private" };
+  listen({ ...snapshot(changed), metadata: { fromCache: true } });
+  expect(cache.getLastKnown(key)).toEqual(school);
+  const saved = new Promise(resolve => window.addEventListener("workspace-change", resolve, { once: true }));
+  listen(snapshot({ ...changed, schoolName: "Previous Name" }));
+  listen(snapshot(changed));
+  expect(cache.getLastKnown(key)).toBeUndefined();
+  await saved;
+
+  off();
+  online(false);
+  await boot();
+  await fake.change(user);
+  expect(auth.getCurrentSchool()).toMatchObject({ schoolName: "New Name", currentTerm: "Term 2", themeId: "custom" });
+  expect(auth.getCurrentSchool()).not.toHaveProperty("principalSignatureUrl");
+});
+
 it("lets a verified tab keep reading after a disconnect while pausing writes until revalidation", async () => {
   expect(auth.hasVerifiedWorkspace()).toBe(false);
   await auth.login("test@example.org", "test");
@@ -203,9 +227,10 @@ it("coalesces reads, fences stale promises and respects confirmed empty data", a
   await expect(cache.cached("classes:S", 1000, load)).rejects.toMatchObject({ code: "unavailable" });
 });
 
-it("does not leave stale aggregates fresh after a timeout", async () => {
+it("does not leave stale aggregates fresh after a server error", async () => {
   await cache.cachedWithFallback("count", () => 7, null);
-  expect(await cache.cachedWithFallback("count", () => new Promise(() => {}), null, 5)).toEqual({ value: 7, stale: true });
+  const unavailable = () => Promise.reject(Object.assign(new Error("Service unavailable"), { code: "unavailable" }));
+  expect(await cache.cachedWithFallback("count", unavailable, null)).toEqual({ value: 7, stale: true });
   expect(await cache.cachedWithFallback("count", () => 0, null)).toEqual({ value: 0, stale: false });
 });
 
@@ -254,7 +279,7 @@ it("does not persist private contact details or accept partial SDK rosters", asy
   await expect(getDoc()).rejects.toMatchObject({ code: "unavailable" });
 });
 
-it("does not advance sync time on rejected or timed-out writes", async () => {
+it("waits for a slow sync and preserves the last successful sync when the server rejects it", async () => {
   const health = await import("../../js/services/network-health.service.js");
   fake.wait.mockResolvedValueOnce();
   const first = await health.triggerSyncCheck();
@@ -263,10 +288,13 @@ it("does not advance sync time on rejected or timed-out writes", async () => {
   expect(await health.triggerSyncCheck()).toEqual({ ...first, success: false });
   vi.useFakeTimers();
   try {
-    fake.wait.mockReturnValueOnce(new Promise(() => {}));
-    const timeout = health.triggerSyncCheck();
-    await vi.advanceTimersByTimeAsync(4100);
-    expect(await timeout).toEqual({ ...first, success: false });
+    let rejectSync;
+    fake.wait.mockReturnValueOnce(new Promise((_, reject) => { rejectSync = reject; }));
+    const pending = health.triggerSyncCheck();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(health.getNetworkHealthState().status).toBe("syncing");
+    rejectSync(new Error("Permission denied"));
+    expect(await pending).toEqual({ ...first, success: false });
     expect(health.getNetworkHealthState().status).toBe("pending");
   } finally { vi.useRealTimers(); }
 });

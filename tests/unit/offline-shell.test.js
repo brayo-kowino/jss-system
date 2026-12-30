@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("../../js/services/fcm.service.js", () => ({ registerFCMToken: vi.fn(async () => null) }));
 vi.mock("../../js/firebase-config.js", () => ({ db: {}, auth: { currentUser: fixture.user } }));
 vi.mock("../../js/services/auth.service.js", () => ({
-  getCurrentProfile: () => fixture.profile, getCurrentSchoolId: () => "S", getCurrentSchool: () => fixture.school,
+  getCurrentProfile: () => fixture.profile, getCurrentSchoolId: () => "S", getCurrentSchool: () => fixture.currentSchool,
   getAuthGateStatus: async () => null, ROLES: [{ value: "admin", label: "Administrator" }],
 }));
 vi.mock("../../js/error-handler.js", () => ({ showFatalError: fixture.error, renderInlineError: fixture.error }));
@@ -35,7 +35,7 @@ vi.mock("../../js/services/platform-announcement.service.js", async (importOrigi
 }));
 vi.mock("../../views/marks.js", () => ({ render: () => document.createElement("input"), init: vi.fn() }));
 import { startRouter, renderRoute } from "../../js/router.js";
-import { stopIdleTimeoutWatcher, stopShellListeners } from "../../js/components/shell.js";
+import { renderShell, stopIdleTimeoutWatcher, stopShellListeners } from "../../js/components/shell.js";
 import { clearDirtyTrackers, isFormDirty, setDirty } from "../../js/services/unsaved-changes.service.js";
 
 const sidebarLinks = () => [...document.querySelectorAll(".sidebar .nav-link")]
@@ -44,6 +44,7 @@ const sidebarLinks = () => [...document.querySelectorAll(".sidebar .nav-link")]
 
 beforeEach(async () => {
   document.body.innerHTML = '<div id="app"></div>';
+  fixture.currentSchool = { ...fixture.school };
   await rememberWorkspace(fixture.user, fixture.profile, fixture.school, Date.now() + 3600000, true);
   await saveSnapshot("students:S", [{ id: "1", status: "active", grade: "Grade 8", fullName: "Rowan" }], () => true);
   await saveSnapshot("classes:S", [{ grade: "Grade 8" }], () => true);
@@ -57,6 +58,23 @@ afterEach(async () => {
   resumeWorkspace();
   vi.clearAllMocks();
   document.body.replaceChildren();
+});
+
+it("renders school branding on the first shell paint and updates it in place", () => {
+  fixture.currentSchool.logoUrl = "/school-seal.png";
+  renderShell(document.getElementById("app"), fixture.profile, "/dashboard");
+  const name = document.querySelector(".topbar__school-name");
+  const logo = document.querySelector(".sidebar__seal-mount");
+  expect(name.textContent).toBe(fixture.school.schoolName);
+  expect(logo.querySelector("img").getAttribute("src")).toBe("/school-seal.png");
+  expect(document.title).toBe(fixture.school.schoolName);
+
+  fixture.currentSchool = { ...fixture.currentSchool, schoolName: "New School Name", logoUrl: "" };
+  window.dispatchEvent(new Event("school-changed"));
+  expect(name.textContent).toBe("New School Name");
+  expect(name.title).toBe("New School Name");
+  expect(logo.querySelector("img").getAttribute("src")).toBe("/assets/logo.png");
+  expect(document.title).toBe("New School Name");
 });
 
 it("keeps the normal sidebar on cold offline launch and checks availability when opening a page", async () => {

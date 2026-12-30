@@ -76,7 +76,10 @@ function versionTrackerPlugin() {
         }
       }
     },
-    generateBundle() {
+    generateBundle(_options, bundle) {
+      const pdfEngines = Object.fromEntries(Object.values(bundle)
+        .filter((entry) => entry.type === "chunk" && ["vendor-html2canvas", "vendor-jspdf"].includes(entry.name))
+        .map((entry) => [entry.name.slice("vendor-".length), "/" + entry.fileName]));
       this.emitFile({
         type: "asset",
         fileName: "version.json",
@@ -85,6 +88,7 @@ function versionTrackerPlugin() {
             version: appVersion,
             buildId,
             builtAt: buildTime,
+            pdfEngines,
           },
           null,
           2

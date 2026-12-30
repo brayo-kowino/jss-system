@@ -1,3 +1,5 @@
+import { waitForConnection } from "./connection-wait.js";
+
 let pending;
 let quality = "online";
 export const connectionQuality = () => quality;
@@ -8,18 +10,16 @@ function setQuality(next) {
   window.dispatchEvent(new Event("connection-quality"));
 }
 
-export function confirmOnline() {
-  if (!navigator.onLine) return Promise.resolve(false);
-  if (pending) return pending;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  pending = fetch("/status", {
-    method: "HEAD", cache: "no-store", signal: controller.signal,
-  }).then(response => response.ok, () => false).finally(() => {
-    clearTimeout(timer);
-    pending = null;
-  });
+function probeStatus() {
+  if (!navigator.onLine) return Promise.resolve(null);
+  pending ??= waitForConnection(signal => fetch("/status", {
+    method: "HEAD", cache: "no-store", signal,
+  })).catch(() => null).finally(() => { pending = null; });
   return pending;
+}
+
+export async function confirmOnline() {
+  return (await probeStatus())?.ok === true;
 }
 
 export function startConnectivityMonitor(onRecovery) {
@@ -51,7 +51,7 @@ export function startConnectivityMonitor(onRecovery) {
     const slow = setTimeout(() => {
       if (started === generation && !failures && !disconnected) setQuality("slow");
     }, 3000);
-    const ok = await confirmOnline();
+    const response = await probeStatus();
     clearTimeout(slow);
     checking = false;
     if (recheck) {
@@ -59,7 +59,8 @@ export function startConnectivityMonitor(onRecovery) {
       return verify();
     }
     if (started !== generation || !navigator.onLine) return;
-    if (ok) return connected();
+    // An HTTP error still confirms reachability. Callers report that service's error.
+    if (response) return connected();
 
     failures++;
     if (failures >= 3) {
@@ -69,7 +70,7 @@ export function startConnectivityMonitor(onRecovery) {
         window.dispatchEvent(new Event("offline"));
       }
     } else {
-      setQuality(disconnected || failures > 1 ? "reconnecting" : "slow");
+      setQuality(disconnected ? "reconnecting" : "slow");
     }
     retry = setTimeout(verify, Math.min(60_000, 5000 * 2 ** (failures - 1)));
   }

@@ -2,7 +2,7 @@ import { offlineMode } from "./offline-workspace.js";
 import { disconnected } from "../services/offline-store.js";
 import { navigate } from "../router.js";
 import { el, icon, toast } from "../utils.js";
-import { ROLES } from "../services/auth.service.js";
+import { getCurrentSchool, ROLES } from "../services/auth.service.js";
 import { startTour } from "./tour.js";
 import { TOUR_STEPS } from "../tour-steps.js";
 import { isInstallable, isRunningInstalled, installMethod, promptInstall, onInstallabilityChange } from "../services/install-prompt.js";
@@ -231,7 +231,7 @@ export function stopShellListeners() {
   stopShellEvents?.();
   stopShellEvents = null;
   banner = null;
-  invalidateSchoolSettingsCache();
+  schoolChrome = null;
   window.dispatchEvent(new Event("shell-closed"));
   teardownNotifListeners();
   stopApprovalWatch?.();
@@ -323,71 +323,32 @@ function saveSidebarCollapsed(collapsed) {
   }
 }
 
-// Cached across renderShell calls: the shell re-renders on every navigation,
-// but the school's name/logo/branding don't change mid-session, so we only
-// fetch them once and reuse the result (avoids a "School Portal" flash on
-// every route change).
-let cachedSettings = null;
-let settingsGeneration = 0;
-let settingsUntil = 0;
-async function loadSchoolSettingsOnce() {
-  if (cachedSettings && settingsUntil > Date.now()) return cachedSettings;
-  const token = settingsGeneration;
-  const { getSchoolSettings } = await import("../services/settings.service.js");
-  if (token !== settingsGeneration) throw new Error("School changed.");
-  const settings = await getSchoolSettings();
-  if (token !== settingsGeneration) throw new Error("School changed.");
-  cachedSettings = settings;
-  settingsUntil = Date.now() + 60000;
-  return settings;
+let schoolChrome = null;
+
+function renderSchoolChrome({ schoolId, schoolNameEl, logoMount }) {
+  const current = getCurrentSchool();
+  // Auth has already loaded the verified school, or restored it on a trusted offline device.
+  const school = current?.id === schoolId ? current : null;
+  const name = school?.schoolName || "School Portal";
+  schoolNameEl.textContent = name;
+  schoolNameEl.title = name;
+
+  const logoUrl = school?.logoUrl || "";
+  if (logoMount.dataset.logoUrl !== logoUrl) {
+    logoMount.dataset.logoUrl = logoUrl;
+    logoMount.replaceChildren(logoUrl
+      ? el("img", { src: logoUrl, alt: "School Logo", class: "sidebar__logo-img" })
+      : el("div", { class: "seal seal--lg" }, [
+        el("img", { class: "seal__img", src: "/assets/logo.png", alt: "Eeskia logo" }),
+      ]));
+  }
+  applyBranding(school || {});
 }
+
 if (typeof window !== "undefined") {
-  window.addEventListener("read-cache-reset", invalidateSchoolSettingsCache);
   window.addEventListener("school-changed", () => {
-    if (shellOwner) refreshSchoolChrome().catch(() => {});
+    if (schoolChrome) renderSchoolChrome(schoolChrome);
   });
-}
-// Called after School Settings saves changes, so the cached name/logo/
-// branding shown in the shell picks up the edit on the next navigation
-// instead of staying stale for the rest of the session.
-export function invalidateSchoolSettingsCache() {
-  cachedSettings = null;
-  settingsGeneration++;
-  settingsUntil = 0;
-}
-
-// References to the currently-mounted topbar/sidebar chrome, kept live so
-// refreshSchoolChrome() can patch them in place. Set on every renderShell()
-// call; null before the shell has ever been rendered.
-// Keeps the (now CSS-truncated, see .topbar__school-name) name element's
-// full text available as a native hover tooltip, since ellipsis alone
-// hides whatever doesn't fit with no way to see the rest.
-function setSchoolNameText(nameEl, text) {
-  nameEl.textContent = text;
-  nameEl.title = text;
-}
-
-let schoolNameElRef = null;
-let logoMountRef = null;
-
-// Re-fetches settings and patches the *already-rendered* shell (topbar
-// name, sidebar logo, theme colors) immediately - without this, School
-// Settings saves would invalidate the cache but the visible chrome would
-// stay stale until the user happened to navigate to another route (the
-// shell only rebuilds on route change), which looked like "nothing
-// updates until I refresh the page".
-export async function refreshSchoolChrome() {
-  invalidateSchoolSettingsCache();
-  const settings = await loadSchoolSettingsOnce();
-  if (schoolNameElRef && settings.schoolName) {
-    setSchoolNameText(schoolNameElRef, settings.schoolName);
-  }
-  if (logoMountRef && settings.logoUrl) {
-    logoMountRef.innerHTML = "";
-    logoMountRef.append(el("img", { src: settings.logoUrl, alt: "School Logo", class: "sidebar__logo-img" }));
-  }
-  applyBranding(settings);
-  return settings;
 }
 
 export function renderShell(app, profile, activePath, initialContent) {
@@ -396,7 +357,6 @@ export function renderShell(app, profile, activePath, initialContent) {
   const reuse = shellOwner === owner;
   if (!reuse) stopShellListeners();
   shellOwner = owner;
-  if (settingsUntil <= Date.now()) cachedSettings = null;
   const enablePalette = () => getCommandPalette().then((m) => {
     if (shellOwner === owner && !offlineMode()) m.initCommandPalette(profile);
   }).catch(() => {});
@@ -413,44 +373,12 @@ export function renderShell(app, profile, activePath, initialContent) {
   const sidebar = el("nav", { class: "sidebar", id: "school-navigation", "aria-label": "School navigation" });
 
   // Logo only in the sidebar, centered above the nav.
-  const logoMount = el("div", { class: "sidebar__seal-mount", "data-tour": "sidebar-logo" }, [
-    el("div", { class: "seal seal--lg" }, [el("img", { class: "seal__img", src: "/assets/logo.png", alt: "Eeskia logo" })])
-  ]);
+  const logoMount = el("div", { class: "sidebar__seal-mount", "data-tour": "sidebar-logo" });
 
   // The school name now lives in the topbar, above the page title.
-  const schoolNameEl = el("div", { class: "topbar__school-name", title: cachedSettings?.schoolName || "School Portal" }, cachedSettings?.schoolName || "School Portal");
-
-  // Reuse the school branding across navigation while refreshing it in the background.
-  if (cachedSettings) {
-    if (cachedSettings.schoolName) setSchoolNameText(schoolNameEl, cachedSettings.schoolName);
-    if (cachedSettings.logoUrl) {
-      logoMount.innerHTML = "";
-      logoMount.append(el("img", { src: cachedSettings.logoUrl, alt: "School Logo", class: "sidebar__logo-img" }));
-    }
-    applyBranding(cachedSettings);
-  } else {
-    loadSchoolSettingsOnce().then(settings => {
-      // Update name
-      if (settings.schoolName) {
-        setSchoolNameText(schoolNameEl, settings.schoolName);
-      }
-      // Update logo if one exists
-      if (settings.logoUrl) {
-        logoMount.innerHTML = ""; // Clear the default "SP" seal
-        logoMount.append(
-          el("img", {
-            src: settings.logoUrl,
-            alt: "School Logo",
-            class: "sidebar__logo-img"
-          })
-        );
-      }
-      applyBranding(settings);
-    }).catch(() => {});
-  }
-
-  schoolNameElRef = schoolNameEl;
-  logoMountRef = logoMount;
+  const schoolNameEl = el("div", { class: "topbar__school-name" });
+  schoolChrome = { schoolId: profile.schoolId, schoolNameEl, logoMount };
+  renderSchoolChrome(schoolChrome);
 
   sidebar.append(logoMount);
 

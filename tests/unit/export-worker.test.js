@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   packZipWithWorker,
   buildXlsxTemplateWithWorker,
@@ -28,6 +28,27 @@ describe("Export Worker Client & Fallback Engine", () => {
     expect(header[1]).toBe(0x4b); // 'K'
     expect(header[2]).toBe(0x03);
     expect(header[3]).toBe(0x04);
+  });
+
+  it("falls back to a local ZIP when the worker module fails to start", async () => {
+    const terminate = vi.fn();
+    class FailedWorker {
+      terminate = terminate;
+      postMessage() {
+        queueMicrotask(() => this.onerror({ message: "Module failed to load", preventDefault() {} }));
+      }
+    }
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("Worker", FailedWorker);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const blob = await packZipWithWorker([{ name: "file.txt", data: new Blob(["Local export"]) }]);
+      expect(terminate).toHaveBeenCalledOnce();
+      expect(new Uint8Array(await blob.arrayBuffer()).slice(0, 4)).toEqual(Uint8Array.of(80, 75, 3, 4));
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("builds a valid XLSX template array buffer", async () => {

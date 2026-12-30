@@ -165,7 +165,7 @@ function renderGrid(container, profile) {
         el("button", {
           type: "button",
           class: "btn btn--ghost btn--xs",
-          style: "color:var(--color-danger);",
+          style: "color:var(--color-red);",
           title: `Delete ${c.grade}`,
           onClick: () => openDeleteConfirm(profile, c, gradeStudents.length),
         }, [icon("delete", "text-xs"), "Delete"]),

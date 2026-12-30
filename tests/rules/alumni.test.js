@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertFails } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from "firebase/firestore";
 import { schoolFactory, SCHOOL_A_ID, SCHOOL_B_ID, authedDb, getTestEnv, seedDoc, userFactory } from "./helpers.js";
 
 const session = vi.hoisted(() => ({ db: null }));
@@ -13,6 +13,11 @@ vi.mock("../../js/services/auth.service.js", () => ({
 import { issueAlumniCertificate, listAlumni, listAlumniCertificates } from "../../js/services/alumni.service.js";
 
 const graduate = { schoolId: SCHOOL_A_ID, fullName: "Demo Graduate", admissionNumber: "016/25", grade: "Grade 9", stream: "Blue", status: "graduated" };
+const graduatedAt = Timestamp.fromDate(new Date("2026-11-30T08:00:00Z"));
+const branding = {
+  schoolName: "Demo School", logoUrl: "https://example.org/school.png", address: "Example Road",
+  motto: "Learning together", principalName: "Demo Principal", principalTitle: "Head Teacher",
+};
 const savedCertificate = (db, id = "graduate", type = "leaving") =>
   doc(db, "schools", SCHOOL_A_ID, "alumni_certificates", id + "_" + type);
 
@@ -30,11 +35,14 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
         seedDoc(db, "users", "registrar-a", userFactory("registrar", SCHOOL_A_ID)),
         seedDoc(db, "users", "teacher-a", userFactory("class_teacher", SCHOOL_A_ID)),
         seedDoc(db, "users", "admin-b", userFactory("admin", SCHOOL_B_ID)),
-        seedDoc(db, "schools", SCHOOL_A_ID, { ...schoolFactory(), schoolName: "Demo School" }),
+        seedDoc(db, "schools", SCHOOL_A_ID, schoolFactory(branding)),
         seedDoc(db, "students", "graduate", graduate),
-        seedDoc(db, "students", "older", { ...graduate, fullName: "Legacy Graduate", admissionNumber: "008" }),
+        seedDoc(db, "students", "older", { ...graduate, fullName: "Legacy Graduate", admissionNumber: "008", upi: "UPI-008" }),
         seedDoc(db, "students", "active", { ...graduate, status: "active" }),
-        seedDoc(db, "alumni", "legacy-alumni-id", { ...graduate, originalStudentId: "graduate", graduationYear: "2026" }),
+        seedDoc(db, "alumni", "legacy-alumni-id", {
+          ...graduate, originalStudentId: "graduate", graduationYear: "2026",
+          kcpeNumber: "001234567", admissionDate: "2023-01-09", graduatedAt,
+        }),
         seedDoc(db, "alumni", "foreign", { ...graduate, schoolId: SCHOOL_B_ID, originalStudentId: "foreign" }),
       ]);
     });
@@ -49,12 +57,14 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
     ]);
     expect(await listAlumniCertificates("graduate")).toEqual([]);
 
+    const notes = { conduct: "Very Good", remarks: "A dedicated learner." };
     const [first, retry] = await Promise.all([
-      issueAlumniCertificate(records[0], "leaving"),
-      issueAlumniCertificate(records[0], "leaving"),
+      issueAlumniCertificate(records[0], "leaving", notes),
+      issueAlumniCertificate(records[0], "leaving", notes),
     ]);
     expect(first).toMatchObject({
-      schoolName: "Demo School", fullName: "Demo Graduate", issuedBy: "registrar-a", admissionNumber: "016/25",
+      ...branding, ...notes, admissionDate: "2023-01-09", leavingDate: graduatedAt,
+      fullName: "Demo Graduate", issuedBy: "registrar-a", admissionNumber: "016/25", learnerIdentifier: "001234567",
       graduationYear: "2026", number: expect.stringMatching(/^LC-[A-Z0-9]{20}$/),
     });
     expect(retry).toEqual(first);
@@ -64,8 +74,20 @@ describe("Alumni and certificate issuance against Firestore Rules", () => {
     await updateDoc(doc(admin, "schools", SCHOOL_A_ID), { schoolName: "Renamed School" });
     expect(await listAlumniCertificates("graduate")).toEqual([first]);
     const legacyCertificate = await issueAlumniCertificate(records[1], "graduation");
-    expect(legacyCertificate).toMatchObject({ graduationYear: "", number: expect.stringMatching(/^GC-/) });
+    expect(legacyCertificate).toMatchObject({ graduationYear: "", learnerIdentifier: "UPI-008", number: expect.stringMatching(/^GC-/) });
     await assertFails(updateDoc(savedCertificate(admin), { fullName: "Changed Name" }));
+  });
+
+  it("rejects unrecognized fields, oversized remarks and school branding that differs from School Settings", async () => {
+    const [record] = await listAlumni();
+    const issued = await issueAlumniCertificate(record, "leaving");
+    const target = savedCertificate(session.db, record.studentId, "graduation");
+    const valid = { ...issued, type: "graduation", number: "GC-AAAAAAAAAAAAAAAAAAAA", issuedAt: serverTimestamp() };
+    await assertFails(setDoc(target, { ...valid, extraField: true }));
+    await assertFails(setDoc(target, { ...valid, remarks: "a".repeat(181) }));
+    await assertFails(setDoc(target, { ...valid, principalName: "Another person" }));
+    await assertFails(setDoc(target, { ...valid, learnerIdentifier: "987654321" }));
+    await assertFails(setDoc(target, { ...valid, admissionDate: "2024-02-01" }));
   });
 
   it("denies cross-school reads, teachers and certificates forged for active learners", async () => {

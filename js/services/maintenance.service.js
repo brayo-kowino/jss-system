@@ -13,6 +13,7 @@ import {
 import { db } from "../firebase-config.js";
 import { getDoc } from "./firestore.js";
 import { securityRequest } from "./session-security.js";
+import { ADMIN_ENTRY } from "./portal-location.js";
 
 export const MAINTENANCE_DOC_PATH = ["platform_settings", "maintenance"];
 export const LOCKDOWN_EVENT = "eeskia-platform-lockdown";
@@ -428,7 +429,7 @@ function mountSuperAdminWarningBanner(state) {
       <span style="font-size: 16px;">🚨</span>
       <span>Emergency lockdown is active. School data access is paused.</span>
     </div>
-    <a href="/admin/#/platform-settings?tab=security" style="
+    <a href="${ADMIN_ENTRY}#/platform-settings?tab=security" style="
       background: #FFFFFF;
       color: #DC2626;
       padding: 4px 10px;

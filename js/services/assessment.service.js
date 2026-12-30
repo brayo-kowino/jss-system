@@ -62,14 +62,16 @@ function assessmentsCacheKey() {
   return `assessments:${getCurrentSchoolId()}`;
 }
 
-export async function listAssessments() {
-  // Read by Marks Entry, Grading, Report Cards and the Dashboard - a
-  // shorter TTL than classes/subjects since status (open/locked) is
-  // meant to be seen promptly once an admin flips it.
-  return cached(assessmentsCacheKey(), 2 * 60_000, async () => {
-    const snap = await getDocs(query(collection(db, "assessments"), where("schoolId", "==", getCurrentSchoolId())));
+export async function listAssessments({ academicYear, term } = {}) {
+  const ref = query(collection(db, "assessments"), where("schoolId", "==", getCurrentSchoolId()));
+  async function readAssessments(source) {
+    const snap = await getDocs(source);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  });
+  }
+  if (academicYear && term) {
+    return readAssessments(query(ref, where("academicYear", "==", academicYear), where("term", "==", term)));
+  }
+  return cached(assessmentsCacheKey(), 2 * 60_000, () => readAssessments(ref));
 }
 
 export async function getAssessment(id) {

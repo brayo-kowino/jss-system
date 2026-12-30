@@ -1,9 +1,10 @@
 import { doc, getDocFromServer, runTransaction, serverTimestamp } from "./firestore.js";
 import { releaseReads } from "./navigation-reads.js";
 import { db } from "../firebase-config.js";
-import { getCurrentProfile } from "./auth.service.js";
+import { getCurrentProfile, getCurrentSchool } from "./auth.service.js";
 import { logAction } from "./audit.service.js";
-import { bounded, getLastKnown, setLastKnown, invalidate } from "./query-cache.js";
+import { getLastKnown, setLastKnown, invalidate } from "./query-cache.js";
+import { waitForConnection } from "./connection-wait.js";
 import { disconnected, offlineState, draftFor, storeDraft, flushDrafts, requireOnline } from "./offline-store.js";
 
 export function displayedRows(key, rows) {
@@ -33,7 +34,7 @@ export async function saveClasswork(kind, key, uid, schoolId, rows) {
   }
   await storeDraft(key, { key, kind, schoolId, uid, changes: [...prior.values()] });
   if (!disconnected() && !offlineState().suspended) {
-    await bounded(syncClasswork(), 6500).catch(() => {});
+    await waitForConnection(syncClasswork).catch(() => {});
   }
   if (!offlineState().trusted) throw new Error("Offline access expired. Reconnect to check your saved work.");
   return !!draftFor(key);
@@ -78,6 +79,7 @@ async function upload(draft) {
         await setLastKnown(key, [...rows.values()]);
       } else invalidate(key);
       invalidate("marks_by_assessment:" + schoolId + ":" + chunk[0].data.assessmentId);
+      refreshReportsForMarks(chunk[0].data.assessmentId, chunk.map(({ data }) => data.grade));
     } else {
       await setLastKnown(key, { id: chunk[0].id, ...chunk[0].data });
       releaseReads("attendance-period");
@@ -90,11 +92,42 @@ async function upload(draft) {
 export async function resumeClasswork() {
   if (!offlineState().pending) return;
   requireOnline();
-  const maintenance = await bounded(getDocFromServer(doc(db, "platform_settings", "maintenance")));
+  const maintenance = await waitForConnection(() => getDocFromServer(doc(db, "platform_settings", "maintenance")));
   if (maintenance.data()?.active) return;
   return syncClasswork();
 }
 
 export function syncClasswork() {
   return flushDrafts(upload);
+}
+
+const reportRefreshes = new Map();
+
+export function refreshReportsForMarks(assessmentId, grades) {
+  const profile = getCurrentProfile();
+  if (!["admin", "academic_master"].includes(profile?.role) || getCurrentSchool()?.canComputeOrGenerate === false) return;
+  const key = JSON.stringify([profile.schoolId, profile.uid, assessmentId]);
+  let pending = reportRefreshes.get(key);
+  if (!pending) {
+    pending = new Set();
+    reportRefreshes.set(key, pending);
+    setTimeout(async () => {
+      reportRefreshes.delete(key);
+      try {
+        const [{ getAssessment }, { listResultsByPeriod }] = await Promise.all([
+          import("./assessment.service.js"),
+          import("./grading.service.js"),
+        ]);
+        if (getCurrentProfile() !== profile) return;
+        const assessment = await getAssessment(assessmentId);
+        if (!assessment || getCurrentProfile() !== profile) return;
+        const { academicYear, term } = assessment;
+        await Promise.all([...pending].map(grade => listResultsByPeriod({ grade, academicYear, term, syncMarks: true })));
+      } catch (error) {
+        // Opening a saved result checks the source again if this background refresh fails.
+        console.warn("Could not refresh saved results after saving marks:", error);
+      }
+    }, 300);
+  }
+  for (const grade of grades) pending.add(grade);
 }

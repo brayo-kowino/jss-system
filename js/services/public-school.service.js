@@ -1,3 +1,5 @@
+import { waitForConnection } from "./connection-wait.js";
+
 // The login picker and the settings editor use the same school code prefix.
 export const SLUG_PREFIX = "ees";
 
@@ -16,12 +18,10 @@ export function slugify(str = "") {
 export async function getSchoolBySlug(slug) {
   const clean = slugify(slug);
   if (!clean) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
-  try {
+  return waitForConnection(async signal => {
     const response = await fetch(`/api/school-code?${new URLSearchParams({ code: clean })}`, {
       cache: "no-store",
-      signal: controller.signal,
+      signal,
     });
     if (!response.ok) {
       throw Object.assign(new Error("School code lookup failed."), {
@@ -30,7 +30,5 @@ export async function getSchoolBySlug(slug) {
       });
     }
     return (await response.json()).school;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }

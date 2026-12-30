@@ -16,11 +16,13 @@ import { disconnected, offlineState } from "./services/offline-store.js";
 import { getCurrentProfile, getCurrentSchool, refreshCurrentSchool, getAuthGateStatus } from "./services/auth.service.js";
 import { ensureWorkspaceAssetSession } from "./services/workspace-asset-session.js";
 import { connectivityFailure } from "./services/query-cache.js";
+import { waitForAsset, waitForConnection } from "./services/connection-wait.js";
+import { watchSlowOperation } from "./components/slow-operation.js";
 import { dismissWorkspaceLoading, showWorkspaceLoading } from "./components/workspace-loading.js";
 import { renderApprovalGate, renderTwoFactorGate, renderDeviceLimitGate, renderRegistrationErrorGate } from "./components/auth-gate.js";
 import { toast, skeletonPage, el, icon } from "./utils.js";
 import { renderInlineError, reportError, showFatalError } from "./error-handler.js";
-import { ADMIN_HOME, PLATFORM_PATHS } from "./services/portal-location.js";
+import { ADMIN_ENTRY, PLATFORM_PATHS } from "./services/portal-location.js";
 import {
   parseDeepLink,
   renderAlienNotFound,
@@ -239,33 +241,12 @@ const stopShellListeners = () => {
 // trigger a fresh render.
 let currentRenderToken = 0;
 
-// A view's render() can hang rather than reject when the network drops
-// mid-session - Firestore's own offline detection isn't instant (see
-// firebase-config.js), and a server-only aggregate read has no cache to
-// fall back to at all. Without a ceiling here, main.appendChild(skeletonPage())
-// below would just sit on screen indefinitely with no way out. After
-// RENDER_TIMEOUT_MS we give up waiting and fall through to the existing
-// inline-error/retry path instead, classified as "offline"/"timeout" by
-// error-handler.js's classifyError() so the person sees a real message and
-// a "Try again" button rather than a frozen skeleton. This doesn't cancel
-// the original render() call - if it resolves later in the background,
-// its result is simply never used - so a real (just slow) connection that
-// comes through after the timeout doesn't leave anything half-applied.
-const RENDER_TIMEOUT_MS = 90_000;
-function withTimeout(promise, ms) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      reject(Object.assign(new Error("Timed out waiting for the server."), { code: "deadline-exceeded" }));
-    }, ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
+let finishRouteWait;
 
 function getOfflinePages(profile) {
-  const pages = import("./components/offline-workspace.js")
-    .then(({ offlinePages }) => offlinePages(profile, getCurrentSchool(), routes));
-  return withTimeout(pages, 3000).catch(() => new Set());
+  return import("./components/offline-workspace.js")
+    .then(({ offlinePages }) => offlinePages(profile, getCurrentSchool(), routes))
+    .catch(() => new Set());
 }
 
 export async function renderRoute() {
@@ -274,6 +255,7 @@ export async function renderRoute() {
 
   const renderToken = ++currentRenderToken;
   const isStale = () => renderToken !== currentRenderToken;
+  finishRouteWait?.();
 
   let profile;
   try {
@@ -298,7 +280,7 @@ export async function renderRoute() {
   if (PLATFORM_PATHS.has(path) || (profile?.role === "super_admin" && !routes[path]?.allowAuthed)) {
     const destination = PLATFORM_PATHS.has(path) || path === "/change-password"
       ? new URL(buildDeepLink(path, params), location.href).hash : "";
-    location.replace(ADMIN_HOME + destination);
+    location.replace(ADMIN_ENTRY + destination);
     return;
   }
 
@@ -309,6 +291,7 @@ export async function renderRoute() {
 
   const route = routes[path];
 
+  const finishWaiting = finishRouteWait = watchSlowOperation(() => !isStale() && app.isConnected);
   try {
     if (route.public) {
       workspaceShell?.stopIdleTimeoutWatcher();
@@ -319,14 +302,14 @@ export async function renderRoute() {
         return navigate(resolvePostLoginDestination(profile, routes, getDefaultRoute));
       }
       stopShellListeners();
-      const view = await loadView(path, route);
+      const view = await waitForAsset(() => loadView(path, route));
       if (isStale()) return;
-      const content = await view.render({ profile, params });
+      const content = await waitForAsset(() => view.render({ profile, params }));
       if (isStale()) return;
       app.innerHTML = "";
       app.appendChild(content);
       document.querySelectorAll(".signout-modal-backdrop").forEach((el) => el.remove());
-      await view.init?.();
+      await waitForAsset(() => view.init?.());
       return;
     }
 
@@ -353,7 +336,7 @@ export async function renderRoute() {
     // standing credential once someone else has read it off a shared link,
     // a chat message, or a sticky note.
     if (profile.mustChangePassword) {
-      const changePasswordView = await import("../views/change-password.js");
+      const changePasswordView = await waitForAsset(() => import("../views/change-password.js"));
       const content = await changePasswordView.render({ profile, forced: true });
       if (isStale()) return;
       app.innerHTML = "";
@@ -369,7 +352,6 @@ export async function renderRoute() {
     // mustChangePassword above does: no route, shell, or nav underneath.
     let gate;
     try {
-      window.__jssBootPing?.();
       gate = await getAuthGateStatus(profile);
     } catch (err) {
       if (!isStale()) showFatalError(err, { where: "router.getAuthGateStatus" });
@@ -437,11 +419,10 @@ export async function renderRoute() {
     {
       let school = getCurrentSchool();
       if (!school && profile.schoolId) {
-        window.__jssBootPing?.();
         school = await refreshCurrentSchool();
         if (isStale()) return;
       }
-      const { getSubscriptionState } = await import("./services/subscription.service.js");
+      const { getSubscriptionState } = await waitForAsset(() => import("./services/subscription.service.js"));
       if (isStale()) return;
       const subState = getSubscriptionState(school || {});
       
@@ -450,7 +431,7 @@ export async function renderRoute() {
       // as well as during the grace period itself (subState.active is false in both cases).
       if (!subState.active) {
         stopShellListeners();
-        const subscriptionLockedView = await import("../views/subscription-locked.js");
+        const subscriptionLockedView = await waitForAsset(() => import("../views/subscription-locked.js"));
         const content = await subscriptionLockedView.render({ profile, school, subState });
         if (isStale()) return;
         app.innerHTML = "";
@@ -479,7 +460,7 @@ export async function renderRoute() {
     const workspaceLoading = app.querySelector(".workspace-loading:not([aria-hidden])");
     let main;
     try {
-      workspaceShell ??= await import("./components/shell.js");
+      workspaceShell ??= await waitForAsset(() => import("./components/shell.js"));
       if (isStale()) return;
       main = workspaceShell.renderShell(app, profile, path, skeletonPage(route.skeleton || {}));
       shellProfile = profile;
@@ -495,35 +476,28 @@ export async function renderRoute() {
     }
 
     // We successfully rendered the shell. The app has officially started.
-    // Stand down the boot watchdog and hide the splash screen now, so any
-    // slow network delays fetching the view chunk or data are handled by
-    // the inline skeleton/error card (which keeps the shell intact) instead
-    // of falsely triggering a full-screen "Eeskia couldn't start" fatal error.
+    // The shell can take over from the splash while the view is loading.
     window.__jssBootOk?.();
     clearPostLoginRedirect();
 
     const ownsMain = () => !isStale() && main.isConnected;
     try {
-      // The dynamic import() itself is covered by the same timeout as the
-      // render call below - a slow/flaky connection fetching a route's
-      // chunk for the first time should fail the same way a slow
-      // Firestore read does, not hang the skeleton indefinitely.
-      const maybeTimeout = (p) => withTimeout(p, offline ? 10000 : RENDER_TIMEOUT_MS);
+      const load = offline ? task => task() : waitForConnection;
       if (offline && path !== "/dashboard" && !pages.has(path)) {
         throw Object.assign(new Error("Reconnect to load this page."), { code: "unavailable" });
       }
       const view = offline && path === "/students"
         ? { render: async () => (await import("./components/offline-workspace.js")).renderOfflineRoster(profile) }
-        : await maybeTimeout(loadView(path, route));
+        : await load(() => loadView(path, route));
       if (!ownsMain()) return;
       const options = { profile, title: route.title, params, offlinePages: pages, ...route.viewOptions };
-      const content = await maybeTimeout(view.render(options));
+      const content = await load(() => view.render(options));
       if (!ownsMain()) return;
       if (!(content instanceof Node)) throw new TypeError("The view did not return a page.");
       main.replaceChildren(content);
       lastSafeHash = typeof location !== "undefined" ? location.hash : "";
       clearDirtyTrackers();
-      await maybeTimeout(Promise.resolve(view.init?.({ ...options, content })));
+      await load(() => view.init?.({ ...options, content }));
     } catch (viewErr) {
       if (!ownsMain()) return;
       renderInlineError(main, viewErr, {
@@ -543,6 +517,8 @@ export async function renderRoute() {
     // itself throwing) so renderRoute() can never leave the tab hung on a
     // blank page.
     if (!isStale()) showFatalError(err, { where: "router.renderRoute", pageTitle: route.title });
+  } finally {
+    finishWaiting();
   }
 }
 

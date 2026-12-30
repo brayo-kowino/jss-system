@@ -1,6 +1,6 @@
 // Newsletters collection.
 // newsletters/{id}: { schoolId, title, issue, body, heroImageUrl,
-//   principalMessage, sections: [{ title, body, imageUrl }],
+//   principalMessage, layout, paper, sections: [{ title, body, imageUrl, photoPosition }],
 //   status: "draft"|"published", createdBy, createdAt, publishedAt }
 //
 
@@ -19,13 +19,14 @@ import { db } from "../firebase-config.js";
 import { logAction } from "./audit.service.js";
 import { getCurrentSchoolId } from "./auth.service.js";
 import { uploadToCloudinary } from "./cloudinary.service.js";
+import { newsletterLayout, newsletterPaper } from "./newsletter-format.js";
 
 export async function listNewsletters() {
   const rows = await confirmedRows("newsletters", [], query(collection(db, "newsletters"), where("schoolId", "==", getCurrentSchoolId())));
   return rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
 }
 
-export async function createNewsletter(userId, { title, issue, body, heroImageUrl, principalMessage, sections }) {
+export async function createNewsletter(userId, { title, issue, body, heroImageUrl, principalMessage, sections, layout, paper }) {
   const ref_ = await addDoc(collection(db, "newsletters"), {
     schoolId: getCurrentSchoolId(),
     title,
@@ -34,6 +35,8 @@ export async function createNewsletter(userId, { title, issue, body, heroImageUr
     heroImageUrl: heroImageUrl || "",
     principalMessage: principalMessage || "",
     sections: sections || [],
+    layout: newsletterLayout(layout),
+    paper: newsletterPaper(paper),
     status: "draft",
     createdBy: userId,
     createdAt: serverTimestamp(),
@@ -44,7 +47,7 @@ export async function createNewsletter(userId, { title, issue, body, heroImageUr
   return ref_.id;
 }
 
-export async function updateNewsletter(userId, id, { title, issue, body, heroImageUrl, principalMessage, sections }) {
+export async function updateNewsletter(userId, id, { title, issue, body, heroImageUrl, principalMessage, sections, layout, paper }) {
   await updateDoc(doc(db, "newsletters", id), {
     title,
     issue: issue || "",
@@ -52,6 +55,8 @@ export async function updateNewsletter(userId, id, { title, issue, body, heroIma
     heroImageUrl: heroImageUrl || "",
     principalMessage: principalMessage || "",
     sections: sections || [],
+    ...(layout === undefined ? {} : { layout: newsletterLayout(layout) }),
+    ...(paper === undefined ? {} : { paper: newsletterPaper(paper) }),
   });
   releaseReads("newsletters");
   await logAction(userId, "update_newsletter", "newsletters", id);
