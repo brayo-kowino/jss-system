@@ -250,55 +250,72 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 
 .hero {
-  padding: clamp(30px, 4.2vw, 54px) 0 clamp(32px, 4.2vw, 56px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: clamp(590px, 84svh, 820px);
+  padding-block: clamp(68px, 9vw, 130px);
   overflow: clip;
+  background: #0b2037;
+  color: var(--white);
+}
+.hero__media, .hero__media img, .hero__media video, .hero__media::after { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero__media { z-index: -1; pointer-events: none; }
+.hero__media img, .hero__media video { display: block; object-fit: cover; object-position: center; }
+.hero__media video { opacity: 0; }
+.hero__media video.is-ready { opacity: 1; }
+.hero__media::after {
+  content: "";
   background:
-    radial-gradient(ellipse at 82% 22%, rgba(30,111,181,0.12), transparent 48%),
-    linear-gradient(120deg, var(--cream), #f9f6ed 53%, #f3f6fa);
+    linear-gradient(90deg, rgb(7 22 40 / 96%), rgb(7 22 40 / 76%) 40%, rgb(7 22 40 / 17%) 82%),
+    linear-gradient(0deg, rgb(7 22 40 / 50%), transparent 36%);
 }
-.hero__grid { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: clamp(26px, 4vw, 52px); align-items: center; }
-.hero-in-left { animation: fadeInLeft 800ms var(--ease) both; }
-.hero-in-right { animation: fadeInRight 800ms var(--ease) 150ms both; }
-@keyframes fadeInLeft { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes fadeInRight { from { opacity: 0; transform: translateX(40px) } to { opacity: 1; transform: translateX(0) } }
-@media (prefers-reduced-motion: reduce) { .hero-in-left, .hero-in-right { animation: none; } }
-.hero .eyebrow { color: var(--navy-700); margin-bottom: 10px; }
-.hero h1 { font: 800 clamp(2.3rem, 4.4vw, 3.65rem)/1.07 var(--font-body); letter-spacing: -.055em; text-wrap: balance; }
-.hero h1 em.underlined {font-style: normal; color: var(--navy-700); text-decoration: underline; text-decoration-color: #d4af37; text-decoration-thickness: 4px; text-underline-offset: 6px; }
-.hero p.lead { margin-top: 14px; font-size: clamp(1rem, 1.4vw, 1.12rem); color: var(--ink-soft); max-width: 43ch; }
-.hero__ctas { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
-.hero__ctas .btn { min-height: 46px; padding: 10px 15px; border-radius: 10px; font-size: 0.88rem; }
-.hero__ctas .material-symbols-rounded { font-size: 18px; }
-.hero__trust { display: flex; gap: 8px 24px; margin-top: 20px; flex-wrap: wrap; }
-.hero__trust .num { font-family: var(--font-display); font-size: 1.32rem; color: var(--navy-900); font-weight: 700; line-height: 1.2; }
-.hero__trust .lbl { font-size: 0.76rem; color: var(--ink-soft); margin-top: 2px; font-weight: 700; }
-
-.mock { position: relative; }
-.mock__chrome { background: var(--white); border-radius: 16px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); overflow: hidden; }
-.mock__bar { display: flex; align-items: center; gap: 7px; padding: 9px 13px; background: var(--navy-900); color: var(--white); font-size: 0.78rem; font-weight: 800; }
-.mock__bar .material-symbols-rounded { color: var(--gold-soft); font-size: 17px; }
-.mock__img { display: block; width: 100%; height: auto; }
-
-.float-chip {
-  position: absolute; inset: auto 14px -14px auto; background: var(--white); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-md);
-  padding: 8px 12px; display: flex; align-items: center; gap: 8px; animation: floaty 4s ease-in-out infinite;
+.hero__content { width: 100%; }
+.hero h1 { font: 800 clamp(3rem, 6.6vw, 5.45rem)/1.01 var(--font-body); letter-spacing: -.068em; color: var(--white); }
+.hero h1 span { display: block; color: #ffedc3; }
+.hero__lead { margin-top: 23px; font-size: clamp(1rem, 1.45vw, 1.2rem); color: #f1f4f8; max-width: 40ch; }
+.section-actions { display: flex; gap: 12px; margin-top: 27px; flex-wrap: wrap; }
+.section-actions .btn { min-height: 48px; padding: 10px 18px; border-radius: 10px; font-size: 0.9rem; }
+.section-actions .material-symbols-rounded { font-size: 19px; }
+.hero__video-toggle {
+  position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
+  display: grid; place-items: center; width: 48px; height: 48px; padding: 0;
+  border: 1px solid rgb(255 255 255 / 60%); border-radius: 50%; background: rgb(7 22 40 / 70%); color: var(--white);
 }
-.float-chip .ic { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 17px; background: var(--gold-soft); color: #614A11; }
-.float-chip strong { display: block; color: var(--navy-900); font-size: 0.85rem; line-height: 1.2; }
-.float-chip span.lbl { color: var(--ink-soft); font-size: 0.7rem; font-weight: 700; }
-@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
-@media (prefers-reduced-motion: reduce) { .float-chip { animation: none; } }
+.hero__video-toggle[hidden] { display: none; }
+.hero__video-toggle:hover { background: var(--navy-900); }
+.hero__video-toggle .material-symbols-rounded { font-variation-settings: 'FILL' 1, 'wght' 500; }
 
-@media (max-width: 760px) {
-  .hero__grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .hero h1 { font-size: clamp(2rem, 8vw, 3rem); }
-  .hero__trust { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
-  .hero .hero__ctas .btn { padding-inline: 12px; }
-  .float-chip { display: none; }
+.product-intro { padding-block: clamp(48px, 7vw, 92px); background: var(--cream); }
+.product-intro__grid { display: grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); gap: clamp(28px, 5vw, 68px); align-items: center; }
+.product-intro .eyebrow { color: #765a18; }
+.product-intro h2 { margin-top: 10px; font: 800 clamp(2rem, 3.7vw, 3.25rem)/1.08 var(--font-body); letter-spacing: -.05em; text-wrap: balance; }
+.product-intro__lead { margin-top: 16px; color: var(--ink-soft); max-width: 44ch; }
+.product-intro__link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 12px; color: var(--navy-700); font-weight: 800; }
+.product-intro__link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.product-intro__link .material-symbols-rounded { font-size: 18px; }
+.product-intro__stats { display: flex; flex-wrap: wrap; gap: 12px clamp(18px, 3vw, 34px); margin: 18px 0 0; padding-top: 17px; border-top: 1px solid var(--line); }
+.product-intro__stat { display: flex; flex-direction: column-reverse; }
+.product-intro__stat dt { color: var(--ink-soft); font-size: .78rem; font-weight: 700; }
+.product-intro__stat dd { margin: 0; color: var(--navy-900); font: 800 1.35rem/1.2 var(--font-body); font-variant-numeric: tabular-nums; }
+.product-preview { min-width: 0; margin: 0; }
+.product-preview__caption { display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; margin-top: 11px; color: var(--ink-soft); font-size: .8rem; }
+.product-preview__caption strong { color: var(--navy-900); }
+
+@media (max-width: 800px) {
+  .product-intro__grid { grid-template-columns: minmax(0, 1fr); }
+  .hero h1 { font-size: clamp(2.55rem, 8vw, 4.75rem); }
 }
-
-@media (max-width: 350px) {
-  .hero .hero__ctas .btn { width: 100%; }
+@media (max-width: 560px) {
+  .hero { min-height: clamp(540px, 78svh, 680px); align-items: end; padding-block: 58px 94px; }
+  .hero h1 { font-size: clamp(1.875rem, 10.1vw, 3rem); }
+  .hero__media img, .hero__media video { object-position: 65% center; }
+  .hero__media::after { background: linear-gradient(0deg, rgb(7 22 40 / 97%) 5%, rgb(7 22 40 / 76%) 49%, rgb(7 22 40 / 14%) 100%); }
+  .hero__lead { margin-top: 17px; }
+  .section-actions { gap: 8px; margin-top: 21px; }
+  .section-actions .btn { padding-inline: 13px; }
+  .hero__video-toggle { width: 44px; height: 44px; bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 
 .trust-strip { padding: 11px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--white); }
@@ -366,8 +383,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .report-mini td { padding: 6px 4px; border-bottom: 1px solid var(--line); color: var(--ink); font-weight: 600; }
 .report-mini td:last-child { text-align: right; font-weight: 800; color: var(--navy-700); }
 
-.dash-showcase { position: relative; border-radius: var(--radius-lg); overflow: visible; box-shadow: var(--shadow-lg); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.dash-showcase img { width: 100%; display: block; border-radius: var(--radius-lg); }
+.dash-showcase { position: relative; border-radius: 14px; box-shadow: var(--shadow-lg); border: 1px solid var(--line); }
+.dash-showcase img { width: 100%; height: auto; display: block; border-radius: inherit; }
 .hotspot {
   position: absolute; width: 28px; height: 28px; border-radius: 50%;
   background: var(--gold); border: 3px solid var(--white);
@@ -518,7 +535,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .cta-band::before { content: ""; position: absolute; inset: 0; background: radial-gradient(40% 60% at 85% 20%, rgba(201,162,39,0.25), transparent 70%); }
 .cta-band h2 { color: var(--white); font-size: clamp(1.7rem, 3vw, 2.3rem); position: relative; }
 .cta-band p { color: #B9C9DC; margin-top: 12px; position: relative; font-size: 1.05rem; }
-.cta-band .hero__ctas { justify-content: center; position: relative; margin-top: 18px; }
+.cta-band .section-actions { justify-content: center; position: relative; margin-top: 18px; }
 
 .site-footer { background: var(--navy-900); color: #B9C9DC; padding: 36px 0 18px; }
 .footer-grid { display: grid; grid-template-columns: 1.1fr .9fr 1.35fr 1fr; gap: 30px; }
@@ -537,7 +554,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 .footer-social a { min-height: 36px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; transition: background 200ms var(--ease), border-color 200ms var(--ease); }
 .footer-social a:hover { background: var(--gold); border-color: var(--gold); color: var(--navy-900); }
 
-.count { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -578,37 +594,83 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 <main id="main">
 
-<section class="hero" id="top">
-  <div class="container hero__grid">
-    <div class="hero-in-left">
-      <h1>CBC curriculum <em class="underlined">and school operations</em></h1>
-      <p class="lead">Track student progress, manage school operations, and generate comprehensive reports all in one place.</p>
-      <div class="hero__ctas">
-        <a href="#demo" class="btn btn--navy">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
-        <a href="#dashboard" class="btn btn--outline-navy">View dashboard</a>
-      </div>
-      <div class="hero__trust">
-        <div>
-          <div class="num"><span class="count" data-target="7">0</span>+</div>
-          <div class="lbl">Schools</div>
-        </div>
-        <div>
-          <div class="num"><span class="count" data-target="2000">0</span>+</div>
-          <div class="lbl">Students</div>
-        </div>
-        <div>
-          <div class="num"><span class="count" data-target="99">0</span>%</div>
-          <div class="lbl">Term uptime</div>
-        </div>
-      </div>
-    </div>
+<section class="hero" id="top" aria-labelledby="mission-title">
+  <div class="hero__media" aria-hidden="true">
+    <!-- Classroom footage by Alena Darmel, https://www.pexels.com/video/children-using-laptops-7730006/ -->
+    <img src="/assets/eeskia-classroom-poster.webp" width="1280" height="720" fetchpriority="high" alt="" />
+    <video id="heroVideo" data-src="/assets/eeskia-classroom.mp4" preload="none" muted loop playsinline></video>
+  </div>
 
-    <div class="mock hero-in-right">
-      <div class="mock__chrome">
-        <div class="mock__bar"><span class="material-symbols-rounded" aria-hidden="true">space_dashboard</span> Eeskia dashboard</div>
-        <img class="mock__img" src="assets/eeskia-hero-image.png" width="1366" height="768" fetchpriority="high" alt="Eeskia dashboard showing active students, staff, attendance and term revenue" />
-      </div>
+  <div class="container hero__content">
+    <h1 id="mission-title">More time to teach. <span>More room to learn.</span></h1>
+    <p class="hero__lead">Eeskia brings CBC grading, student progress and daily operations together for Kenyan schools.</p>
+    <div class="section-actions">
+      <a href="#demo" class="btn btn--gold">Request a demo <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
+      <a href="#dashboard" class="btn btn--outline">Explore Eeskia <span class="material-symbols-rounded" aria-hidden="true">south</span></a>
     </div>
+  </div>
+
+  <button id="heroVideoToggle" class="hero__video-toggle" type="button" aria-label="Play background video" aria-controls="heroVideo" hidden>
+    <span class="material-symbols-rounded" aria-hidden="true">play_arrow</span>
+  </button>
+</section>
+
+<section class="section product-intro" id="dashboard" aria-labelledby="product-intro-title">
+  <div class="container product-intro__grid">
+    <div>
+      <span class="eyebrow">The Eeskia platform</span>
+      <h2 id="product-intro-title">CBC grading and school operations in one place</h2>
+      <p class="product-intro__lead">Track learner progress and generate report cards, then manage fees, attendance and timetables from the same dashboard.</p>
+      <a class="product-intro__link" href="#tour">Take the product tour <span class="material-symbols-rounded" aria-hidden="true">arrow_forward</span></a>
+      <dl class="product-intro__stats">
+        <div class="product-intro__stat"><dt>Schools</dt><dd>7+</dd></div>
+        <div class="product-intro__stat"><dt>Students</dt><dd>2,000+</dd></div>
+        <div class="product-intro__stat"><dt>Term uptime</dt><dd>99%</dd></div>
+      </dl>
+    </div>
+    <figure class="product-preview">
+      <div class="dash-showcase">
+        <img src="assets/eeskia-hero-image.png" width="1366" height="768" loading="lazy" decoding="async" alt="Eeskia dashboard showing student enrollment, attendance and term revenue" />
+        <button class="hotspot" style="top:34%;left:30%;" aria-label="Active students">
+          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+          <span class="tip"><span class="tip__label">Active students</span>Live count of every enrolled student, updated the moment admissions change</span>
+        </button>
+
+        <button class="hotspot" style="top:34%;left:50%;" aria-label="Active staff">
+          <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+          <span class="tip"><span class="tip__label">Active staff</span>Every teacher and support staff account currently active on the system</span>
+        </button>
+
+        <button class="hotspot" style="top:34%;left:69%;" aria-label="Attendance today">
+          <span class="material-symbols-rounded" aria-hidden="true">fact_check</span>
+          <span class="tip"><span class="tip__label">Attendance today</span>Updates the moment roll call is marked in any class</span>
+        </button>
+
+        <button class="hotspot hotspot--edge-r" style="top:34%;left:88%;" aria-label="Term revenue">
+          <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+          <span class="tip"><span class="tip__label">Term revenue</span>Fees collected so far this term, across every student</span>
+        </button>
+
+        <button class="hotspot" style="top:70%;left:33%;" aria-label="Quick insights">
+          <span class="material-symbols-rounded" aria-hidden="true">tips_and_updates</span>
+          <span class="tip"><span class="tip__label">Quick insights</span>Auto-generated notes on fee balances, attendance, enrollment and locked assessments</span>
+        </button>
+
+        <button class="hotspot" style="top:72%;left:59%;" aria-label="Students by grade">
+          <span class="material-symbols-rounded" aria-hidden="true">donut_large</span>
+          <span class="tip"><span class="tip__label">Students by grade</span>Enrollment breakdown across every grade, at a glance</span>
+        </button>
+
+        <button class="hotspot hotspot--edge-r" style="top:70%;left:85%;" aria-label="Revenue trend">
+          <span class="material-symbols-rounded" aria-hidden="true">trending_up</span>
+          <span class="tip"><span class="tip__label">Revenue trend</span>Visualizes the financial performance of the school over time</span>
+        </button>
+      </div>
+      <figcaption class="product-preview__caption">
+        <strong>Eeskia dashboard</strong>
+        <span>Select a marker to explore.</span>
+      </figcaption>
+    </figure>
   </div>
 </section>
 
@@ -622,7 +684,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   <div class="container">
     <div class="section-head reveal">
       <span class="eyebrow">What's inside</span>
-      <h2>CBC grading and school operations</h2>
+      <h2>Tools for every school day</h2>
     </div>
 
     <div class="features-grid">
@@ -792,55 +854,6 @@ ul { margin: 0; padding: 0; list-style: none; }
           </div>
         </div>
       </div>
-    </div>
-  </div>
-</section>
-
-<section class="section" id="dashboard">
-  <div class="container">
-    <div class="section-head reveal">
-      <span class="eyebrow">The dashboard</span>
-      <h2>See your whole school at a glance</h2>
-      <p>Select a marker to learn what each dashboard widget shows.</p>
-    </div>
-
-    <div class="dash-showcase reveal">
-      <img src="assets/eeskia-hero-image.png" alt="Eeskia dashboard with active students, staff, attendance, term revenue, quick insights, enrollment by grade and live activity widgets" />
-
-      <button class="hotspot" style="top:34%;left:30%;" aria-label="Active students">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span class="tip"><span class="tip__label">Active students</span>Live count of every enrolled student, updated the moment admissions change</span>
-      </button>
-
-      <button class="hotspot" style="top:34%;left:50%;" aria-label="Active staff">
-        <span class="material-symbols-rounded" aria-hidden="true">badge</span>
-        <span class="tip"><span class="tip__label">Active staff</span>Every teacher and support staff account currently active on the system</span>
-      </button>
-
-      <button class="hotspot" style="top:34%;left:69%;" aria-label="Attendance today">
-        <span class="material-symbols-rounded" aria-hidden="true">fact_check</span>
-        <span class="tip"><span class="tip__label">Attendance today</span>Updates the moment roll call is marked in any class</span>
-      </button>
-
-      <button class="hotspot hotspot--edge-r" style="top:34%;left:88%;" aria-label="Term revenue">
-        <span class="material-symbols-rounded" aria-hidden="true">payments</span>
-        <span class="tip"><span class="tip__label">Term revenue</span>Fees collected so far this term, across every student</span>
-      </button>
-
-      <button class="hotspot" style="top:70%;left:33%;" aria-label="Quick insights">
-        <span class="material-symbols-rounded" aria-hidden="true">tips_and_updates</span>
-        <span class="tip"><span class="tip__label">Quick insights</span>Auto-generated notes on fee balances, attendance, enrollment and locked assessments</span>
-      </button>
-
-      <button class="hotspot" style="top:72%;left:59%;" aria-label="Students by grade">
-        <span class="material-symbols-rounded" aria-hidden="true">donut_large</span>
-        <span class="tip"><span class="tip__label">Students by grade</span>Enrollment breakdown across every grade, at a glance</span>
-      </button>
-
-      <button class="hotspot hotspot--edge-r" style="top:70%;left:85%;" aria-label="Revenue trend">
-        <span class="material-symbols-rounded" aria-hidden="true">trending_up</span>
-        <span class="tip"><span class="tip__label">Revenue trend</span>Visualizes the financial performance of the school over time</span>
-      </button>
     </div>
   </div>
 </section>
@@ -1117,7 +1130,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   <div class="container reveal">
     <h2>Ready to see Eeskia running for your school</h2>
     <p>Book a free demo. No commitment, no card details, just a clear look at how it works.</p>
-    <div class="hero__ctas">
+    <div class="section-actions">
       <a href="#demo" class="btn btn--gold">Request a free demo</a>
       <a href="#pricing" class="btn btn--outline">See pricing</a>
     </div>
@@ -1224,6 +1237,64 @@ ul { margin: 0; padding: 0; list-style: none; }
     setMenuOpen(false);
   });
 
+  var hero = document.getElementById("top");
+  var heroVideo = document.getElementById("heroVideo");
+  var heroVideoToggle = document.getElementById("heroVideoToggle");
+  var heroVideoIcon = heroVideoToggle.querySelector(".material-symbols-rounded");
+  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var heroInView = !("IntersectionObserver" in window);
+  var manualPlayback = null;
+
+  function updateVideoButton() {
+    heroVideoToggle.setAttribute("aria-label", heroVideo.paused ? "Play background video" : "Pause background video");
+    heroVideoIcon.textContent = heroVideo.paused ? "play_arrow" : "pause";
+  }
+
+  function updateHeroPlayback() {
+    var wantsPlayback = manualPlayback ?? (!reducedMotion.matches && !navigator.connection?.saveData);
+    if (!wantsPlayback || !heroInView || document.hidden) {
+      heroVideo.pause();
+      return;
+    }
+    if (heroVideo.error || !heroVideo.paused) return;
+    if (!heroVideo.hasAttribute("src")) heroVideo.src = heroVideo.dataset.src;
+    heroVideo.play().catch(function (error) {
+      if (error.name !== "AbortError") manualPlayback = false;
+      updateVideoButton();
+    });
+  }
+
+  heroVideo.addEventListener("playing", function () { heroVideo.classList.add("is-ready"); });
+  heroVideo.addEventListener("play", updateVideoButton);
+  heroVideo.addEventListener("pause", updateVideoButton);
+  heroVideo.addEventListener("error", function () {
+    heroVideo.classList.remove("is-ready");
+    heroVideoToggle.hidden = true;
+  });
+  heroVideoToggle.addEventListener("click", function () {
+    manualPlayback = heroVideo.paused;
+    updateHeroPlayback();
+  });
+  reducedMotion.addEventListener("change", function () {
+    if (reducedMotion.matches) {
+      if (manualPlayback === true) manualPlayback = null;
+      heroVideo.classList.remove("is-ready");
+    }
+    updateHeroPlayback();
+  });
+  document.addEventListener("visibilitychange", updateHeroPlayback);
+  heroVideoToggle.hidden = false;
+
+  if ("IntersectionObserver" in window) {
+    var heroObserver = new IntersectionObserver(function (entries) {
+      heroInView = entries[0].intersectionRatio >= 0.15;
+      updateHeroPlayback();
+    }, { threshold: 0.15 });
+    heroObserver.observe(hero);
+  } else {
+    updateHeroPlayback();
+  }
+
   var dashboard = document.querySelector(".dash-showcase");
   var hotspots = dashboard.querySelectorAll(".hotspot");
   hotspots.forEach(function (hotspot, index) {
@@ -1252,38 +1323,6 @@ ul { margin: 0; padding: 0; list-style: none; }
     revealEls.forEach(function (el) { io.observe(el); });
   } else {
     revealEls.forEach(function (el) { el.classList.add("is-visible"); });
-  }
-
-  var counters = document.querySelectorAll(".count");
-  var countersDone = false;
-  function runCounters() {
-    if (countersDone) return;
-    countersDone = true;
-    counters.forEach(function (el) {
-      var target = parseInt(el.getAttribute("data-target"), 10) || 0;
-      var start = 0;
-      var duration = 1200;
-      var startTime = null;
-      function step(ts) {
-        if (!startTime) startTime = ts;
-        var progress = Math.min((ts - startTime) / duration, 1);
-        var value = Math.floor(start + (target - start) * (1 - Math.pow(1 - progress, 3)));
-        el.textContent = value.toLocaleString();
-        if (progress < 1) requestAnimationFrame(step);
-      }
-      requestAnimationFrame(step);
-    });
-  }
-  var trustEl = document.querySelector(".hero__trust");
-  if (trustEl && "IntersectionObserver" in window) {
-    var trustIo = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) { runCounters(); trustIo.disconnect(); }
-      });
-    }, { threshold: 0.4 });
-    trustIo.observe(trustEl);
-  } else {
-    runCounters();
   }
 
   document.querySelectorAll(".faq-item").forEach(function (item) {
