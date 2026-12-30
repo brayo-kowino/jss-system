@@ -34,7 +34,7 @@ export function watchSlowOperation(isRelevant = alwaysRelevant) {
       observer = new MutationObserver(() => { if (!isRelevant()) done(); });
       observer.observe(document.body, { childList: true, subtree: true });
     }
-  }, 8000);
+  }, 15000);
   function done() {
     clearTimeout(timer);
     observer?.disconnect();
